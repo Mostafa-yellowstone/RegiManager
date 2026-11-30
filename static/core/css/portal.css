@@ -698,6 +698,113 @@ html.portal-theme-dark #psbBackupStatus {
     color: #cbd5e1 !important;
 }
 
+.psb-backup-roadmap {
+    border: 1px solid #dbe3ef;
+    border-radius: 14px;
+    background: #fff;
+    padding: 0.9rem 1rem;
+}
+.psb-backup-roadmap__head {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+    align-items: baseline;
+    margin-bottom: 0.65rem;
+}
+.psb-backup-roadmap__head strong {
+    color: #0f172a;
+    font-size: 0.92rem;
+}
+.psb-backup-roadmap__head span {
+    color: #1d4ed8;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+.psb-backup-roadmap__track {
+    height: 8px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    overflow: hidden;
+    margin-bottom: 0.85rem;
+}
+.psb-backup-roadmap__fill {
+    height: 100%;
+    width: 0;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #2563eb, #22c55e);
+    transition: width 0.35s ease;
+}
+.psb-backup-roadmap__steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.35rem;
+}
+.psb-backup-roadmap__steps li {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.3rem;
+    text-align: center;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #94a3b8;
+}
+.psb-backup-roadmap__steps li span {
+    width: 1.55rem;
+    height: 1.55rem;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #e2e8f0;
+    color: #64748b;
+    font-size: 0.72rem;
+}
+.psb-backup-roadmap__steps li.is-active {
+    color: #1d4ed8;
+}
+.psb-backup-roadmap__steps li.is-active span {
+    background: #2563eb;
+    color: #fff;
+    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.18);
+}
+.psb-backup-roadmap__steps li.is-done {
+    color: #15803d;
+}
+.psb-backup-roadmap__steps li.is-done span {
+    background: #16a34a;
+    color: #fff;
+}
+.psb-backup-roadmap__steps li.is-failed {
+    color: #b91c1c;
+}
+.psb-backup-roadmap__steps li.is-failed span {
+    background: #dc2626;
+    color: #fff;
+}
+.psb-backup-roadmap__meta {
+    margin: 0.7rem 0 0;
+    color: #64748b;
+    font-size: 0.78rem;
+    line-height: 1.4;
+}
+html.portal-theme-dark .psb-backup-roadmap {
+    background: #111827;
+    border-color: #334155;
+}
+html.portal-theme-dark .psb-backup-roadmap__head strong {
+    color: #f8fafc;
+}
+html.portal-theme-dark .psb-backup-roadmap__track {
+    background: #1e293b;
+}
+html.portal-theme-dark .psb-backup-roadmap__meta {
+    color: #94a3b8;
+}
+
 .hero-actions--flush {
     margin-top: 0;
 }

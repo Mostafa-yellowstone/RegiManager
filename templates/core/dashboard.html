@@ -1222,6 +1222,23 @@ function startAutomationScan() {
         <p style="margin:0.35rem 0 0.85rem;color:#1e40af;font-size:0.82rem;line-height:1.45;">Downloads the full backup zip to your PC. Pick any local folder when the browser asks (Downloads, Desktop, external HDD, etc.).</p>
         <button type="button" class="btn btn-primary" id="psbBackupDownloadBtn" onclick="downloadPsbBackupZip()" style="width:100%;justify-content:center;">Save to this computer</button>
       </div>
+      <div class="psb-backup-roadmap" id="psbBackupRoadmap" hidden>
+        <div class="psb-backup-roadmap__head">
+          <strong>Delivery roadmap</strong>
+          <span id="psbBackupRoadmapLabel">Waiting…</span>
+        </div>
+        <div class="psb-backup-roadmap__track" aria-hidden="true">
+          <div class="psb-backup-roadmap__fill" id="psbBackupRoadmapFill"></div>
+        </div>
+        <ol class="psb-backup-roadmap__steps">
+          <li data-stage="starting"><span>1</span>Start</li>
+          <li data-stage="collecting"><span>2</span>Collect docs</li>
+          <li data-stage="packing"><span>3</span>Build zip</li>
+          <li data-stage="ready"><span>4</span>Download</li>
+          <li data-stage="success"><span>5</span>Done</li>
+        </ol>
+        <p class="psb-backup-roadmap__meta" id="psbBackupRoadmapMeta"></p>
+      </div>
       <details style="border:1px solid #e2e8f0;border-radius:14px;padding:0.75rem 0.9rem;background:#f8fafc;">
         <summary style="cursor:pointer;font-weight:750;color:#0f172a;">Optional: server path &amp; daily automation</summary>
         <p style="margin:0.55rem 0 0.75rem;color:#64748b;font-size:0.78rem;line-height:1.45;">Only if the <em>VPS/server</em> can write there (mounted share). Paths like <code>E:\Backups</code> on your desk PC will <strong>not</strong> work here — use Save to this computer instead.</p>
@@ -1307,10 +1324,103 @@ document.addEventListener('keydown', function (event) {
   }
   let pollTimer = null;
   const csrf = (document.querySelector('#psbBackupForm [name=csrfmiddlewaretoken]') || {}).value || '';
+  const ROADMAP_ORDER = ['starting', 'collecting', 'packing', 'ready', 'success'];
 
   function selectedOption() {
     const select = document.getElementById('psbBackupOrg');
     return select && select.selectedOptions[0];
+  }
+
+  function setBusy(busy) {
+    const dl = document.getElementById('psbBackupDownloadBtn');
+    const run = document.getElementById('psbBackupRunBtn');
+    if (dl) dl.disabled = !!busy;
+    if (run) run.disabled = !!busy;
+  }
+
+  function showRoadmap(show) {
+    const el = document.getElementById('psbBackupRoadmap');
+    if (el) el.hidden = !show;
+  }
+
+  function updateRoadmap(job) {
+    showRoadmap(true);
+    const stage = job.stage || 'starting';
+    const label = job.label || stage;
+    const percent = Math.max(0, Math.min(100, Number(job.percent) || 0));
+    const labelEl = document.getElementById('psbBackupRoadmapLabel');
+    const fillEl = document.getElementById('psbBackupRoadmapFill');
+    const metaEl = document.getElementById('psbBackupRoadmapMeta');
+    if (labelEl) labelEl.textContent = label;
+    if (fillEl) fillEl.style.width = percent + '%';
+    const idx = ROADMAP_ORDER.indexOf(stage === 'saving' ? 'packing' : stage);
+    document.querySelectorAll('#psbBackupRoadmap .psb-backup-roadmap__steps li').forEach((li) => {
+      const s = li.getAttribute('data-stage');
+      const si = ROADMAP_ORDER.indexOf(s);
+      li.classList.toggle('is-done', idx > si || stage === 'success');
+      li.classList.toggle('is-active', s === stage || (stage === 'saving' && s === 'packing') || (stage === 'failed' && s === 'packing'));
+      li.classList.toggle('is-failed', stage === 'failed' && (s === 'packing' || s === 'ready'));
+    });
+    let meta = percent + '%';
+    if (job.files_done && job.files_total) meta += ' · ' + job.files_done + '/' + job.files_total + ' files packed';
+    else if (job.files) meta += ' · ' + job.files + ' files';
+    if (job.bytes) meta += ' · ' + (Number(job.bytes) / (1024 * 1024)).toFixed(2) + ' MB';
+    if (job.error && stage === 'failed') meta = job.error;
+    if (metaEl) metaEl.textContent = meta;
+  }
+
+  function stopPoll() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function pollJob(jobId, { forDownload }) {
+    stopPoll();
+    pollTimer = setInterval(function () {
+      fetch('{% url "psb-backup-job-status" %}?job_id=' + encodeURIComponent(jobId), {
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (!data.ok || !data.job) return;
+          updateRoadmap(data.job);
+          const stage = data.job.stage;
+          if (stage === 'ready' && forDownload) {
+            stopPoll();
+            updateRoadmap(Object.assign({}, data.job, { stage: 'ready', label: 'Starting download…', percent: 100 }));
+            window.location.href = '{% url "psb-backup-job-download" %}?job_id=' + encodeURIComponent(jobId);
+            setTimeout(function () {
+              updateRoadmap({ stage: 'success', label: 'Download started — choose where to save on this computer', percent: 100, bytes: data.job.bytes, files: data.job.files });
+              setBusy(false);
+              const dl = document.getElementById('psbBackupDownloadBtn');
+              if (dl) dl.textContent = 'Save to this computer';
+            }, 800);
+          } else if (stage === 'success' && !forDownload) {
+            stopPoll();
+            setBusy(false);
+            const run = document.getElementById('psbBackupRunBtn');
+            if (run) run.textContent = 'Run on server now';
+            renderBackupStatus({
+              last_status: 'success',
+              last_error: data.job.error || '',
+              last_bytes: data.job.bytes || 0,
+              last_file_count: data.job.files || 0,
+              last_finished_at: 'just now',
+            });
+          } else if (stage === 'failed') {
+            stopPoll();
+            setBusy(false);
+            const dl = document.getElementById('psbBackupDownloadBtn');
+            const run = document.getElementById('psbBackupRunBtn');
+            if (dl) dl.textContent = 'Save to this computer';
+            if (run) run.textContent = 'Run on server now';
+            alert(data.job.error || 'Backup failed');
+          }
+        })
+        .catch(() => {});
+    }, 900);
   }
 
   window.fillPsbBackupForm = function () {
@@ -1335,7 +1445,7 @@ document.addEventListener('keydown', function (event) {
     const finished = settings.last_finished_at || settings.last_finished_label || '—';
     const mb = ((Number(settings.last_bytes) || 0) / (1024 * 1024)).toFixed(2);
     box.innerHTML =
-      '<strong style="color:#0f172a;text-transform:capitalize;">Status: ' + status + '</strong><br>' +
+      '<strong style="color:#0f172a;text-transform:capitalize;">Last backup: ' + status + '</strong><br>' +
       'Last finished: ' + finished + '<br>' +
       'Last size: ' + mb + ' MB · ' + (settings.last_file_count || 0) + ' files' +
       (settings.last_error ? '<br><span style="color:#b45309;">' + settings.last_error + '</span>' : '');
@@ -1359,23 +1469,38 @@ document.addEventListener('keydown', function (event) {
       return;
     }
     const btn = document.getElementById('psbBackupDownloadBtn');
-    const box = document.getElementById('psbBackupStatus');
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = 'Preparing download…';
-    }
-    if (box) {
-      box.innerHTML = '<strong style="color:#0f172a;">Preparing full backup zip…</strong><br>When it finishes, your browser will save the file on this computer — choose Desktop, Downloads, USB, or E:\\ yourself.';
-    }
-    const url = '{% url "psb-backup-download" %}?organization_id=' + encodeURIComponent(opt.value);
-    // Navigate so the browser handles the file download response.
-    window.location.href = url;
-    setTimeout(function () {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Save to this computer';
-      }
-    }, 4000);
+    setBusy(true);
+    if (btn) btn.textContent = 'Preparing…';
+    updateRoadmap({ stage: 'starting', label: 'Starting backup', percent: 3 });
+    const body = new URLSearchParams({
+      organization_id: opt.value,
+      mode: 'download',
+    });
+    fetch('{% url "psb-backup-prepare" %}', {
+      method: 'POST',
+      headers: {
+        'X-CSRFToken': csrf,
+        'X-Requested-With': 'XMLHttpRequest',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
+    })
+      .then(async (r) => {
+        let data = {};
+        try { data = await r.json(); } catch (e) { data = {}; }
+        if (!r.ok || !data.ok) throw new Error(data.detail || 'Could not start backup');
+        return data;
+      })
+      .then((data) => {
+        if (data.job) updateRoadmap(data.job);
+        pollJob(data.job_id, { forDownload: true });
+      })
+      .catch((err) => {
+        setBusy(false);
+        if (btn) btn.textContent = 'Save to this computer';
+        showRoadmap(false);
+        alert(err.message || 'Could not start backup');
+      });
   };
 
   window.runPsbBackupNow = function () {
@@ -1390,22 +1515,17 @@ document.addEventListener('keydown', function (event) {
       return;
     }
     if (/^[a-zA-Z]:[\\/]/.test(path)) {
-      alert('That looks like a drive on your Windows PC (for example E:\\\\Backups). The server cannot write there. Click “Save to this computer”, then choose that folder in the browser download dialog.');
+      alert('That looks like a drive on your Windows PC. The server cannot write there. Use “Save to this computer”.');
       return;
     }
+    const btn = document.getElementById('psbBackupRunBtn');
+    setBusy(true);
+    if (btn) btn.textContent = 'Running…';
+    updateRoadmap({ stage: 'starting', label: 'Starting server backup', percent: 3 });
     const body = new URLSearchParams({
       organization_id: opt.value,
       destination_path: path,
     });
-    const btn = document.getElementById('psbBackupRunBtn');
-    const box = document.getElementById('psbBackupStatus');
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = 'Backing up…';
-    }
-    if (box) {
-      box.innerHTML = '<strong style="color:#0f172a;">Running backup…</strong><br>Building the full zip and saving it to your destination path.';
-    }
     fetch('{% url "psb-backup-run" %}', {
       method: 'POST',
       headers: {
@@ -1418,31 +1538,18 @@ document.addEventListener('keydown', function (event) {
       .then(async (r) => {
         let data = {};
         try { data = await r.json(); } catch (e) { data = {}; }
-        if (!r.ok || !data.ok) {
-          throw new Error(data.detail || ('Backup failed (' + r.status + ')'));
-        }
+        if (!r.ok || !data.ok) throw new Error(data.detail || 'Could not start backup');
         return data;
       })
       .then((data) => {
-        if (data.settings) {
-          renderBackupStatus(data.settings);
-          const optEl = selectedOption();
-          if (optEl) {
-            optEl.dataset.status = data.settings.last_status || '';
-            optEl.dataset.error = data.settings.last_error || '';
-            optEl.dataset.bytes = String(data.settings.last_bytes || 0);
-            optEl.dataset.files = String(data.settings.last_file_count || 0);
-            optEl.dataset.path = data.settings.destination_path || optEl.dataset.path || '';
-          }
-        }
-        alert(data.detail || 'Backup saved.');
+        if (data.job) updateRoadmap(data.job);
+        pollJob(data.job_id, { forDownload: false });
       })
-      .catch((err) => alert(err.message || 'Could not run backup'))
-      .finally(() => {
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = 'Run backup now';
-        }
+      .catch((err) => {
+        setBusy(false);
+        if (btn) btn.textContent = 'Run on server now';
+        showRoadmap(false);
+        alert(err.message || 'Could not run backup');
       });
   };
 

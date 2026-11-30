@@ -15,11 +15,11 @@ from .http import deny_access
 from .insurance_permissions import is_org_owner, membership_for_org
 from .models import Organization, OrganizationMembership
 from .organization_backup_models import OrganizationBackupSettings
+from .psb_backup_jobs import get_job, pop_job_file, start_backup_prepare_job
 from .psb_folder_backup import (
     BackupError,
     backup_settings_for,
     build_backup_zip_temp_path,
-    run_organization_backup,
 )
 
 logger = logging.getLogger(__name__)
@@ -100,8 +100,60 @@ def psb_backup_save_settings(request):
 
 @login_required
 @require_POST
+def psb_backup_prepare(request):
+    """Start a background backup job (local download or server save) with progress stages."""
+    org_id = (request.POST.get("organization_id") or "").strip()
+    if not org_id.isdigit():
+        return JsonResponse({"ok": False, "detail": "Choose a PSB."}, status=400)
+    org = _require_owner_org(request, int(org_id))
+    mode = (request.POST.get("mode") or "download").strip().lower()
+    path = (request.POST.get("destination_path") or "").strip()
+    if mode == "server":
+        row = backup_settings_for(org)
+        if path:
+            row.destination_path = path[:500]
+            row.save(update_fields=["destination_path", "updated_at"])
+        path = row.destination_path
+        if not path:
+            return JsonResponse(
+                {
+                    "ok": False,
+                    "detail": "Server path is empty. To save on your PC, use “Save to this computer”.",
+                },
+                status=400,
+            )
+    else:
+        path = ""
+
+    job_id = start_backup_prepare_job(
+        organization_id=org.id,
+        user_id=request.user.id,
+        destination_path=path,
+    )
+    job = get_job(job_id) or {"job_id": job_id, "stage": "starting", "percent": 2}
+    return JsonResponse({"ok": True, "job_id": job_id, "job": job})
+
+
+@login_required
+@require_GET
+def psb_backup_job_status(request):
+    job_id = (request.GET.get("job_id") or "").strip()
+    if not job_id:
+        return JsonResponse({"ok": False, "detail": "Missing job."}, status=400)
+    job = get_job(job_id)
+    if not job:
+        return JsonResponse({"ok": False, "detail": "Job not found or expired."}, status=404)
+    org_id = job.get("organization_id")
+    if not org_id:
+        return JsonResponse({"ok": False, "detail": "Invalid job."}, status=400)
+    _require_owner_org(request, int(org_id))
+    return JsonResponse({"ok": True, "job": job})
+
+
+@login_required
+@require_POST
 def psb_backup_run_now(request):
-    """Run the backup now (synchronously) so it works even without a Celery worker."""
+    """Start a server-path backup job (progress via job status)."""
     org_id = (request.POST.get("organization_id") or "").strip()
     if not org_id.isdigit():
         return JsonResponse({"ok": False, "detail": "Choose a PSB."}, status=400)
@@ -111,51 +163,77 @@ def psb_backup_run_now(request):
     if path:
         row.destination_path = path[:500]
         row.save(update_fields=["destination_path", "updated_at"])
-    if not row.destination_path:
+    path = row.destination_path
+    if not path:
         return JsonResponse(
             {
                 "ok": False,
-                "detail": "Server path is empty. To save on your PC, use “Save to this computer”. A destination path is only for folders the server can write to.",
+                "detail": "Server path is empty. To save on your PC, use “Save to this computer”.",
             },
             status=400,
         )
-
-    try:
-        result = run_organization_backup(org, user=request.user, force_path=row.destination_path)
-    except BackupError as exc:
-        return JsonResponse(
-            {
-                "ok": False,
-                "detail": str(exc),
-                "settings": _serialize_settings(backup_settings_for(org)),
-            },
-            status=400,
-        )
-    except Exception:
-        logger.exception("PSB backup run-now failed for org %s", org.pk)
-        return JsonResponse(
-            {
-                "ok": False,
-                "detail": "Backup failed unexpectedly. Check server logs.",
-                "settings": _serialize_settings(backup_settings_for(org)),
-            },
-            status=500,
-        )
-
-    row = backup_settings_for(org)
-    return JsonResponse(
-        {
-            "ok": True,
-            "detail": f"Backup saved to {result['path']}",
-            "settings": _serialize_settings(row),
-        }
+    job_id = start_backup_prepare_job(
+        organization_id=org.id,
+        user_id=request.user.id,
+        destination_path=path,
     )
+    job = get_job(job_id) or {"job_id": job_id, "stage": "starting", "percent": 2}
+    return JsonResponse({"ok": True, "job_id": job_id, "job": job})
+
+
+@login_required
+@require_GET
+def psb_backup_job_download(request):
+    """Stream a prepared zip for a ready download job."""
+    job_id = (request.GET.get("job_id") or "").strip()
+    if not job_id:
+        messages.error(request, "Missing backup job.")
+        return redirect("dashboard")
+    job = get_job(job_id)
+    if not job:
+        messages.error(request, "Backup job expired. Start again.")
+        return redirect("dashboard")
+    org_id = job.get("organization_id")
+    if not org_id:
+        messages.error(request, "Invalid backup job.")
+        return redirect("dashboard")
+    _require_owner_org(request, int(org_id))
+    popped = pop_job_file(job_id)
+    if not popped:
+        messages.error(request, "Backup file is not ready yet.")
+        return redirect("dashboard")
+    tmp_path, filename = popped
+    try:
+        handle = open(tmp_path, "rb")
+        response = FileResponse(handle, as_attachment=True, filename=filename, content_type="application/zip")
+        original_close = response.close
+
+        def close_with_cleanup():
+            try:
+                original_close()
+            finally:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+        response.close = close_with_cleanup
+        response["Cache-Control"] = "no-store, private"
+        return response
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        logger.exception("PSB backup job download failed for job %s", job_id)
+        messages.error(request, "Could not download the backup zip.")
+        return redirect("dashboard")
 
 
 @login_required
 @require_GET
 def psb_backup_download(request):
-    """Build the full PSB zip and stream it as a file download."""
+    """Legacy direct download (sync). Prefer prepare + job download for progress UI."""
     org_id = (request.GET.get("organization_id") or "").strip()
     if not org_id.isdigit():
         messages.error(request, "Choose a PSB.")

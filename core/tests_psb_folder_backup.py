@@ -172,6 +172,10 @@ class PSBFolderBackupTests(TestCase):
             self.assertTrue(expected.is_file())
 
     def test_run_now_endpoint_owner_only(self):
+        import time
+
+        from core.psb_backup_jobs import get_job
+
         with tempfile.TemporaryDirectory() as tmp:
             url = reverse("psb-backup-run")
             self.http.login(username="folder_agent", password="pass12345")
@@ -191,7 +195,15 @@ class PSBFolderBackupTests(TestCase):
             self.assertEqual(response.status_code, 200)
             payload = response.json()
             self.assertTrue(payload["ok"])
-            self.assertIn("saved", payload.get("detail", "").lower())
+            self.assertIn("job_id", payload)
+            job = None
+            for _ in range(80):
+                job = get_job(payload["job_id"])
+                if job and job.get("stage") in {"success", "failed"}:
+                    break
+                time.sleep(0.05)
+            self.assertIsNotNone(job)
+            self.assertEqual(job["stage"], "success")
             settings_row = backup_settings_for(self.org)
             settings_row.refresh_from_db()
             self.assertEqual(settings_row.last_status, OrganizationBackupSettings.Status.SUCCESS)

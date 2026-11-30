@@ -419,22 +419,37 @@ def _write_staff_and_org(organization, partial: Path) -> tuple[int, int]:
     return bytes_written, files
 
 
-def write_full_backup_zip_file(organization, zip_path: Path) -> dict:
+def write_full_backup_zip_file(organization, zip_path: Path, on_progress=None) -> dict:
     """
     Build the complete PSB backup zip (same payload as a download):
     manifest.json + data.json + all media files.
+    Optional on_progress(stage, percent=None, **extra) for UI roadmaps.
     """
+    def _progress(stage: str, percent: int | None = None, **extra):
+        if callable(on_progress):
+            try:
+                on_progress(stage, percent, **extra)
+            except Exception:
+                logger.exception("Backup progress callback failed")
+
     zip_path = Path(zip_path)
     zip_path.parent.mkdir(parents=True, exist_ok=True)
+    _progress("collecting", 10)
     manifest, data, media_files = build_backup_payload(organization)
     manifest = dict(manifest)
     manifest["layout"] = "download-zip-v1"
+    _progress("packing", 30, files_total=len(media_files))
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("manifest.json", json.dumps(manifest, indent=2, default=str))
         zf.writestr("data.json", json.dumps(data, indent=2, default=str))
-        for arcname, content in media_files:
+        total = max(len(media_files), 1)
+        for index, (arcname, content) in enumerate(media_files, start=1):
             zf.writestr(arcname, content)
+            if index == 1 or index == total or index % 25 == 0:
+                pct = 30 + int(60 * (index / total))
+                _progress("packing", pct, files_done=index, files_total=total)
     size = zip_path.stat().st_size
+    _progress("ready", 95, bytes=size, files=2 + len(media_files))
     return {
         "path": str(zip_path),
         "bytes": size,

@@ -24,6 +24,9 @@ from core.assistant import assistant_chat
 from core.offline_sync import service_worker
 from core.psb_backup_views import (
     psb_backup_download,
+    psb_backup_job_download,
+    psb_backup_job_status,
+    psb_backup_prepare,
     psb_backup_run_now,
     psb_backup_save_settings,
     psb_backup_status,
@@ -611,6 +614,9 @@ urlpatterns = [
     path("dashboard/psb/license/", edit_psb_license, name="edit-psb-license"),
     path("dashboard/psb/backup/status/", psb_backup_status, name="psb-backup-status"),
     path("dashboard/psb/backup/settings/", psb_backup_save_settings, name="psb-backup-settings"),
+    path("dashboard/psb/backup/prepare/", psb_backup_prepare, name="psb-backup-prepare"),
+    path("dashboard/psb/backup/job-status/", psb_backup_job_status, name="psb-backup-job-status"),
+    path("dashboard/psb/backup/job-download/", psb_backup_job_download, name="psb-backup-job-download"),
     path("dashboard/psb/backup/run/", psb_backup_run_now, name="psb-backup-run"),
     path("dashboard/psb/backup/download/", psb_backup_download, name="psb-backup-download"),
     path("dashboard/reports/monthly-pdf/", monthly_report_pdf, name="monthly-report-pdf"),
