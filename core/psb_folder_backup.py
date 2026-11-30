@@ -408,10 +408,35 @@ def _write_staff_and_org(organization, partial: Path) -> tuple[int, int]:
     return bytes_written, files
 
 
+def write_full_backup_zip_file(organization, zip_path: Path) -> dict:
+    """
+    Build the complete PSB backup zip (same payload as a download):
+    manifest.json + data.json + all media files.
+    """
+    zip_path = Path(zip_path)
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest, data, media_files = build_backup_payload(organization)
+    manifest = dict(manifest)
+    manifest["layout"] = "download-zip-v1"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest, indent=2, default=str))
+        zf.writestr("data.json", json.dumps(data, indent=2, default=str))
+        for arcname, content in media_files:
+            zf.writestr(arcname, content)
+    size = zip_path.stat().st_size
+    return {
+        "path": str(zip_path),
+        "bytes": size,
+        "files": 2 + len(media_files),
+        "manifest": manifest,
+    }
+
+
 def write_organization_backup_tree(organization, destination_path: str) -> dict:
     """
-    Write the readable backup under destination_path/RegiManager-Backup/<slug>/.
-    Uses a .partial folder and replaces the previous folder only on success.
+    Compatibility helper: still builds a readable folder tree under
+    destination_path/RegiManager-Backup/<slug>/. Prefer save_backup_zip_to_destination
+    for run-now / automation.
     """
     estimated = estimate_backup_bytes(organization)
     backup_root = preflight_destination(destination_path, estimated_bytes=estimated)
@@ -443,7 +468,6 @@ def write_organization_backup_tree(organization, destination_path: str) -> dict:
         bytes_written += size
         files += count
 
-        # Atomic replace: keep yesterday intact until this write succeeds.
         if final_dir.exists():
             shutil.rmtree(final_dir)
         partial_dir.rename(final_dir)
@@ -459,17 +483,39 @@ def write_organization_backup_tree(organization, destination_path: str) -> dict:
     }
 
 
+def save_backup_zip_to_destination(organization, destination_path: str) -> dict:
+    """
+    Build the full downloadable backup zip, then place it at the configured path:
+      <destination>/RegiManager-Backup/psb-backup-<slug>.zip
+    Writes to a .partial file first and only replaces the previous zip on success.
+    """
+    estimated = estimate_backup_bytes(organization)
+    backup_root = preflight_destination(destination_path, estimated_bytes=estimated)
+    filename = stable_backup_zip_name(organization)
+    final_zip = backup_root / filename
+    partial_zip = backup_root / f"{filename}.partial"
+    if partial_zip.exists():
+        partial_zip.unlink()
+    try:
+        result = write_full_backup_zip_file(organization, partial_zip)
+        if final_zip.exists():
+            final_zip.unlink()
+        partial_zip.rename(final_zip)
+        result["path"] = str(final_zip)
+        result["manifest"] = dict(result["manifest"])
+        result["manifest"]["destination"] = str(final_zip)
+        return result
+    except Exception:
+        if partial_zip.exists():
+            partial_zip.unlink(missing_ok=True)
+        raise
+
+
 def build_readable_backup_zip(organization) -> tuple[bytes, str]:
-    """Build a zip of the readable tree in a temp folder (for portal download)."""
+    """Build the same full backup zip used for download and path saves."""
     with tempfile.TemporaryDirectory(prefix="psb-backup-") as tmp:
-        tmp_root = Path(tmp)
-        result = write_organization_backup_tree(organization, str(tmp_root))
-        zip_path = tmp_root / stable_backup_zip_name(organization)
-        tree_root = Path(result["path"])
-        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for path in tree_root.rglob("*"):
-                if path.is_file():
-                    zf.write(path, arcname=str(path.relative_to(tmp_root / BACKUP_ROOT_NAME)))
+        zip_path = Path(tmp) / stable_backup_zip_name(organization)
+        write_full_backup_zip_file(organization, zip_path)
         return zip_path.read_bytes(), zip_path.name
 
 
@@ -522,19 +568,20 @@ def mark_backup_result(settings_row, *, ok: bool, path: str = "", bytes_written:
 
 
 def run_organization_backup(organization, *, user=None, force_path: str | None = None) -> dict:
+    """Build the full backup zip (download package) and place it at the destination path."""
     settings_row = backup_settings_for(organization)
     path = (force_path if force_path is not None else settings_row.destination_path) or ""
     if not try_acquire_backup_lock(settings_row, user=user):
         raise BackupError("A backup is already running for this PSB. Try again later.")
     try:
-        result = write_organization_backup_tree(organization, path)
+        result = save_backup_zip_to_destination(organization, path)
         mark_backup_result(
             settings_row,
             ok=True,
             path=result["path"],
             bytes_written=result["bytes"],
             files=result["files"],
-            error=f"Saved to {result['path']}",
+            error=f"Saved zip to {result['path']}",
         )
         return result
     except BackupError as exc:

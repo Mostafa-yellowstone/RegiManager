@@ -26,7 +26,7 @@ class OrganizationBackupSettings(models.Model):
         max_length=500,
         blank=True,
         default="",
-        help_text="Absolute folder on the server (or a mounted drive/share) where RegiManager-Backup is written.",
+        help_text="Absolute folder on the server (or a mounted drive/share) where RegiManager-Backup zip files are written.",
     )
     schedule_hour = models.PositiveSmallIntegerField(
         default=2,

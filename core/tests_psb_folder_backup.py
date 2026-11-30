@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
+import zipfile
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
@@ -24,9 +26,12 @@ from core.psb_folder_backup import (
     BACKUP_ROOT_NAME,
     BackupError,
     backup_settings_for,
+    build_readable_backup_zip,
     org_backup_dirname,
     preflight_destination,
     run_organization_backup,
+    save_backup_zip_to_destination,
+    stable_backup_zip_name,
     write_organization_backup_tree,
 )
 from core.tasks import dispatch_due_psb_folder_backups, run_psb_folder_backup
@@ -95,21 +100,35 @@ class PSBFolderBackupTests(TestCase):
             manifest = json.loads((root / "_meta" / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["layout"], "folder-tree-v1")
 
-    def test_overwrite_replaces_prior_folder(self):
+    def test_overwrite_replaces_prior_zip(self):
         with tempfile.TemporaryDirectory() as tmp:
-            first = write_organization_backup_tree(self.org, tmp)
-            marker = Path(first["path"]) / "OLD_MARKER.txt"
-            marker.write_text("yesterday", encoding="utf-8")
-            second = write_organization_backup_tree(self.org, tmp)
+            first = save_backup_zip_to_destination(self.org, tmp)
+            first_path = Path(first["path"])
+            self.assertTrue(first_path.is_file())
+            first_path.write_bytes(b"yesterday-marker-not-a-real-zip")
+            second = save_backup_zip_to_destination(self.org, tmp)
             self.assertEqual(Path(first["path"]), Path(second["path"]))
-            self.assertFalse(marker.exists())
-            self.assertTrue((Path(second["path"]) / "_meta" / "manifest.json").exists())
+            self.assertNotEqual(Path(second["path"]).read_bytes()[:20], b"yesterday-marker-not")
+            with zipfile.ZipFile(second["path"]) as zf:
+                names = zf.namelist()
+            self.assertIn("manifest.json", names)
+            self.assertIn("data.json", names)
             partials = list(Path(tmp, BACKUP_ROOT_NAME).glob("*.partial"))
             self.assertEqual(partials, [])
 
+    def test_download_zip_contains_full_payload(self):
+        payload, filename = build_readable_backup_zip(self.org)
+        self.assertTrue(filename.endswith(".zip"))
+        with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+            names = zf.namelist()
+            self.assertIn("manifest.json", names)
+            self.assertIn("data.json", names)
+            manifest = json.loads(zf.read("manifest.json"))
+        self.assertEqual(manifest["layout"], "download-zip-v1")
+
     def test_invalid_path_fails_without_deleting_good_backup(self):
         with tempfile.TemporaryDirectory() as tmp:
-            good = write_organization_backup_tree(self.org, tmp)
+            good = save_backup_zip_to_destination(self.org, tmp)
             good_path = Path(good["path"])
             self.assertTrue(good_path.exists())
             settings_row = backup_settings_for(self.org)
@@ -149,8 +168,8 @@ class PSBFolderBackupTests(TestCase):
             self.assertIn("Queued 1", result)
             row.refresh_from_db()
             self.assertEqual(row.last_status, OrganizationBackupSettings.Status.SUCCESS)
-            expected = Path(tmp) / BACKUP_ROOT_NAME / org_backup_dirname(self.org)
-            self.assertTrue(expected.exists())
+            expected = Path(tmp) / BACKUP_ROOT_NAME / stable_backup_zip_name(self.org)
+            self.assertTrue(expected.is_file())
 
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
     def test_run_now_endpoint_owner_only(self):
@@ -176,7 +195,7 @@ class PSBFolderBackupTests(TestCase):
             settings_row = backup_settings_for(self.org)
             settings_row.refresh_from_db()
             self.assertEqual(settings_row.last_status, OrganizationBackupSettings.Status.SUCCESS)
-            self.assertTrue((Path(tmp) / BACKUP_ROOT_NAME / org_backup_dirname(self.org)).exists())
+            self.assertTrue((Path(tmp) / BACKUP_ROOT_NAME / stable_backup_zip_name(self.org)).is_file())
 
     def test_status_endpoint_owner_only(self):
         url = reverse("psb-backup-status")
@@ -199,7 +218,7 @@ class PSBFolderBackupTests(TestCase):
             row.save()
             with self.assertRaises(BackupError):
                 run_organization_backup(self.org)
-            final = Path(tmp) / BACKUP_ROOT_NAME / org_backup_dirname(self.org)
+            final = Path(tmp) / BACKUP_ROOT_NAME / stable_backup_zip_name(self.org)
             self.assertFalse(final.exists())
 
     def test_task_marks_success(self):

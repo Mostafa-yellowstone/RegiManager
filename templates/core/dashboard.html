@@ -1168,7 +1168,7 @@ function startAutomationScan() {
         </span>
         <span class="psb-tools-card__body">
           <strong>Backup PSB data</strong>
-          <span>Export clients, documents, insurance, TLC, E-ZPass and spaces to a folder.</span>
+          <span>Download a full zip of all PSB info, or save that zip to your backup path.</span>
         </span>
         <span class="psb-tools-card__go" aria-hidden="true">Open</span>
       </button>
@@ -1191,7 +1191,7 @@ function startAutomationScan() {
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:1rem;">
       <div>
         <h3 style="margin:0;font-weight:850;font-size:1.1rem;">Backup PSB data</h3>
-        <p style="margin:0.35rem 0 0;color:#64748b;font-size:0.88rem;line-height:1.45;">Writes clients, documents, insurance, TLC, E-ZPass and other space files into a clean folder tree. Each run overwrites the previous backup for that PSB.</p>
+        <p style="margin:0.35rem 0 0;color:#64748b;font-size:0.88rem;line-height:1.45;">Builds one full zip of all PSB info (clients, docs, insurance, TLC, E-ZPass, spaces, staff). Download it, or save that same zip to your destination path — each run overwrites yesterday’s file.</p>
       </div>
       <button type="button" onclick="closePsbBackupManager()" style="background:transparent;border:none;font-size:1.5rem;cursor:pointer;color:#94a3b8;">&times;</button>
     </div>
@@ -1220,7 +1220,7 @@ function startAutomationScan() {
       <div>
         <label class="field-label" for="psbBackupPath">Destination path (saved once)</label>
         <input type="text" id="psbBackupPath" name="destination_path" class="field-input" placeholder="e.g. /mnt/backups or E:\RegiManagerBackups" autocomplete="off">
-        <p style="margin:0.35rem 0 0;color:#64748b;font-size:0.78rem;">Must be a folder the <em>server</em> can write to (mounted drive or share). Backup lands in <code>RegiManager-Backup/&lt;PSB&gt;/</code>.</p>
+        <p style="margin:0.35rem 0 0;color:#64748b;font-size:0.78rem;">Folder the <em>server</em> can write to. Run/automation saves <code>RegiManager-Backup/psb-backup-&lt;psb&gt;.zip</code> there (same package as Download zip).</p>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
         <label style="display:flex;align-items:center;gap:0.55rem;font-weight:700;color:#0f172a;">
