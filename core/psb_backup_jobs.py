@@ -36,10 +36,13 @@ def job_cache_key(job_id: str) -> str:
 
 
 def _job_dir() -> Path:
-    root = Path(
-        getattr(settings, "PSB_BACKUP_JOB_DIR", "")
-        or (Path(tempfile.gettempdir()) / "regimanager-psb-backup-jobs")
-    )
+    configured = (getattr(settings, "PSB_BACKUP_JOB_DIR", "") or "").strip()
+    if configured:
+        root = Path(configured)
+    else:
+        # Prefer project-local folder so all gunicorn workers share the same path.
+        base = Path(getattr(settings, "BASE_DIR", tempfile.gettempdir()))
+        root = base / "tmp" / "psb-backup-jobs"
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -103,8 +106,8 @@ def start_backup_prepare_job(*, organization_id: int, user_id: int | None = None
     """
     Start a zip build and return job_id immediately for roadmap polling.
 
-    Never builds the zip inside the HTTP request — that caused gateway 502/HTML
-    500s ("Server error while starting backup") on SQLite/DEBUG and large PSBs.
+    Always runs in a local background thread (not Celery). Queuing to Celery left
+    jobs stuck at "starting 2%" whenever the worker was down or not consuming.
     """
     job_id = uuid.uuid4().hex
     _set_job(
@@ -120,6 +123,7 @@ def start_backup_prepare_job(*, organization_id: int, user_id: int | None = None
         bytes=0,
         files=0,
         label=STAGE_LABELS["starting"],
+        heartbeat_at="",
     )
     job_kwargs = {
         "job_id": job_id,
@@ -132,23 +136,6 @@ def start_backup_prepare_job(*, organization_id: int, user_id: int | None = None
         _run_prepare_job(**job_kwargs)
         return job_id
 
-    # Prefer Celery when a real worker will pick it up (not eager-in-request).
-    eager = bool(getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False))
-    if not eager:
-        try:
-            from .tasks import prepare_psb_backup_zip_job
-
-            prepare_psb_backup_zip_job.delay(
-                job_id,
-                organization_id,
-                user_id,
-                (destination_path or "").strip(),
-            )
-            return job_id
-        except Exception:
-            logger.exception("Celery enqueue failed for backup job %s; using thread", job_id)
-
-    # DEBUG / eager / broker down: real background thread so HTTP returns now.
     _start_prepare_thread(**job_kwargs)
     return job_id
 
@@ -156,8 +143,10 @@ def start_backup_prepare_job(*, organization_id: int, user_id: int | None = None
 def _run_prepare_job(*, job_id: str, organization_id: int, user_id: int | None, destination_path: str):
     close_old_connections()
     tmp_path = None
+    stop_heartbeat = threading.Event()
     try:
         from django.contrib.auth import get_user_model
+        from django.utils import timezone as dj_tz
 
         from .models import Organization
         from .psb_folder_backup import (
@@ -171,9 +160,19 @@ def _run_prepare_job(*, job_id: str, organization_id: int, user_id: int | None, 
             write_full_backup_zip_file,
         )
 
+        # Immediate heartbeat so the roadmap leaves 2% even before DB work starts.
+        _set_job(
+            job_id,
+            stage="starting",
+            percent=4,
+            label="Backup worker started…",
+            heartbeat_at=dj_tz.now().isoformat(),
+            alive=True,
+        )
+
         org = Organization.objects.filter(id=organization_id).first()
         if org is None:
-            _set_job(job_id, stage="failed", percent=100, error="PSB not found.", label=STAGE_LABELS["failed"])
+            _set_job(job_id, stage="failed", percent=100, error="PSB not found.", label=STAGE_LABELS["failed"], alive=False)
             return
 
         user = None
@@ -181,7 +180,12 @@ def _run_prepare_job(*, job_id: str, organization_id: int, user_id: int | None, 
             user = get_user_model().objects.filter(id=user_id).first()
 
         def on_progress(stage: str, percent: int | None = None, **extra):
-            payload = {"stage": stage, "label": STAGE_LABELS.get(stage, stage)}
+            payload = {
+                "stage": stage,
+                "label": STAGE_LABELS.get(stage, stage),
+                "heartbeat_at": dj_tz.now().isoformat(),
+                "alive": True,
+            }
             if percent is not None:
                 payload["percent"] = max(0, min(100, int(percent)))
             for key in ("files_done", "files_total", "bytes", "files"):
@@ -189,7 +193,30 @@ def _run_prepare_job(*, job_id: str, organization_id: int, user_id: int | None, 
                     payload[key] = extra[key]
             _set_job(job_id, **payload)
 
-        on_progress("starting", 5)
+        def _heartbeat_loop():
+            soft = 10
+            while not stop_heartbeat.wait(1.5):
+                current = get_job(job_id) or {}
+                stage = current.get("stage") or "starting"
+                if stage in {"ready", "success", "failed"}:
+                    break
+                soft = min(int(current.get("percent") or soft) + 1, 34 if stage in {"starting", "collecting"} else 78)
+                _set_job(
+                    job_id,
+                    heartbeat_at=dj_tz.now().isoformat(),
+                    alive=True,
+                    percent=max(int(current.get("percent") or 0), soft),
+                    label=current.get("label") or STAGE_LABELS.get(stage, stage),
+                    stage=stage,
+                )
+
+        threading.Thread(
+            target=_heartbeat_loop,
+            daemon=True,
+            name=f"psb-backup-hb-{job_id[:8]}",
+        ).start()
+
+        on_progress("starting", 6)
         on_progress("collecting", 10)
 
         if destination_path:
@@ -218,6 +245,7 @@ def _run_prepare_job(*, job_id: str, organization_id: int, user_id: int | None, 
                     files=result["files"],
                     error=f"Saved zip to {final_zip}",
                 )
+                stop_heartbeat.set()
                 _set_job(
                     job_id,
                     stage="success",
@@ -228,6 +256,7 @@ def _run_prepare_job(*, job_id: str, organization_id: int, user_id: int | None, 
                     files=result["files"],
                     error=f"Saved zip to {final_zip}",
                     label=STAGE_LABELS["success"],
+                    alive=False,
                 )
             except Exception as exc:
                 mark_backup_result(settings_row, ok=False, error=str(exc)[:2000])
@@ -239,6 +268,7 @@ def _run_prepare_job(*, job_id: str, organization_id: int, user_id: int | None, 
         tmp_path = Path(name)
         filename = stable_backup_zip_name(org)
         result = write_full_backup_zip_file(org, tmp_path, on_progress=on_progress)
+        stop_heartbeat.set()
         _set_job(
             job_id,
             stage="ready",
@@ -249,6 +279,7 @@ def _run_prepare_job(*, job_id: str, organization_id: int, user_id: int | None, 
             files=result["files"],
             error="",
             label=STAGE_LABELS["ready"],
+            alive=False,
         )
         tmp_path = None
     except Exception as exc:
@@ -258,6 +289,7 @@ def _run_prepare_job(*, job_id: str, organization_id: int, user_id: int | None, 
                 Path(tmp_path).unlink()
             except OSError:
                 pass
+        stop_heartbeat.set()
         _set_job(
             job_id,
             stage="failed",
@@ -265,8 +297,10 @@ def _run_prepare_job(*, job_id: str, organization_id: int, user_id: int | None, 
             error=str(exc)[:2000],
             file_path="",
             label=STAGE_LABELS["failed"],
+            alive=False,
         )
     finally:
+        stop_heartbeat.set()
         close_old_connections()
 
 

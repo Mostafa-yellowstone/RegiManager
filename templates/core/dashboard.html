@@ -1345,16 +1345,25 @@ document.addEventListener('keydown', function (event) {
     if (el) el.hidden = !show;
   }
 
+  function setRoadmapWorking(working) {
+    const el = document.getElementById('psbBackupRoadmap');
+    if (el) el.classList.toggle('is-working', !!working);
+  }
+
   function updateRoadmap(job) {
     showRoadmap(true);
     const stage = job.stage || 'starting';
+    const working = ['starting', 'collecting', 'packing', 'saving'].indexOf(stage) !== -1;
+    setRoadmapWorking(working);
     const label = job.label || stage;
     const percent = Math.max(0, Math.min(100, Number(job.percent) || 0));
     const labelEl = document.getElementById('psbBackupRoadmapLabel');
     const fillEl = document.getElementById('psbBackupRoadmapFill');
     const metaEl = document.getElementById('psbBackupRoadmapMeta');
-    if (labelEl) labelEl.textContent = label;
-    if (fillEl) fillEl.style.width = percent + '%';
+    if (labelEl) {
+      labelEl.textContent = working ? (label + (label.indexOf('…') === -1 ? '…' : '')) : label;
+    }
+    if (fillEl) fillEl.style.width = Math.max(percent, working ? 6 : 0) + '%';
     const idx = ROADMAP_ORDER.indexOf(stage === 'saving' ? 'packing' : stage);
     document.querySelectorAll('#psbBackupRoadmap .psb-backup-roadmap__steps li').forEach((li) => {
       const s = li.getAttribute('data-stage');
@@ -1364,6 +1373,8 @@ document.addEventListener('keydown', function (event) {
       li.classList.toggle('is-failed', stage === 'failed' && (s === 'starting' || s === 'packing' || s === 'ready'));
     });
     let meta = percent + '%';
+    if (working) meta += ' · working';
+    if (job.alive) meta += ' · live';
     if (job.files_done && job.files_total) meta += ' · ' + job.files_done + '/' + job.files_total + ' files packed';
     else if (job.files) meta += ' · ' + job.files + ' files';
     if (job.bytes) meta += ' · ' + (Number(job.bytes) / (1024 * 1024)).toFixed(2) + ' MB';
@@ -1373,6 +1384,7 @@ document.addEventListener('keydown', function (event) {
 
   function markRoadmapFailed(message) {
     stopStartPulse();
+    setRoadmapWorking(false);
     updateRoadmap({
       stage: 'failed',
       label: 'Could not start / backup failed',
@@ -1387,13 +1399,13 @@ document.addEventListener('keydown', function (event) {
     startPulsePercent = 3;
     updateRoadmap({ stage: 'starting', label: label || 'Starting backup…', percent: startPulsePercent });
     startPulseTimer = setInterval(function () {
-      // Soft pulse while the start request / first poll is in flight.
       hideBrandLoader();
       if (startPulsePercent < 18) startPulsePercent += 1;
       updateRoadmap({
         stage: 'starting',
         label: label || 'Starting backup… talking to server',
         percent: startPulsePercent,
+        alive: true,
       });
     }, 450);
   }
@@ -1522,8 +1534,10 @@ document.addEventListener('keydown', function (event) {
 
   function pollJob(jobId, { forDownload, dirHandle }) {
     stopPoll();
-    stopStartPulse();
+    // Keep a light UI pulse while waiting for the first real worker heartbeat.
     hideBrandLoader();
+    let lastPercent = 2;
+    let stuckTicks = 0;
     pollTimer = setInterval(function () {
       hideBrandLoader();
       fetch('{% url "psb-backup-job-status" %}?job_id=' + encodeURIComponent(jobId), {
@@ -1542,26 +1556,52 @@ document.addEventListener('keydown', function (event) {
                 stage: 'starting',
                 label: 'Waiting for progress…',
                 percent: Math.max(startPulsePercent, 12),
+                alive: true,
                 error: (data && (data.detail || data.message)) || 'Status check retrying…',
               });
             }
             return;
           }
-          updateRoadmap(data.job);
-          const stage = data.job.stage;
+          stopStartPulse();
+          const job = data.job;
+          const pct = Number(job.percent) || 0;
+          if (pct <= lastPercent + 0.1 && ['starting', 'collecting', 'packing', 'saving'].indexOf(job.stage) !== -1) {
+            stuckTicks += 1;
+          } else {
+            stuckTicks = 0;
+            lastPercent = pct;
+          }
+          if (stuckTicks > 0 && stuckTicks % 2 === 0) {
+            job.percent = Math.min(pct + 1, job.stage === 'packing' ? 88 : 34);
+            job.alive = true;
+            if (!/\.\.\.|…/.test(job.label || '')) {
+              job.label = (job.label || 'Working') + '…';
+            }
+          }
+          if (stuckTicks > 40 && job.stage === 'starting' && pct < 5) {
+            markRoadmapFailed('Backup worker never advanced past start. Refresh and try again.');
+            stopPoll();
+            setBusy(false);
+            resetDownloadBtn();
+            return;
+          }
+          updateRoadmap(job);
+          const stage = job.stage;
           if (stage === 'ready' && forDownload) {
             stopPoll();
-            deliverReadyBackup(jobId, data.job, dirHandle || null);
+            setRoadmapWorking(false);
+            deliverReadyBackup(jobId, job, dirHandle || null);
           } else if (stage === 'success' && !forDownload) {
             stopPoll();
+            setRoadmapWorking(false);
             setBusy(false);
             const run = document.getElementById('psbBackupRunBtn');
             if (run) run.textContent = 'Run on server now';
             renderBackupStatus({
               last_status: 'success',
-              last_error: data.job.error || '',
-              last_bytes: data.job.bytes || 0,
-              last_file_count: data.job.files || 0,
+              last_error: job.error || '',
+              last_bytes: job.bytes || 0,
+              last_file_count: job.files || 0,
               last_finished_at: 'just now',
             });
           } else if (stage === 'failed') {
@@ -1570,7 +1610,7 @@ document.addEventListener('keydown', function (event) {
             resetDownloadBtn();
             const run = document.getElementById('psbBackupRunBtn');
             if (run) run.textContent = 'Run on server now';
-            markRoadmapFailed(data.job.error || 'Backup failed');
+            markRoadmapFailed(job.error || 'Backup failed');
           }
         })
         .catch(() => {
@@ -1578,9 +1618,10 @@ document.addEventListener('keydown', function (event) {
             stage: 'starting',
             label: 'Reconnecting to progress…',
             percent: Math.max(startPulsePercent, 10),
+            alive: true,
           });
         });
-    }, 700);
+    }, 500);
   }
 
   window.fillPsbBackupForm = function () {

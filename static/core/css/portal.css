@@ -733,6 +733,39 @@ html.portal-theme-dark #psbBackupStatus {
     border-radius: inherit;
     background: linear-gradient(90deg, #2563eb, #22c55e);
     transition: width 0.35s ease;
+    position: relative;
+    overflow: hidden;
+}
+.psb-backup-roadmap.is-working .psb-backup-roadmap__fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.45) 45%,
+      transparent 100%
+    );
+    transform: translateX(-100%);
+    animation: psb-backup-shimmer 1.1s linear infinite;
+}
+.psb-backup-roadmap.is-working .psb-backup-roadmap__head span {
+    animation: psb-backup-pulse-label 1.2s ease-in-out infinite;
+}
+.psb-backup-roadmap.is-working .psb-backup-roadmap__steps li.is-active span {
+    animation: psb-backup-pulse-dot 1s ease-in-out infinite;
+}
+@keyframes psb-backup-shimmer {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(120%); }
+}
+@keyframes psb-backup-pulse-label {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+}
+@keyframes psb-backup-pulse-dot {
+    0%, 100% { box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.18); transform: scale(1); }
+    50% { box-shadow: 0 0 0 7px rgba(37, 99, 235, 0.28); transform: scale(1.06); }
 }
 .psb-backup-roadmap__steps {
     list-style: none;
