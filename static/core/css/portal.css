@@ -414,56 +414,70 @@ body.portal-body .dashboard-hero .brand-pill {
 }
 
 .hero-actions .hero-action-btn,
-.hero-actions .hero-tools__toggle {
+.hero-actions .hero-tools__toggle,
+body.portal-body .hero-actions .hero-tools__toggle.btn {
     display: inline-flex !important;
-    align-items: center;
-    justify-content: center;
-    gap: 0.85rem !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 12px !important;
+    column-gap: 12px !important;
     white-space: nowrap;
 }
-.hero-actions .hero-action-btn > svg,
-.hero-actions .hero-tools__toggle > svg {
-    flex-shrink: 0;
-    display: block;
-    margin: 0 !important;
+.hero-actions .hero-action-btn__icon,
+.hero-actions .hero-tools__toggle .hero-action-btn__icon {
+    flex-shrink: 0 !important;
+    display: block !important;
+    width: 18px;
+    height: 18px;
+    margin: 0 12px 0 0 !important;
 }
 .hero-actions .hero-action-btn > span,
 .hero-actions .hero-tools__label {
     display: inline-block;
     line-height: 1.2;
-    margin: 0;
+    margin: 0 !important;
 }
 
-.hero-tools__toggle {
-    padding: 0.78rem 1.15rem !important;
+body.portal-body .hero-tools__toggle.btn {
+    padding: 0.8rem 1.2rem !important;
     border-radius: 14px !important;
-    border: 1px solid rgba(255, 255, 255, 0.28) !important;
-    background: rgba(15, 23, 42, 0.35) !important;
-    color: #f8fafc !important;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+    border: 1px solid rgba(255, 255, 255, 0.35) !important;
+    background: #1d4ed8 !important;
+    color: #ffffff !important;
+    box-shadow: 0 10px 24px rgba(29, 78, 216, 0.35) !important;
     font-weight: 750 !important;
-    transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+    transition: transform 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
 }
-.hero-tools__toggle:hover {
+body.portal-body .hero-tools__toggle.btn:hover {
     transform: translateY(-1px);
-    background: rgba(37, 99, 235, 0.45) !important;
-    border-color: rgba(147, 197, 253, 0.55) !important;
-    color: #fff !important;
+    background: #2563eb !important;
+    border-color: rgba(191, 219, 254, 0.7) !important;
+    color: #ffffff !important;
+    box-shadow: 0 14px 28px rgba(37, 99, 235, 0.4) !important;
+}
+body.portal-body .hero-tools__toggle.btn svg {
+    stroke: #ffffff !important;
+    color: #ffffff !important;
 }
 .hero-tools__label {
     font-size: 0.95rem;
     letter-spacing: 0.01em;
+    color: inherit !important;
 }
 
+.psb-tools-hub-overlay {
+    background: rgba(15, 23, 42, 0.55) !important;
+}
 .psb-tools-hub {
     width: min(720px, 96vw);
     max-height: 90vh;
     overflow: auto;
     border-radius: 22px;
-    background: linear-gradient(180deg, #ffffff 0%, #f7f9fc 100%);
-    border: 1px solid rgba(148, 163, 184, 0.28);
-    box-shadow: 0 28px 70px rgba(15, 23, 42, 0.28);
+    background: #ffffff !important;
+    border: 1px solid #dbe3ef !important;
+    box-shadow: 0 28px 70px rgba(15, 23, 42, 0.28) !important;
     padding: 1.35rem 1.4rem 1.45rem;
+    opacity: 1 !important;
     animation: psb-tools-hub-in 0.2s ease-out;
 }
 @keyframes psb-tools-hub-in {
@@ -483,23 +497,23 @@ body.portal-body .dashboard-hero .brand-pill {
     font-weight: 800;
     letter-spacing: 0.1em;
     text-transform: uppercase;
-    color: #64748b;
+    color: #64748b !important;
 }
 .psb-tools-hub__title {
     margin: 0.25rem 0 0;
     font-size: 1.35rem;
     font-weight: 850;
-    color: #0f172a;
+    color: #0f172a !important;
 }
 .psb-tools-hub__sub {
     margin: 0.4rem 0 0;
-    color: #64748b;
+    color: #64748b !important;
     font-size: 0.9rem;
     line-height: 1.45;
     max-width: 36rem;
 }
 .psb-tools-hub__close {
-    background: rgba(148, 163, 184, 0.12);
+    background: #e2e8f0 !important;
     border: 0;
     width: 2.25rem;
     height: 2.25rem;
@@ -507,12 +521,12 @@ body.portal-body .dashboard-hero .brand-pill {
     font-size: 1.45rem;
     line-height: 1;
     cursor: pointer;
-    color: #64748b;
+    color: #334155 !important;
     flex-shrink: 0;
 }
 .psb-tools-hub__close:hover {
-    background: rgba(148, 163, 184, 0.22);
-    color: #0f172a;
+    background: #cbd5e1 !important;
+    color: #0f172a !important;
 }
 .psb-tools-hub__grid {
     display: grid;
@@ -526,14 +540,15 @@ body.portal-body .dashboard-hero .brand-pill {
     align-items: center;
     gap: 1rem;
     text-align: left;
-    border: 1px solid rgba(148, 163, 184, 0.28);
-    background: #fff;
+    border: 1px solid #dbe3ef !important;
+    background: #ffffff !important;
     border-radius: 16px;
     padding: 1.05rem 1.1rem;
     cursor: pointer;
     color: inherit;
     box-shadow: 0 8px 20px rgba(15, 23, 42, 0.04);
     transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    opacity: 1 !important;
 }
 .psb-tools-card:hover {
     transform: translateY(-2px);
@@ -549,22 +564,22 @@ body.portal-body .dashboard-hero .brand-pill {
     flex-shrink: 0;
 }
 .psb-tools-card--license .psb-tools-card__icon {
-    background: rgba(9, 61, 230, 0.12);
-    color: #1d4ed8;
+    background: #dbeafe !important;
+    color: #1d4ed8 !important;
 }
 .psb-tools-card--backup .psb-tools-card__icon {
-    background: rgba(16, 185, 129, 0.14);
-    color: #047857;
+    background: #d1fae5 !important;
+    color: #047857 !important;
 }
 .psb-tools-card--soon .psb-tools-card__icon {
-    background: rgba(148, 163, 184, 0.16);
-    color: #64748b;
+    background: #e2e8f0 !important;
+    color: #64748b !important;
 }
 .psb-tools-card--license:hover {
-    border-color: rgba(37, 99, 235, 0.45);
+    border-color: #60a5fa !important;
 }
 .psb-tools-card--backup:hover {
-    border-color: rgba(16, 185, 129, 0.45);
+    border-color: #34d399 !important;
 }
 .psb-tools-card__body {
     display: flex;
@@ -575,11 +590,11 @@ body.portal-body .dashboard-hero .brand-pill {
 .psb-tools-card__body strong {
     font-size: 1.02rem;
     font-weight: 800;
-    color: #0f172a;
+    color: #0f172a !important;
 }
 .psb-tools-card__body > span {
     font-size: 0.86rem;
-    color: #64748b;
+    color: #64748b !important;
     line-height: 1.45;
 }
 .psb-tools-card__go {
@@ -592,51 +607,95 @@ body.portal-body .dashboard-hero .brand-pill {
     font-size: 0.78rem;
     font-weight: 800;
     letter-spacing: 0.02em;
-    background: #0f172a;
-    color: #fff;
+    background: #0f172a !important;
+    color: #fff !important;
 }
 .psb-tools-card--license .psb-tools-card__go {
-    background: #1d4ed8;
+    background: #1d4ed8 !important;
 }
 .psb-tools-card--backup .psb-tools-card__go {
-    background: #047857;
+    background: #047857 !important;
 }
 .psb-tools-card--soon {
     cursor: default;
-    opacity: 0.72;
-    background: #f8fafc;
+    background: #f8fafc !important;
 }
 .psb-tools-card--soon:hover {
     transform: none;
     box-shadow: 0 8px 20px rgba(15, 23, 42, 0.04);
 }
 .psb-tools-card--soon .psb-tools-card__go {
-    background: #94a3b8;
+    background: #94a3b8 !important;
 }
 
+html.portal-theme-dark .psb-tools-hub-overlay {
+    background: rgba(2, 6, 23, 0.72) !important;
+}
 html.portal-theme-dark .psb-tools-hub {
-    background: linear-gradient(180deg, #111827 0%, #0b1220 100%);
-    border-color: rgba(148, 163, 184, 0.22);
+    background: #1a2332 !important;
+    border-color: #334155 !important;
 }
 html.portal-theme-dark .psb-tools-hub__title,
 html.portal-theme-dark .psb-tools-card__body strong {
-    color: #f8fafc;
+    color: #f8fafc !important;
 }
 html.portal-theme-dark .psb-tools-hub__sub,
 html.portal-theme-dark .psb-tools-card__body > span,
 html.portal-theme-dark .psb-tools-hub__kicker {
-    color: #94a3b8;
+    color: #94a3b8 !important;
 }
 html.portal-theme-dark .psb-tools-card {
-    background: #1a2332;
-    border-color: rgba(148, 163, 184, 0.22);
+    background: #111827 !important;
+    border-color: #334155 !important;
 }
 html.portal-theme-dark .psb-tools-card--soon {
-    background: #141c28;
+    background: #0f172a !important;
 }
 html.portal-theme-dark .psb-tools-hub__close {
-    background: rgba(148, 163, 184, 0.14);
-    color: #cbd5e1;
+    background: #334155 !important;
+    color: #e2e8f0 !important;
+}
+html.portal-theme-dark .psb-tools-card--license .psb-tools-card__icon {
+    background: rgba(59, 130, 246, 0.22) !important;
+    color: #93c5fd !important;
+}
+html.portal-theme-dark .psb-tools-card--backup .psb-tools-card__icon {
+    background: rgba(16, 185, 129, 0.22) !important;
+    color: #6ee7b7 !important;
+}
+html.portal-theme-dark .psb-tools-card--soon .psb-tools-card__icon {
+    background: #1e293b !important;
+    color: #94a3b8 !important;
+}
+
+/* Backup modal: solid light/dark panels (no see-through) */
+#psbBackupModal .modal-box {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    opacity: 1 !important;
+}
+html.portal-theme-dark #psbBackupModal .modal-box {
+    background: #1a2332 !important;
+    color: #e2e8f0 !important;
+    border: 1px solid #334155 !important;
+}
+html.portal-theme-dark #psbBackupModal h3 {
+    color: #f8fafc !important;
+}
+html.portal-theme-dark #psbBackupModal p,
+html.portal-theme-dark #psbBackupModal .field-label {
+    color: #94a3b8 !important;
+}
+html.portal-theme-dark #psbBackupModal .field-input,
+html.portal-theme-dark #psbBackupModal select.field-input {
+    background: #0f172a !important;
+    color: #f1f5f9 !important;
+    border-color: #475569 !important;
+}
+html.portal-theme-dark #psbBackupStatus {
+    background: #0f172a !important;
+    border-color: #334155 !important;
+    color: #cbd5e1 !important;
 }
 
 .hero-actions--flush {
