@@ -138,10 +138,21 @@ def estimate_backup_bytes(organization) -> int:
 def preflight_destination(destination_path: str, *, estimated_bytes: int = 0) -> Path:
     raw = (destination_path or "").strip()
     if not raw:
-        raise BackupError("Set a destination folder path first.")
+        raise BackupError(
+            "Set a server destination path first — or use “Save to this computer” to download the zip to your PC."
+        )
+    # Windows drive letters on a Linux VPS are not your desk PC.
+    if len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha() and os.name != "nt":
+        raise BackupError(
+            f"{raw} looks like a folder on your Windows PC. The server cannot write there. "
+            "Use “Save to this computer” to download the zip, then save it to that drive yourself."
+        )
     root = Path(raw).expanduser()
     if not root.is_absolute():
-        raise BackupError("Destination path must be absolute (for example /mnt/backups or E:\\Backups).")
+        raise BackupError(
+            "Server destination path must be absolute on the server (for example /mnt/backups). "
+            "To save on your PC, use “Save to this computer” instead."
+        )
     try:
         root.mkdir(parents=True, exist_ok=True)
     except OSError as exc:

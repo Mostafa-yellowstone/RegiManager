@@ -1168,7 +1168,7 @@ function startAutomationScan() {
         </span>
         <span class="psb-tools-card__body">
           <strong>Backup PSB data</strong>
-          <span>Download a full zip of all PSB info, or save that zip to your backup path.</span>
+          <span>Download a full zip to this computer (USB/HDD), or optional server automation.</span>
         </span>
         <span class="psb-tools-card__go" aria-hidden="true">Open</span>
       </button>
@@ -1191,7 +1191,7 @@ function startAutomationScan() {
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:1rem;">
       <div>
         <h3 style="margin:0;font-weight:850;font-size:1.1rem;">Backup PSB data</h3>
-        <p style="margin:0.35rem 0 0;color:#64748b;font-size:0.88rem;line-height:1.45;">Builds one full zip of all PSB info (clients, docs, insurance, TLC, E-ZPass, spaces, staff). Download it, or save that same zip to your destination path — each run overwrites yesterday’s file.</p>
+        <p style="margin:0.35rem 0 0;color:#64748b;font-size:0.88rem;line-height:1.45;">To save the backup on <strong>this computer</strong> (Desktop, USB, <code>E:\</code>, etc.), use <strong>Save to this computer</strong>. The browser downloads the full zip and you choose the folder.</p>
       </div>
       <button type="button" onclick="closePsbBackupManager()" style="background:transparent;border:none;font-size:1.5rem;cursor:pointer;color:#94a3b8;">&times;</button>
     </div>
@@ -1217,27 +1217,36 @@ function startAutomationScan() {
           {% endfor %}
         </select>
       </div>
-      <div>
-        <label class="field-label" for="psbBackupPath">Destination path (saved once)</label>
-        <input type="text" id="psbBackupPath" name="destination_path" class="field-input" placeholder="e.g. /mnt/backups or E:\RegiManagerBackups" autocomplete="off">
-        <p style="margin:0.35rem 0 0;color:#64748b;font-size:0.78rem;">Folder the <em>server</em> can write to. Run/automation saves <code>RegiManager-Backup/psb-backup-&lt;psb&gt;.zip</code> there (same package as Download zip).</p>
+      <div style="border:1px solid #dbeafe;background:#eff6ff;border-radius:14px;padding:0.95rem 1rem;">
+        <strong style="display:block;color:#1e3a8a;font-size:0.92rem;">Save on your device</strong>
+        <p style="margin:0.35rem 0 0.85rem;color:#1e40af;font-size:0.82rem;line-height:1.45;">Downloads the full backup zip to your PC. Pick any local folder when the browser asks (Downloads, Desktop, external HDD, etc.).</p>
+        <button type="button" class="btn btn-primary" id="psbBackupDownloadBtn" onclick="downloadPsbBackupZip()" style="width:100%;justify-content:center;">Save to this computer</button>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
-        <label style="display:flex;align-items:center;gap:0.55rem;font-weight:700;color:#0f172a;">
-          <input type="checkbox" id="psbBackupEnabled" name="enabled" value="1">
-          Enable daily automation
-        </label>
-        <div>
-          <label class="field-label" for="psbBackupHour">Run at (local hour)</label>
-          <select id="psbBackupHour" name="schedule_hour" class="field-input"></select>
+      <details style="border:1px solid #e2e8f0;border-radius:14px;padding:0.75rem 0.9rem;background:#f8fafc;">
+        <summary style="cursor:pointer;font-weight:750;color:#0f172a;">Optional: server path &amp; daily automation</summary>
+        <p style="margin:0.55rem 0 0.75rem;color:#64748b;font-size:0.78rem;line-height:1.45;">Only if the <em>VPS/server</em> can write there (mounted share). Paths like <code>E:\Backups</code> on your desk PC will <strong>not</strong> work here — use Save to this computer instead.</p>
+        <div style="display:flex;flex-direction:column;gap:0.75rem;">
+          <div>
+            <label class="field-label" for="psbBackupPath">Server destination path</label>
+            <input type="text" id="psbBackupPath" name="destination_path" class="field-input" placeholder="e.g. /mnt/backups" autocomplete="off">
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
+            <label style="display:flex;align-items:center;gap:0.55rem;font-weight:700;color:#0f172a;">
+              <input type="checkbox" id="psbBackupEnabled" name="enabled" value="1">
+              Enable daily automation
+            </label>
+            <div>
+              <label class="field-label" for="psbBackupHour">Run at (server local hour)</label>
+              <select id="psbBackupHour" name="schedule_hour" class="field-input"></select>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:0.6rem;justify-content:flex-end;">
+            <button type="button" class="btn btn-secondary" id="psbBackupRunBtn" onclick="runPsbBackupNow()">Run on server now</button>
+            <button type="submit" class="btn btn-secondary">Save server settings</button>
+          </div>
         </div>
-      </div>
+      </details>
       <div id="psbBackupStatus" style="border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;padding:0.85rem 1rem;font-size:0.84rem;color:#475569;"></div>
-      <div style="display:flex;flex-wrap:wrap;gap:0.6rem;justify-content:flex-end;margin-top:0.25rem;">
-        <button type="button" class="btn btn-secondary" id="psbBackupDownloadBtn" onclick="downloadPsbBackupZip()">Download zip</button>
-        <button type="button" class="btn btn-secondary" id="psbBackupRunBtn" onclick="runPsbBackupNow()">Run backup now</button>
-        <button type="submit" class="btn btn-primary">Save settings</button>
-      </div>
     </form>
   </div>
 </div>
@@ -1353,10 +1362,10 @@ document.addEventListener('keydown', function (event) {
     const box = document.getElementById('psbBackupStatus');
     if (btn) {
       btn.disabled = true;
-      btn.textContent = 'Preparing zip…';
+      btn.textContent = 'Preparing download…';
     }
     if (box) {
-      box.innerHTML = '<strong style="color:#0f172a;">Preparing full backup zip…</strong><br>This can take a minute for large PSBs. Your download will start when ready.';
+      box.innerHTML = '<strong style="color:#0f172a;">Preparing full backup zip…</strong><br>When it finishes, your browser will save the file on this computer — choose Desktop, Downloads, USB, or E:\\ yourself.';
     }
     const url = '{% url "psb-backup-download" %}?organization_id=' + encodeURIComponent(opt.value);
     // Navigate so the browser handles the file download response.
@@ -1364,7 +1373,7 @@ document.addEventListener('keydown', function (event) {
     setTimeout(function () {
       if (btn) {
         btn.disabled = false;
-        btn.textContent = 'Download zip';
+        btn.textContent = 'Save to this computer';
       }
     }, 4000);
   };
@@ -1377,7 +1386,11 @@ document.addEventListener('keydown', function (event) {
     }
     const path = (document.getElementById('psbBackupPath').value || '').trim();
     if (!path) {
-      alert('Set a destination path to save the zip on the server, or use Download zip instead.');
+      alert('Server path is only for folders the VPS can write to. To save on this PC, click “Save to this computer”.');
+      return;
+    }
+    if (/^[a-zA-Z]:[\\/]/.test(path)) {
+      alert('That looks like a drive on your Windows PC (for example E:\\\\Backups). The server cannot write there. Click “Save to this computer”, then choose that folder in the browser download dialog.');
       return;
     }
     const body = new URLSearchParams({

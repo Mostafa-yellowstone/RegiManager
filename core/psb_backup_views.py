@@ -115,7 +115,7 @@ def psb_backup_run_now(request):
         return JsonResponse(
             {
                 "ok": False,
-                "detail": "Set a destination path first, or use Download zip to get the file in your browser.",
+                "detail": "Server path is empty. To save on your PC, use “Save to this computer”. A destination path is only for folders the server can write to.",
             },
             status=400,
         )
