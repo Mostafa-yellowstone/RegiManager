@@ -1,5 +1,5 @@
-# Merge node (and legacy name for DBs that already recorded this migration).
-# CreateModel for OrganizationBackupSettings lives in 0226_organization_backup_settings.
+# No-op leaf for environments that still expect this migration name.
+# Real CreateModel is in 0226_organization_backup_settings; merge is 0235.
 
 from django.db import migrations
 
@@ -7,8 +7,7 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("core", "0226_organization_backup_settings"),
-        ("core", "0232_drop_imap_otp"),
+        ("core", "0235_merge_20261130_1124"),
     ]
 
     operations = []
