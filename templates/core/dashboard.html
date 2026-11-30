@@ -1323,6 +1323,8 @@ document.addEventListener('keydown', function (event) {
     }
   }
   let pollTimer = null;
+  let startPulseTimer = null;
+  let startPulsePercent = 3;
   const csrf = (document.querySelector('#psbBackupForm [name=csrfmiddlewaretoken]') || {}).value || '';
   const ROADMAP_ORDER = ['starting', 'collecting', 'packing', 'ready', 'success'];
 
@@ -1359,14 +1361,46 @@ document.addEventListener('keydown', function (event) {
       const si = ROADMAP_ORDER.indexOf(s);
       li.classList.toggle('is-done', idx > si || stage === 'success');
       li.classList.toggle('is-active', s === stage || (stage === 'saving' && s === 'packing') || (stage === 'failed' && s === 'packing'));
-      li.classList.toggle('is-failed', stage === 'failed' && (s === 'packing' || s === 'ready'));
+      li.classList.toggle('is-failed', stage === 'failed' && (s === 'starting' || s === 'packing' || s === 'ready'));
     });
     let meta = percent + '%';
     if (job.files_done && job.files_total) meta += ' · ' + job.files_done + '/' + job.files_total + ' files packed';
     else if (job.files) meta += ' · ' + job.files + ' files';
     if (job.bytes) meta += ' · ' + (Number(job.bytes) / (1024 * 1024)).toFixed(2) + ' MB';
-    if (job.error && stage === 'failed') meta = job.error;
+    if (job.error && (stage === 'failed' || stage === 'starting')) meta = job.error;
     if (metaEl) metaEl.textContent = meta;
+  }
+
+  function markRoadmapFailed(message) {
+    stopStartPulse();
+    updateRoadmap({
+      stage: 'failed',
+      label: 'Could not start / backup failed',
+      percent: 100,
+      error: message || 'Could not start backup',
+    });
+  }
+
+  function startStartPulse(label) {
+    stopStartPulse();
+    startPulsePercent = 3;
+    updateRoadmap({ stage: 'starting', label: label || 'Starting backup…', percent: startPulsePercent });
+    startPulseTimer = setInterval(function () {
+      // Soft pulse while the start request / first poll is in flight.
+      if (startPulsePercent < 18) startPulsePercent += 1;
+      updateRoadmap({
+        stage: 'starting',
+        label: label || 'Starting backup… talking to server',
+        percent: startPulsePercent,
+      });
+    }, 450);
+  }
+
+  function stopStartPulse() {
+    if (startPulseTimer) {
+      clearInterval(startPulseTimer);
+      startPulseTimer = null;
+    }
   }
 
   function stopPoll() {
@@ -1374,6 +1408,29 @@ document.addEventListener('keydown', function (event) {
       clearInterval(pollTimer);
       pollTimer = null;
     }
+  }
+
+  async function readBackupJson(response) {
+    const text = await response.text();
+    let data = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch (e) {
+      if (response.status === 403) {
+        throw new Error('Permission or CSRF failed. Refresh the page and try again.');
+      }
+      if (response.status === 404) {
+        throw new Error('Backup route not found. Deploy may still be updating.');
+      }
+      if (response.status >= 500) {
+        throw new Error('Server error while starting backup. Check server logs.');
+      }
+      throw new Error('Could not start backup (HTTP ' + response.status + ').');
+    }
+    if (!response.ok || !data.ok) {
+      throw new Error(data.detail || ('Could not start backup (HTTP ' + response.status + ').'));
+    }
+    return data;
   }
 
   const DOWNLOAD_BTN_LABEL = 'Browse folder & save backup';
@@ -1450,13 +1507,29 @@ document.addEventListener('keydown', function (event) {
 
   function pollJob(jobId, { forDownload, dirHandle }) {
     stopPoll();
+    stopStartPulse();
     pollTimer = setInterval(function () {
       fetch('{% url "psb-backup-job-status" %}?job_id=' + encodeURIComponent(jobId), {
         headers: { 'X-Requested-With': 'XMLHttpRequest' },
       })
-        .then((r) => r.json())
-        .then((data) => {
-          if (!data.ok || !data.job) return;
+        .then(async (r) => {
+          const text = await r.text();
+          let data = {};
+          try { data = text ? JSON.parse(text) : {}; } catch (e) { data = {}; }
+          return { okHttp: r.ok, data };
+        })
+        .then(({ okHttp, data }) => {
+          if (!okHttp || !data.ok || !data.job) {
+            if (okHttp === false) {
+              updateRoadmap({
+                stage: 'starting',
+                label: 'Waiting for progress…',
+                percent: Math.max(startPulsePercent, 12),
+                error: (data && data.detail) || 'Status check retrying…',
+              });
+            }
+            return;
+          }
           updateRoadmap(data.job);
           const stage = data.job.stage;
           if (stage === 'ready' && forDownload) {
@@ -1480,11 +1553,17 @@ document.addEventListener('keydown', function (event) {
             resetDownloadBtn();
             const run = document.getElementById('psbBackupRunBtn');
             if (run) run.textContent = 'Run on server now';
-            alert(data.job.error || 'Backup failed');
+            markRoadmapFailed(data.job.error || 'Backup failed');
           }
         })
-        .catch(() => {});
-    }, 900);
+        .catch(() => {
+          updateRoadmap({
+            stage: 'starting',
+            label: 'Reconnecting to progress…',
+            percent: Math.max(startPulsePercent, 10),
+          });
+        });
+    }, 700);
   }
 
   window.fillPsbBackupForm = function () {
@@ -1544,7 +1623,7 @@ document.addEventListener('keydown', function (event) {
     const btn = document.getElementById('psbBackupDownloadBtn');
     setBusy(true);
     if (btn) btn.textContent = 'Preparing…';
-    updateRoadmap({ stage: 'starting', label: 'Starting backup', percent: 3 });
+    startStartPulse('Starting backup…');
     const body = new URLSearchParams({
       organization_id: opt.value,
       mode: 'download',
@@ -1558,22 +1637,17 @@ document.addEventListener('keydown', function (event) {
       },
       body: body.toString(),
     })
-      .then(async (r) => {
-        let data = {};
-        try { data = await r.json(); } catch (e) { data = {}; }
-        if (!r.ok || !data.ok) throw new Error(data.detail || 'Could not start backup');
-        data._dirHandle = dirHandle;
-        return data;
-      })
+      .then((r) => readBackupJson(r))
       .then((data) => {
+        data._dirHandle = dirHandle;
+        stopStartPulse();
         if (data.job) updateRoadmap(data.job);
         pollJob(data.job_id, { forDownload: true, dirHandle: data._dirHandle || null });
       })
       .catch((err) => {
         setBusy(false);
         resetDownloadBtn();
-        showRoadmap(false);
-        alert(err.message || 'Could not start backup');
+        markRoadmapFailed(err.message || 'Could not start backup');
       });
   };
 
@@ -1595,7 +1669,7 @@ document.addEventListener('keydown', function (event) {
     const btn = document.getElementById('psbBackupRunBtn');
     setBusy(true);
     if (btn) btn.textContent = 'Running…';
-    updateRoadmap({ stage: 'starting', label: 'Starting server backup', percent: 3 });
+    startStartPulse('Starting server backup…');
     const body = new URLSearchParams({
       organization_id: opt.value,
       destination_path: path,
@@ -1609,21 +1683,16 @@ document.addEventListener('keydown', function (event) {
       },
       body: body.toString(),
     })
-      .then(async (r) => {
-        let data = {};
-        try { data = await r.json(); } catch (e) { data = {}; }
-        if (!r.ok || !data.ok) throw new Error(data.detail || 'Could not start backup');
-        return data;
-      })
+      .then((r) => readBackupJson(r))
       .then((data) => {
+        stopStartPulse();
         if (data.job) updateRoadmap(data.job);
         pollJob(data.job_id, { forDownload: false });
       })
       .catch((err) => {
         setBusy(false);
         if (btn) btn.textContent = 'Run on server now';
-        showRoadmap(false);
-        alert(err.message || 'Could not run backup');
+        markRoadmapFailed(err.message || 'Could not run backup');
       });
   };
 

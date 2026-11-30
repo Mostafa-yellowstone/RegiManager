@@ -611,6 +611,7 @@ def write_full_backup_zip_file(organization, zip_path: Path, on_progress=None) -
     try:
         _progress("collecting", 8)
         manifest, data, media_files = build_backup_payload(organization)
+        _progress("collecting", 18, files_total=len(media_files))
         manifest = dict(manifest)
         manifest["layout"] = "comprehensive-v2"
         manifest["includes"] = ["restore-package", "per-client-tree", "spaces-tree"]
@@ -618,10 +619,14 @@ def write_full_backup_zip_file(organization, zip_path: Path, on_progress=None) -
         # Root restore package (compatible with existing admin restore).
         _write_json(staging / "manifest.json", manifest)
         _write_json(staging / "data.json", data)
-        for arcname, content in media_files:
+        media_total = max(len(media_files), 1)
+        for media_index, (arcname, content) in enumerate(media_files, start=1):
             target = staging / arcname
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
+            if media_index == 1 or media_index == media_total or media_index % 20 == 0:
+                pct = 18 + int(14 * (media_index / media_total))
+                _progress("collecting", pct, files_done=media_index, files_total=media_total)
 
         _progress("packing", 35, files_total=len(media_files))
         bytes_written = 0
@@ -629,16 +634,16 @@ def write_full_backup_zip_file(organization, zip_path: Path, on_progress=None) -
         size, count = _write_client_tree(organization, staging)
         bytes_written += size
         files += count
-        _progress("packing", 55)
+        _progress("packing", 55, files=files)
         size, count = _write_spaces_tree(organization, staging)
         bytes_written += size
         files += count
-        _progress("packing", 70)
+        _progress("packing", 70, files=files)
         size, count = _write_staff_and_org(organization, staging)
         bytes_written += size
         files += count
 
-        _progress("packing", 80)
+        _progress("packing", 80, files=files)
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             all_files = [p for p in staging.rglob("*") if p.is_file()]
             total = max(len(all_files), 1)
@@ -649,7 +654,8 @@ def write_full_backup_zip_file(organization, zip_path: Path, on_progress=None) -
                     _progress("packing", pct, files_done=index, files_total=total)
 
         size = zip_path.stat().st_size
-        _progress("ready", 95, bytes=size, files=files)
+        # Stay on packing until the job layer marks ready/success with file_path set.
+        _progress("packing", 95, bytes=size, files=files)
         return {
             "path": str(zip_path),
             "bytes": size,

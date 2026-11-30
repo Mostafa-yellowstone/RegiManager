@@ -102,36 +102,43 @@ def psb_backup_save_settings(request):
 @require_POST
 def psb_backup_prepare(request):
     """Start a background backup job (local download or server save) with progress stages."""
-    org_id = (request.POST.get("organization_id") or "").strip()
-    if not org_id.isdigit():
-        return JsonResponse({"ok": False, "detail": "Choose a PSB."}, status=400)
-    org = _require_owner_org(request, int(org_id))
-    mode = (request.POST.get("mode") or "download").strip().lower()
-    path = (request.POST.get("destination_path") or "").strip()
-    if mode == "server":
-        row = backup_settings_for(org)
-        if path:
-            row.destination_path = path[:500]
-            row.save(update_fields=["destination_path", "updated_at"])
-        path = row.destination_path
-        if not path:
-            return JsonResponse(
-                {
-                    "ok": False,
-                    "detail": "Server path is empty. To save on your PC, use “Save to this computer”.",
-                },
-                status=400,
-            )
-    else:
-        path = ""
+    try:
+        org_id = (request.POST.get("organization_id") or "").strip()
+        if not org_id.isdigit():
+            return JsonResponse({"ok": False, "detail": "Choose a PSB."}, status=400)
+        org = _require_owner_org(request, int(org_id))
+        mode = (request.POST.get("mode") or "download").strip().lower()
+        path = (request.POST.get("destination_path") or "").strip()
+        if mode == "server":
+            row = backup_settings_for(org)
+            if path:
+                row.destination_path = path[:500]
+                row.save(update_fields=["destination_path", "updated_at"])
+            path = row.destination_path
+            if not path:
+                return JsonResponse(
+                    {
+                        "ok": False,
+                        "detail": "Server path is empty. To save on your PC, use Browse folder & save backup.",
+                    },
+                    status=400,
+                )
+        else:
+            path = ""
 
-    job_id = start_backup_prepare_job(
-        organization_id=org.id,
-        user_id=request.user.id,
-        destination_path=path,
-    )
-    job = get_job(job_id) or {"job_id": job_id, "stage": "starting", "percent": 2}
-    return JsonResponse({"ok": True, "job_id": job_id, "job": job})
+        job_id = start_backup_prepare_job(
+            organization_id=org.id,
+            user_id=request.user.id,
+            destination_path=path,
+        )
+        job = get_job(job_id) or {"job_id": job_id, "stage": "starting", "percent": 2, "label": "Starting backup"}
+        return JsonResponse({"ok": True, "job_id": job_id, "job": job})
+    except Exception as exc:
+        logger.exception("PSB backup prepare failed to start")
+        return JsonResponse(
+            {"ok": False, "detail": f"Could not start backup: {exc}"[:500]},
+            status=500,
+        )
 
 
 @login_required
@@ -154,31 +161,38 @@ def psb_backup_job_status(request):
 @require_POST
 def psb_backup_run_now(request):
     """Start a server-path backup job (progress via job status)."""
-    org_id = (request.POST.get("organization_id") or "").strip()
-    if not org_id.isdigit():
-        return JsonResponse({"ok": False, "detail": "Choose a PSB."}, status=400)
-    org = _require_owner_org(request, int(org_id))
-    path = (request.POST.get("destination_path") or "").strip()
-    row = backup_settings_for(org)
-    if path:
-        row.destination_path = path[:500]
-        row.save(update_fields=["destination_path", "updated_at"])
-    path = row.destination_path
-    if not path:
-        return JsonResponse(
-            {
-                "ok": False,
-                "detail": "Server path is empty. To save on your PC, use “Save to this computer”.",
-            },
-            status=400,
+    try:
+        org_id = (request.POST.get("organization_id") or "").strip()
+        if not org_id.isdigit():
+            return JsonResponse({"ok": False, "detail": "Choose a PSB."}, status=400)
+        org = _require_owner_org(request, int(org_id))
+        path = (request.POST.get("destination_path") or "").strip()
+        row = backup_settings_for(org)
+        if path:
+            row.destination_path = path[:500]
+            row.save(update_fields=["destination_path", "updated_at"])
+        path = row.destination_path
+        if not path:
+            return JsonResponse(
+                {
+                    "ok": False,
+                    "detail": "Server path is empty. To save on your PC, use Browse folder & save backup.",
+                },
+                status=400,
+            )
+        job_id = start_backup_prepare_job(
+            organization_id=org.id,
+            user_id=request.user.id,
+            destination_path=path,
         )
-    job_id = start_backup_prepare_job(
-        organization_id=org.id,
-        user_id=request.user.id,
-        destination_path=path,
-    )
-    job = get_job(job_id) or {"job_id": job_id, "stage": "starting", "percent": 2}
-    return JsonResponse({"ok": True, "job_id": job_id, "job": job})
+        job = get_job(job_id) or {"job_id": job_id, "stage": "starting", "percent": 2, "label": "Starting backup"}
+        return JsonResponse({"ok": True, "job_id": job_id, "job": job})
+    except Exception as exc:
+        logger.exception("PSB backup run-now failed to start")
+        return JsonResponse(
+            {"ok": False, "detail": f"Could not start backup: {exc}"[:500]},
+            status=500,
+        )
 
 
 @login_required
