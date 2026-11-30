@@ -30,49 +30,11 @@
                 {% if is_owner or user_can_manage_referrals %}
                 <div class="hero-actions">
                     {% if is_owner %}
-                    <div class="hero-tools" id="psbToolsMenu">
-                        <button type="button" class="btn hero-tools__toggle" id="psbToolsToggle" aria-haspopup="true" aria-expanded="false" title="PSB tools">
-                            <span class="hero-tools__icon" aria-hidden="true">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.2.6.8 1.1 1.5 1.1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-                            </span>
-                            <span class="hero-tools__label">PSB Tools</span>
-                            {% if psb_license_attention %}<span class="hero-badge-alert hero-tools__badge">{{ psb_license_attention|length }}</span>{% endif %}
-                            <svg class="hero-tools__chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-                        </button>
-                        <div class="hero-tools__menu" id="psbToolsDropdown" hidden>
-                            <div class="hero-tools__menu-head">
-                                <span class="hero-tools__menu-kicker">Owner toolkit</span>
-                                <strong>Manage this PSB</strong>
-                            </div>
-                            <button type="button" class="hero-tools__item" onclick="closePsbToolsMenu(); openPsbLicenseManager();">
-                                <span class="hero-tools__item-icon hero-tools__item-icon--license" aria-hidden="true">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h6M7 16h4"/></svg>
-                                </span>
-                                <span class="hero-tools__item-copy">
-                                    <strong>Edit PSB / DMV License</strong>
-                                    <span>License number, dates, and renewal alerts</span>
-                                </span>
-                            </button>
-                            <button type="button" class="hero-tools__item" onclick="closePsbToolsMenu(); openPsbBackupManager();">
-                                <span class="hero-tools__item-icon hero-tools__item-icon--backup" aria-hidden="true">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                                </span>
-                                <span class="hero-tools__item-copy">
-                                    <strong>Backup PSB data</strong>
-                                    <span>Save clients, docs, insurance, TLC and spaces</span>
-                                </span>
-                            </button>
-                            <div class="hero-tools__item hero-tools__item--soon" aria-disabled="true">
-                                <span class="hero-tools__item-icon hero-tools__item-icon--soon" aria-hidden="true">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
-                                </span>
-                                <span class="hero-tools__item-copy">
-                                    <strong>More tools soon</strong>
-                                    <span>Reserved for upcoming owner actions</span>
-                                </span>
-                            </div>
-                        </div>
-                    </div>
+                    <button type="button" class="btn hero-tools__toggle hero-action-btn" id="psbToolsToggle" onclick="openPsbToolsHub()" title="PSB tools">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.2.6.8 1.1 1.5 1.1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+                        <span class="hero-tools__label">PSB Tools</span>
+                        {% if psb_license_attention %}<span class="hero-badge-alert">{{ psb_license_attention|length }}</span>{% endif %}
+                    </button>
                     {% endif %}
                     {% if is_owner or user_can_manage_referrals %}
                     <a href="{% url 'all-referrals' %}" class="btn btn-secondary hero-btn-glass hero-action-btn">
@@ -1179,6 +1141,51 @@ function startAutomationScan() {
     </div>
 
 {% if is_owner %}
+<div class="modal-overlay psb-tools-hub-overlay" id="psbToolsHubModal" onclick="if(event.target===this)closePsbToolsHub()" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.45);backdrop-filter:blur(10px);z-index:2150;align-items:center;justify-content:center;padding:1rem;">
+  <div class="psb-tools-hub" role="dialog" aria-modal="true" aria-labelledby="psbToolsHubTitle">
+    <div class="psb-tools-hub__top">
+      <div>
+        <p class="psb-tools-hub__kicker">Owner toolkit</p>
+        <h3 id="psbToolsHubTitle" class="psb-tools-hub__title">PSB Tools</h3>
+        <p class="psb-tools-hub__sub">Pick a tool to manage licenses, backups, and more for your PSB.</p>
+      </div>
+      <button type="button" class="psb-tools-hub__close" onclick="closePsbToolsHub()" aria-label="Close">&times;</button>
+    </div>
+    <div class="psb-tools-hub__grid">
+      <button type="button" class="psb-tools-card psb-tools-card--license" onclick="closePsbToolsHub(); openPsbLicenseManager();">
+        <span class="psb-tools-card__icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h6M7 16h4"/></svg>
+        </span>
+        <span class="psb-tools-card__body">
+          <strong>Edit PSB / DMV License</strong>
+          <span>Update license number, start and end dates, and renewal alerts.</span>
+        </span>
+        <span class="psb-tools-card__go" aria-hidden="true">Open</span>
+      </button>
+      <button type="button" class="psb-tools-card psb-tools-card--backup" onclick="closePsbToolsHub(); openPsbBackupManager();">
+        <span class="psb-tools-card__icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </span>
+        <span class="psb-tools-card__body">
+          <strong>Backup PSB data</strong>
+          <span>Export clients, documents, insurance, TLC, E-ZPass and spaces to a folder.</span>
+        </span>
+        <span class="psb-tools-card__go" aria-hidden="true">Open</span>
+      </button>
+      <div class="psb-tools-card psb-tools-card--soon" aria-disabled="true">
+        <span class="psb-tools-card__icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+        </span>
+        <span class="psb-tools-card__body">
+          <strong>More tools soon</strong>
+          <span>Room for the next owner actions — coming later.</span>
+        </span>
+        <span class="psb-tools-card__go">Soon</span>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="psbBackupModal" onclick="if(event.target===this)closePsbBackupManager()" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.35);backdrop-filter:blur(8px);z-index:2200;align-items:center;justify-content:center;">
   <div class="modal-box" style="width:min(560px,94vw);max-height:90vh;overflow:auto;border-radius:18px;background:#fff;padding:1.25rem 1.35rem;box-shadow:0 24px 60px rgba(15,23,42,0.25);">
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:1rem;">
@@ -1263,29 +1270,20 @@ function confirmAutomationScan() {
     });
 }
 
-(function () {
-  const toggle = document.getElementById('psbToolsToggle');
-  const menu = document.getElementById('psbToolsDropdown');
-  if (!toggle || !menu) return;
-  window.closePsbToolsMenu = function () {
-    menu.hidden = true;
-    toggle.setAttribute('aria-expanded', 'false');
-    toggle.classList.remove('is-open');
-  };
-  toggle.addEventListener('click', function (event) {
-    event.stopPropagation();
-    const open = menu.hidden;
-    menu.hidden = !open;
-    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    toggle.classList.toggle('is-open', open);
-  });
-  document.addEventListener('click', function (event) {
-    if (!event.target.closest('#psbToolsMenu')) window.closePsbToolsMenu();
-  });
-  document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape') window.closePsbToolsMenu();
-  });
-})();
+window.openPsbToolsHub = function () {
+  const modal = document.getElementById('psbToolsHubModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+};
+window.closePsbToolsHub = function () {
+  const modal = document.getElementById('psbToolsHubModal');
+  if (modal) modal.style.display = 'none';
+};
+document.addEventListener('keydown', function (event) {
+  if (event.key !== 'Escape') return;
+  const hub = document.getElementById('psbToolsHubModal');
+  if (hub && hub.style.display === 'flex') closePsbToolsHub();
+});
 
 {% if is_owner %}
 (function () {
