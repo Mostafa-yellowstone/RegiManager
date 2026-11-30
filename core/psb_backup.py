@@ -458,15 +458,14 @@ def build_backup_payload(organization: Organization) -> tuple[dict, dict, list[t
 
 
 def export_organization_zip(organization: Organization) -> bytes:
-    """Build a backup zip in memory and return bytes."""
-    manifest, data, media_files = build_backup_payload(organization)
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("manifest.json", json.dumps(manifest, indent=2))
-        zf.writestr("data.json", json.dumps(data, indent=2))
-        for path, content in media_files:
-            zf.writestr(path, content)
-    return buffer.getvalue()
+    """
+    Build the comprehensive PSB backup zip (same package as portal + scheduled backups):
+    restore payload at root + Clients/<true name>/… readable tree with real document names.
+    """
+    from .psb_folder_backup import build_readable_backup_zip
+
+    payload, _filename = build_readable_backup_zip(organization)
+    return payload
 
 
 def backup_filename(organization: Organization) -> str:

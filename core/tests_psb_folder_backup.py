@@ -86,14 +86,17 @@ class PSBFolderBackupTests(TestCase):
             self.assertTrue(root.exists())
             self.assertTrue((root / "_meta" / "manifest.json").exists())
             self.assertTrue((root / "_meta" / "data.json").exists())
-            client_dirs = list((root / "Clients").glob("ada-lovelace__*"))
+            client_dirs = [p for p in (root / "Clients").iterdir() if p.is_dir()]
             self.assertEqual(len(client_dirs), 1)
+            self.assertEqual(client_dirs[0].name, "Ada Lovelace")
             self.assertTrue((client_dirs[0] / "profile.json").exists())
-            company_dirs = list((root / "Spaces" / "Insurance" / "Companies").glob("acme-carrier__*"))
+            company_dirs = list((root / "Spaces" / "Insurance" / "Companies").iterdir())
             self.assertEqual(len(company_dirs), 1)
+            self.assertEqual(company_dirs[0].name, "Acme Carrier")
             files = [p for p in company_dirs[0].rglob("*") if p.is_file() and p.name != "company.json"]
             self.assertGreaterEqual(len(files), 1)
             self.assertTrue(any(p.suffix.lower() == ".pdf" for p in files))
+            self.assertTrue(any("Carrier packet" in p.name for p in files))
             staff = root / "Staff"
             self.assertTrue(staff.exists())
             self.assertTrue((root / "Organization" / "organization.json").exists())
@@ -123,8 +126,11 @@ class PSBFolderBackupTests(TestCase):
             names = zf.namelist()
             self.assertIn("manifest.json", names)
             self.assertIn("data.json", names)
+            self.assertTrue(any(n.startswith("Clients/Ada Lovelace/") for n in names))
+            self.assertTrue(any("Carrier packet" in n for n in names))
             manifest = json.loads(zf.read("manifest.json"))
-        self.assertEqual(manifest["layout"], "download-zip-v1")
+        self.assertEqual(manifest["layout"], "comprehensive-v2")
+        self.assertIn("per-client-tree", manifest.get("includes", []))
 
     def test_invalid_path_fails_without_deleting_good_backup(self):
         with tempfile.TemporaryDirectory() as tmp:

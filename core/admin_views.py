@@ -584,7 +584,10 @@ def _require_superuser(request):
 
 @staff_member_required
 def psb_backup_download(request, org_id):
-    """Download a full PSB backup zip for local disaster-recovery storage."""
+    """
+    Download the comprehensive PSB backup zip (same builder as portal automation):
+    restore package + Clients/<true name>/… with real document titles.
+    """
     _require_superuser(request)
     organization = get_object_or_404(Organization, pk=org_id)
     try:

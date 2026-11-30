@@ -1191,7 +1191,7 @@ function startAutomationScan() {
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:1rem;">
       <div>
         <h3 style="margin:0;font-weight:850;font-size:1.1rem;">Backup PSB data</h3>
-        <p style="margin:0.35rem 0 0;color:#64748b;font-size:0.88rem;line-height:1.45;">To save the backup on <strong>this computer</strong> (Desktop, USB, <code>E:\</code>, etc.), use <strong>Save to this computer</strong>. The browser downloads the full zip and you choose the folder.</p>
+        <p style="margin:0.35rem 0 0;color:#64748b;font-size:0.88rem;line-height:1.45;">One comprehensive zip per PSB: restore package plus <strong>Clients / Spaces</strong> folders using each client’s and document’s real name from the system.</p>
       </div>
       <button type="button" onclick="closePsbBackupManager()" style="background:transparent;border:none;font-size:1.5rem;cursor:pointer;color:#94a3b8;">&times;</button>
     </div>
@@ -1219,8 +1219,8 @@ function startAutomationScan() {
       </div>
       <div style="border:1px solid #dbeafe;background:#eff6ff;border-radius:14px;padding:0.95rem 1rem;">
         <strong style="display:block;color:#1e3a8a;font-size:0.92rem;">Save on your device</strong>
-        <p style="margin:0.35rem 0 0.85rem;color:#1e40af;font-size:0.82rem;line-height:1.45;">Downloads the full backup zip to your PC. Pick any local folder when the browser asks (Downloads, Desktop, external HDD, etc.).</p>
-        <button type="button" class="btn btn-primary" id="psbBackupDownloadBtn" onclick="downloadPsbBackupZip()" style="width:100%;justify-content:center;">Save to this computer</button>
+        <p style="margin:0.35rem 0 0.85rem;color:#1e40af;font-size:0.82rem;line-height:1.45;">Browse a local folder (Desktop, USB, <code>E:\</code>, etc.) and write the zip there. Chromium browsers can pick the folder directly; others download then you choose Save As.</p>
+        <button type="button" class="btn btn-primary" id="psbBackupDownloadBtn" onclick="downloadPsbBackupZip()" style="width:100%;justify-content:center;">Browse folder &amp; save backup</button>
       </div>
       <div class="psb-backup-roadmap" id="psbBackupRoadmap" hidden>
         <div class="psb-backup-roadmap__head">
@@ -1241,7 +1241,7 @@ function startAutomationScan() {
       </div>
       <details style="border:1px solid #e2e8f0;border-radius:14px;padding:0.75rem 0.9rem;background:#f8fafc;">
         <summary style="cursor:pointer;font-weight:750;color:#0f172a;">Optional: server path &amp; daily automation</summary>
-        <p style="margin:0.55rem 0 0.75rem;color:#64748b;font-size:0.78rem;line-height:1.45;">Only if the <em>VPS/server</em> can write there (mounted share). Paths like <code>E:\Backups</code> on your desk PC will <strong>not</strong> work here — use Save to this computer instead.</p>
+        <p style="margin:0.55rem 0 0.75rem;color:#64748b;font-size:0.78rem;line-height:1.45;">Writes the same comprehensive zip onto a path the <em>VPS/server</em> can reach (mounted share). For a desk PC drive use Browse folder above. Daily hour also works via Celery beat or <code>python manage.py run_psb_backups</code> (cron / Task Scheduler).</p>
         <div style="display:flex;flex-direction:column;gap:0.75rem;">
           <div>
             <label class="field-label" for="psbBackupPath">Server destination path</label>
@@ -1376,7 +1376,79 @@ document.addEventListener('keydown', function (event) {
     }
   }
 
-  function pollJob(jobId, { forDownload }) {
+  const DOWNLOAD_BTN_LABEL = 'Browse folder & save backup';
+
+  function resetDownloadBtn() {
+    const dl = document.getElementById('psbBackupDownloadBtn');
+    if (dl) dl.textContent = DOWNLOAD_BTN_LABEL;
+  }
+
+  async function writeBlobToDirHandle(dirHandle, blob, filename) {
+    const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    return { mode: 'folder', pathHint: dirHandle.name || 'chosen folder' };
+  }
+
+  function triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    return { mode: 'download' };
+  }
+
+  function deliverReadyBackup(jobId, job, dirHandle) {
+    updateRoadmap(Object.assign({}, job, {
+      stage: 'ready',
+      label: dirHandle ? 'Writing into your folder…' : 'Starting download…',
+      percent: 98,
+    }));
+    const downloadUrl = '{% url "psb-backup-job-download" %}?job_id=' + encodeURIComponent(jobId);
+    fetch(downloadUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(async (r) => {
+        if (!r.ok) throw new Error('Could not download backup zip');
+        const blob = await r.blob();
+        let filename = 'psb-backup.zip';
+        const cd = r.headers.get('Content-Disposition') || '';
+        const match = /filename="?([^";]+)"?/i.exec(cd);
+        if (match) filename = match[1];
+        if (dirHandle) {
+          try {
+            return await writeBlobToDirHandle(dirHandle, blob, filename);
+          } catch (err) {
+            return triggerBlobDownload(blob, filename);
+          }
+        }
+        return triggerBlobDownload(blob, filename);
+      })
+      .then((info) => {
+        const label = info.mode === 'folder'
+          ? ('Saved into folder: ' + info.pathHint)
+          : 'Download started — use Save As if your browser asks';
+        updateRoadmap({
+          stage: 'success',
+          label: label,
+          percent: 100,
+          bytes: job.bytes,
+          files: job.files,
+        });
+        setBusy(false);
+        resetDownloadBtn();
+      })
+      .catch((err) => {
+        setBusy(false);
+        resetDownloadBtn();
+        alert((err && err.message) || 'Could not save the backup zip');
+      });
+  }
+
+  function pollJob(jobId, { forDownload, dirHandle }) {
     stopPoll();
     pollTimer = setInterval(function () {
       fetch('{% url "psb-backup-job-status" %}?job_id=' + encodeURIComponent(jobId), {
@@ -1389,14 +1461,7 @@ document.addEventListener('keydown', function (event) {
           const stage = data.job.stage;
           if (stage === 'ready' && forDownload) {
             stopPoll();
-            updateRoadmap(Object.assign({}, data.job, { stage: 'ready', label: 'Starting download…', percent: 100 }));
-            window.location.href = '{% url "psb-backup-job-download" %}?job_id=' + encodeURIComponent(jobId);
-            setTimeout(function () {
-              updateRoadmap({ stage: 'success', label: 'Download started — choose where to save on this computer', percent: 100, bytes: data.job.bytes, files: data.job.files });
-              setBusy(false);
-              const dl = document.getElementById('psbBackupDownloadBtn');
-              if (dl) dl.textContent = 'Save to this computer';
-            }, 800);
+            deliverReadyBackup(jobId, data.job, dirHandle || null);
           } else if (stage === 'success' && !forDownload) {
             stopPoll();
             setBusy(false);
@@ -1412,9 +1477,8 @@ document.addEventListener('keydown', function (event) {
           } else if (stage === 'failed') {
             stopPoll();
             setBusy(false);
-            const dl = document.getElementById('psbBackupDownloadBtn');
+            resetDownloadBtn();
             const run = document.getElementById('psbBackupRunBtn');
-            if (dl) dl.textContent = 'Save to this computer';
             if (run) run.textContent = 'Run on server now';
             alert(data.job.error || 'Backup failed');
           }
@@ -1462,11 +1526,20 @@ document.addEventListener('keydown', function (event) {
     if (modal) modal.style.display = 'none';
   };
 
-  window.downloadPsbBackupZip = function () {
+  window.downloadPsbBackupZip = async function () {
     const opt = selectedOption();
     if (!opt || !opt.value) {
       alert('Choose a PSB first.');
       return;
+    }
+    let dirHandle = null;
+    if (window.showDirectoryPicker) {
+      try {
+        dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        // Continue without a handle; Save As fallback after prepare.
+      }
     }
     const btn = document.getElementById('psbBackupDownloadBtn');
     setBusy(true);
@@ -1489,15 +1562,16 @@ document.addEventListener('keydown', function (event) {
         let data = {};
         try { data = await r.json(); } catch (e) { data = {}; }
         if (!r.ok || !data.ok) throw new Error(data.detail || 'Could not start backup');
+        data._dirHandle = dirHandle;
         return data;
       })
       .then((data) => {
         if (data.job) updateRoadmap(data.job);
-        pollJob(data.job_id, { forDownload: true });
+        pollJob(data.job_id, { forDownload: true, dirHandle: data._dirHandle || null });
       })
       .catch((err) => {
         setBusy(false);
-        if (btn) btn.textContent = 'Save to this computer';
+        resetDownloadBtn();
         showRoadmap(false);
         alert(err.message || 'Could not start backup');
       });
@@ -1511,11 +1585,11 @@ document.addEventListener('keydown', function (event) {
     }
     const path = (document.getElementById('psbBackupPath').value || '').trim();
     if (!path) {
-      alert('Server path is only for folders the VPS can write to. To save on this PC, click “Save to this computer”.');
+      alert('Server path is only for folders the VPS can write to. To save on this PC, click “Browse folder & save backup”.');
       return;
     }
     if (/^[a-zA-Z]:[\\/]/.test(path)) {
-      alert('That looks like a drive on your Windows PC. The server cannot write there. Use “Save to this computer”.');
+      alert('That looks like a drive on your Windows PC. The server cannot write there. Use “Browse folder & save backup”.');
       return;
     }
     const btn = document.getElementById('psbBackupRunBtn');

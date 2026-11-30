@@ -1,13 +1,9 @@
-"""Human-readable PSB backup tree with atomic overwrite.
+"""Comprehensive PSB backup (restore package + per-client readable tree).
 
-Layout:
-  <destination>/RegiManager-Backup/<PSB-Slug>/
-    _meta/manifest.json
-    _meta/data.json
-    Clients/<Name>__<id>/...
-    Spaces/...
-    Staff/
-    Organization/
+Zip / folder layout:
+  manifest.json + data.json + media/...   (admin restore)
+  Clients/<Client True Name>/...          (documents named by title/custom_name)
+  Spaces/... Staff/... Organization/
 """
 
 from __future__ import annotations
@@ -44,12 +40,26 @@ def backup_settings_for(organization):
 
 
 def safe_segment(value: str, *, fallback: str = "item", max_len: int = 80) -> str:
-    text = slugify(str(value or "").strip()) or fallback
+    """Filesystem-safe folder/file segment preserving readable words."""
+    raw = str(value or "").strip()
+    if not raw:
+        return fallback[:max_len]
+    # Keep letters/numbers/spaces/dashes/underscores/dots; collapse others.
+    cleaned = []
+    for ch in raw:
+        if ch.isalnum() or ch in {" ", "-", "_", ".", "(", ")", "&", "'"}:
+            cleaned.append(ch)
+        else:
+            cleaned.append(" ")
+    text = " ".join("".join(cleaned).split()).strip(" .")
+    text = text.replace("/", "-").replace("\\", "-")
+    if not text:
+        text = slugify(raw) or fallback
     return text[:max_len]
 
 
 def stable_backup_zip_name(organization) -> str:
-    slug = safe_segment(organization.name, fallback=f"org-{organization.pk}")
+    slug = slugify(organization.name) or f"org-{organization.pk}"
     return f"psb-backup-{slug}.zip"
 
 
@@ -57,14 +67,45 @@ def org_backup_dirname(organization) -> str:
     return safe_segment(organization.name, fallback=f"org-{organization.pk}")
 
 
-def _copy_field_file(file_value, dest: Path) -> int:
+def _unique_path(path: Path) -> Path:
+    if not path.exists():
+        return path
+    stem, suffix = path.stem, path.suffix
+    parent = path.parent
+    for i in range(2, 5000):
+        candidate = parent / f"{stem} ({i}){suffix}"
+        if not candidate.exists():
+            return candidate
+    return parent / f"{stem}-{os.getpid()}{suffix}"
+
+
+def _preferred_object_title(obj) -> str:
+    for attr in ("display_name", "title", "custom_name", "original_name", "name", "label"):
+        if hasattr(obj, attr):
+            value = getattr(obj, attr)
+            if callable(value):
+                try:
+                    value = value()
+                except Exception:
+                    value = ""
+            text = str(value or "").strip()
+            if text:
+                return text
+    if hasattr(obj, "get_document_type_display"):
+        try:
+            return str(obj.get_document_type_display())
+        except Exception:
+            pass
+    return obj.__class__.__name__
+
+
+def _copy_field_file(file_value, dest_file: Path) -> int:
+    """Copy a FileField/ImageField to dest_file (full path including filename)."""
     if not file_value or not getattr(file_value, "name", None):
         return 0
-    filename = Path(file_value.name).name
-    if not filename:
-        return 0
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    target = dest.parent / filename
+    dest_file = Path(dest_file)
+    dest_file.parent.mkdir(parents=True, exist_ok=True)
+    target = _unique_path(dest_file)
     try:
         file_value.open("rb")
         try:
@@ -78,13 +119,31 @@ def _copy_field_file(file_value, dest: Path) -> int:
         return 0
 
 
-def _export_model_files(obj, folder: Path) -> tuple[int, int]:
+def _export_model_files(obj, folder: Path, *, preferred_name: str = "") -> tuple[int, int]:
+    """
+    Export FileField/ImageField values using the system's true document name
+    (title / custom_name / original_name / display_name), not opaque storage IDs.
+    """
     bytes_written = 0
     files = 0
+    base_title = safe_segment(preferred_name or _preferred_object_title(obj), fallback="document")
     for field in obj.__class__._meta.local_fields:
         if not isinstance(field, (FileField, ImageField)):
             continue
-        size = _copy_field_file(getattr(obj, field.name), folder / field.name / "file")
+        file_value = getattr(obj, field.name)
+        if not file_value or not getattr(file_value, "name", None):
+            continue
+        original = Path(file_value.name).name
+        ext = Path(original).suffix or ""
+        # Prefer true name + original extension.
+        filename = f"{base_title}{ext}" if ext else base_title
+        # If multiple file fields exist on one model, disambiguate with field label.
+        file_fields = [
+            f.name for f in obj.__class__._meta.local_fields if isinstance(f, (FileField, ImageField))
+        ]
+        if len(file_fields) > 1:
+            filename = f"{base_title} - {safe_segment(field.verbose_name or field.name)}{ext}"
+        size = _copy_field_file(file_value, folder / filename)
         if size:
             bytes_written += size
             files += 1
@@ -179,6 +238,15 @@ def preflight_destination(destination_path: str, *, estimated_bytes: int = 0) ->
     return backup_root
 
 
+def _client_folder_name(client, used: set[str]) -> str:
+    base = safe_segment(getattr(client, "name", None) or f"{client.last_name} {client.first_name}", fallback="client")
+    name = base
+    if name.lower() in used:
+        name = f"{base} ({client.id})"
+    used.add(name.lower())
+    return name
+
+
 def _write_client_tree(organization, partial: Path) -> tuple[int, int]:
     from .models import (
         Client,
@@ -191,9 +259,10 @@ def _write_client_tree(organization, partial: Path) -> tuple[int, int]:
 
     bytes_written = 0
     files = 0
+    used_names: set[str] = set()
     clients = Client.objects.filter(organization=organization).order_by("last_name", "first_name", "id")
     for client in clients.iterator(chunk_size=100):
-        folder = partial / "Clients" / f"{safe_segment(client.name, fallback='client')}__{client.id}"
+        folder = partial / "Clients" / _client_folder_name(client, used_names)
         profile = {
             "id": client.id,
             "name": client.name,
@@ -203,18 +272,35 @@ def _write_client_tree(organization, partial: Path) -> tuple[int, int]:
         }
         bytes_written += _write_json(folder / "profile.json", profile)
         files += 1
-        size, count = _export_model_files(client, folder / "documents")
+        # Client-level docs (MV-82 etc.) using true field/document names.
+        size, count = _export_model_files(client, folder / "Documents", preferred_name=client.name)
         bytes_written += size
         files += count
 
         for record in ServiceRecord.objects.filter(organization=organization, vehicle__client=client):
+            service_type = (
+                record.get_service_type_display()
+                if hasattr(record, "get_service_type_display")
+                else record.service_type
+            )
+            service_label = safe_segment(
+                getattr(record, "receipt_number", None)
+                or f"{service_type} {getattr(record, 'transaction_date', '')}".strip(),
+                fallback="service",
+            )
+            service_dir = folder / "Services" / service_label
             for doc in ServiceDocument.objects.filter(service_record=record):
-                size, count = _export_model_files(doc, folder / "documents" / "services" / str(record.id))
+                size, count = _export_model_files(
+                    doc,
+                    service_dir,
+                    preferred_name=getattr(doc, "display_name", None) or getattr(doc, "custom_name", "") or doc.document_type,
+                )
                 bytes_written += size
                 files += count
 
         for policy in InsurancePolicy.objects.filter(organization=organization, client=client):
-            policy_dir = folder / "Insurance" / f"{safe_segment(policy.policy_number, fallback='policy')}__{policy.id}"
+            policy_label = safe_segment(policy.policy_number or "policy", fallback="policy")
+            policy_dir = folder / "Insurance" / policy_label
             bytes_written += _write_json(
                 policy_dir / "policy.json",
                 {
@@ -227,7 +313,11 @@ def _write_client_tree(organization, partial: Path) -> tuple[int, int]:
             )
             files += 1
             for doc in InsurancePolicyDocument.objects.filter(policy=policy):
-                size, count = _export_model_files(doc, policy_dir / "documents")
+                size, count = _export_model_files(
+                    doc,
+                    policy_dir / "Documents",
+                    preferred_name=doc.title or "insurance-document",
+                )
                 bytes_written += size
                 files += count
 
@@ -235,15 +325,24 @@ def _write_client_tree(organization, partial: Path) -> tuple[int, int]:
             from .tlc_models import TLCPolicy, TLCPolicyDocument, TLCReceipt
 
             for policy in TLCPolicy.objects.filter(organization=organization, client=client):
-                policy_dir = folder / "TLC" / f"{safe_segment(getattr(policy, 'policy_number', ''), fallback='tlc')}__{policy.id}"
-                bytes_written += _write_json(policy_dir / "policy.json", {"id": policy.id})
+                policy_label = safe_segment(getattr(policy, "policy_number", None) or "tlc-policy", fallback="tlc-policy")
+                policy_dir = folder / "TLC" / policy_label
+                bytes_written += _write_json(policy_dir / "policy.json", {"id": policy.id, "policy_number": getattr(policy, "policy_number", "")})
                 files += 1
                 for doc in TLCPolicyDocument.objects.filter(policy=policy):
-                    size, count = _export_model_files(doc, policy_dir / "documents")
+                    size, count = _export_model_files(
+                        doc,
+                        policy_dir / "Documents",
+                        preferred_name=_preferred_object_title(doc),
+                    )
                     bytes_written += size
                     files += count
                 for receipt in TLCReceipt.objects.filter(policy=policy):
-                    size, count = _export_model_files(receipt, policy_dir / "receipts")
+                    size, count = _export_model_files(
+                        receipt,
+                        policy_dir / "Receipts",
+                        preferred_name=_preferred_object_title(receipt),
+                    )
                     bytes_written += size
                     files += count
         except Exception:
@@ -255,11 +354,27 @@ def _write_client_tree(organization, partial: Path) -> tuple[int, int]:
             for doc in EZPassClientDocument.objects.filter(organization=organization):
                 if (doc.customer_name or "").strip().lower() != client_name:
                     continue
-                size, count = _export_model_files(doc, folder / "EZPass")
+                size, count = _export_model_files(
+                    doc,
+                    folder / "EZPass",
+                    preferred_name=doc.title or doc.original_name or "ezpass-document",
+                )
                 bytes_written += size
                 files += count
 
     return bytes_written, files
+
+
+def _folder_label(value: str, used: set[str], *, fallback: str = "item") -> str:
+    base = safe_segment(value, fallback=fallback)
+    name = base
+    if name.lower() in used:
+        n = 2
+        while f"{base} ({n})".lower() in used:
+            n += 1
+        name = f"{base} ({n})"
+    used.add(name.lower())
+    return name
 
 
 def _write_spaces_tree(organization, partial: Path) -> tuple[int, int]:
@@ -282,53 +397,93 @@ def _write_spaces_tree(organization, partial: Path) -> tuple[int, int]:
     bytes_written = 0
     files = 0
     spaces_root = partial / "Spaces"
+    used_intake: set[str] = set()
+    used_companies: set[str] = set()
+    used_accounts: set[str] = set()
+    used_spaces: set[str] = set()
+    used_ezpass: set[str] = set()
+    used_licenses: set[str] = set()
+    used_tlc: set[str] = set()
 
     for intake in ClientIntake.objects.filter(organization=organization):
-        size, count = _export_model_files(
-            intake,
-            spaces_root
-            / "Intake"
-            / f"{safe_segment(f'{intake.first_name}-{intake.last_name}', fallback='intake')}__{intake.id}",
+        label = _folder_label(
+            f"{intake.first_name} {intake.last_name}".strip() or "intake",
+            used_intake,
+            fallback="intake",
         )
+        size, count = _export_model_files(intake, spaces_root / "Intake" / label)
         bytes_written += size
         files += count
 
     for company in InsuranceCompany.objects.filter(organization=organization).order_by("name"):
-        company_dir = spaces_root / "Insurance" / "Companies" / f"{safe_segment(company.name)}__{company.id}"
+        company_dir = spaces_root / "Insurance" / "Companies" / _folder_label(company.name, used_companies, fallback="company")
         bytes_written += _write_json(company_dir / "company.json", {"id": company.id, "name": company.name})
         files += 1
         for doc in InsuranceCompanyDocument.objects.filter(insurance_company=company):
-            size, count = _export_model_files(doc, company_dir / "documents")
+            size, count = _export_model_files(
+                doc,
+                company_dir / "Documents",
+                preferred_name=doc.title or "company-document",
+            )
             bytes_written += size
             files += count
 
     for account in BankAccount.objects.filter(organization=organization):
-        account_dir = spaces_root / "Insurance" / "Banking" / f"{safe_segment(account.account_name)}__{account.id}"
+        account_dir = (
+            spaces_root
+            / "Insurance"
+            / "Banking"
+            / _folder_label(account.account_name or "account", used_accounts, fallback="account")
+        )
         for tx in BankTransaction.objects.filter(bank_account=account):
-            size, count = _export_model_files(tx, account_dir / "attachments" / str(tx.id))
+            size, count = _export_model_files(
+                tx,
+                account_dir / "Attachments",
+                preferred_name=_preferred_object_title(tx),
+            )
             bytes_written += size
             files += count
 
     for space in Space.objects.filter(organization=organization).order_by("label", "key"):
-        space_dir = spaces_root / safe_segment(space.key or space.label or f"space-{space.id}")
-        size, count = _export_model_files(space, space_dir / "branding")
+        space_dir = spaces_root / _folder_label(
+            space.label or space.key or f"space-{space.id}",
+            used_spaces,
+            fallback="space",
+        )
+        size, count = _export_model_files(space, space_dir / "Branding")
         bytes_written += size
         files += count
         for row in SpaceDocumentRecord.objects.filter(space=space):
-            size, count = _export_model_files(row, space_dir / "Documents" / str(row.id))
+            size, count = _export_model_files(
+                row,
+                space_dir / "Documents",
+                preferred_name=_preferred_object_title(row),
+            )
             bytes_written += size
             files += count
         for row in SpaceImportantDocument.objects.filter(space=space):
-            size, count = _export_model_files(row, space_dir / "ImportantDocs" / str(row.id))
+            size, count = _export_model_files(
+                row,
+                space_dir / "Important Docs",
+                preferred_name=_preferred_object_title(row),
+            )
             bytes_written += size
             files += count
         for row in KnowledgeHubMaterial.objects.filter(space=space):
-            size, count = _export_model_files(row, space_dir / "KnowledgeHub" / str(row.id))
+            size, count = _export_model_files(
+                row,
+                space_dir / "Knowledge Hub",
+                preferred_name=_preferred_object_title(row),
+            )
             bytes_written += size
             files += count
 
     for batch in EZPassBatch.objects.filter(organization=organization):
-        size, count = _export_model_files(batch, spaces_root / "EZPass" / "Batches" / str(batch.id))
+        size, count = _export_model_files(
+            batch,
+            spaces_root / "EZPass" / "Batches" / _folder_label(_preferred_object_title(batch), used_ezpass, fallback="batch"),
+            preferred_name=_preferred_object_title(batch),
+        )
         bytes_written += size
         files += count
 
@@ -337,17 +492,22 @@ def _write_spaces_tree(organization, partial: Path) -> tuple[int, int]:
             doc,
             spaces_root
             / "EZPass"
-            / "ClientDocs"
-            / f"{safe_segment(doc.customer_name or 'customer')}__{doc.id}",
+            / "Client Docs"
+            / _folder_label(doc.customer_name or "customer", used_ezpass, fallback="customer"),
+            preferred_name=doc.title or doc.original_name or "ezpass-document",
         )
         bytes_written += size
         files += count
 
     for license_row in AgencyLicense.objects.filter(organization=organization):
         label = getattr(license_row, "title", None) or getattr(license_row, "name", None) or f"license-{license_row.id}"
-        lic_dir = spaces_root / "Licenses" / f"{safe_segment(label, fallback='license')}__{license_row.id}"
+        lic_dir = spaces_root / "Licenses" / _folder_label(label, used_licenses, fallback="license")
         for doc in AgencyLicenseDocument.objects.filter(license=license_row):
-            size, count = _export_model_files(doc, lic_dir)
+            size, count = _export_model_files(
+                doc,
+                lic_dir,
+                preferred_name=_preferred_object_title(doc),
+            )
             bytes_written += size
             files += count
 
@@ -360,16 +520,24 @@ def _write_spaces_tree(organization, partial: Path) -> tuple[int, int]:
                 spaces_root
                 / "TLC"
                 / "Unassigned"
-                / f"{safe_segment(getattr(policy, 'policy_number', ''), fallback='tlc')}__{policy.id}"
+                / _folder_label(getattr(policy, "policy_number", None) or "tlc", used_tlc, fallback="tlc")
             )
             bytes_written += _write_json(policy_dir / "policy.json", {"id": policy.id})
             files += 1
             for doc in TLCPolicyDocument.objects.filter(policy=policy):
-                size, count = _export_model_files(doc, policy_dir / "documents")
+                size, count = _export_model_files(
+                    doc,
+                    policy_dir / "Documents",
+                    preferred_name=_preferred_object_title(doc),
+                )
                 bytes_written += size
                 files += count
             for receipt in TLCReceipt.objects.filter(policy=policy):
-                size, count = _export_model_files(receipt, policy_dir / "receipts")
+                size, count = _export_model_files(
+                    receipt,
+                    policy_dir / "Receipts",
+                    preferred_name=_preferred_object_title(receipt),
+                )
                 bytes_written += size
                 files += count
     except Exception:
@@ -400,9 +568,10 @@ def _write_staff_and_org(organization, partial: Path) -> tuple[int, int]:
     )
     files += 1
 
+    used_staff: set[str] = set()
     for membership in OrganizationMembership.objects.filter(organization=organization).select_related("user"):
         person = membership.user.get_full_name() or membership.user.username
-        member_dir = partial / "Staff" / f"{safe_segment(person)}__{membership.id}"
+        member_dir = partial / "Staff" / _folder_label(person, used_staff, fallback="staff")
         bytes_written += _write_json(
             member_dir / "membership.json",
             {
@@ -421,9 +590,13 @@ def _write_staff_and_org(organization, partial: Path) -> tuple[int, int]:
 
 def write_full_backup_zip_file(organization, zip_path: Path, on_progress=None) -> dict:
     """
-    Build the complete PSB backup zip (same payload as a download):
-    manifest.json + data.json + all media files.
-    Optional on_progress(stage, percent=None, **extra) for UI roadmaps.
+    Build the comprehensive PSB backup zip used by portal + admin:
+
+      manifest.json + data.json + media/...   (disaster-recovery restore)
+      Clients/<Client Name>/...               (per-client readable tree)
+      Spaces/... Staff/... Organization/...
+
+    Document files use true system names (title/custom_name/original_name), not storage IDs.
     """
     def _progress(stage: str, percent: int | None = None, **extra):
         if callable(on_progress):
@@ -434,28 +607,57 @@ def write_full_backup_zip_file(organization, zip_path: Path, on_progress=None) -
 
     zip_path = Path(zip_path)
     zip_path.parent.mkdir(parents=True, exist_ok=True)
-    _progress("collecting", 10)
-    manifest, data, media_files = build_backup_payload(organization)
-    manifest = dict(manifest)
-    manifest["layout"] = "download-zip-v1"
-    _progress("packing", 30, files_total=len(media_files))
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("manifest.json", json.dumps(manifest, indent=2, default=str))
-        zf.writestr("data.json", json.dumps(data, indent=2, default=str))
-        total = max(len(media_files), 1)
-        for index, (arcname, content) in enumerate(media_files, start=1):
-            zf.writestr(arcname, content)
-            if index == 1 or index == total or index % 25 == 0:
-                pct = 30 + int(60 * (index / total))
-                _progress("packing", pct, files_done=index, files_total=total)
-    size = zip_path.stat().st_size
-    _progress("ready", 95, bytes=size, files=2 + len(media_files))
-    return {
-        "path": str(zip_path),
-        "bytes": size,
-        "files": 2 + len(media_files),
-        "manifest": manifest,
-    }
+    staging = Path(tempfile.mkdtemp(prefix="psb-backup-tree-"))
+    try:
+        _progress("collecting", 8)
+        manifest, data, media_files = build_backup_payload(organization)
+        manifest = dict(manifest)
+        manifest["layout"] = "comprehensive-v2"
+        manifest["includes"] = ["restore-package", "per-client-tree", "spaces-tree"]
+
+        # Root restore package (compatible with existing admin restore).
+        _write_json(staging / "manifest.json", manifest)
+        _write_json(staging / "data.json", data)
+        for arcname, content in media_files:
+            target = staging / arcname
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+
+        _progress("packing", 35, files_total=len(media_files))
+        bytes_written = 0
+        files = 2 + len(media_files)
+        size, count = _write_client_tree(organization, staging)
+        bytes_written += size
+        files += count
+        _progress("packing", 55)
+        size, count = _write_spaces_tree(organization, staging)
+        bytes_written += size
+        files += count
+        _progress("packing", 70)
+        size, count = _write_staff_and_org(organization, staging)
+        bytes_written += size
+        files += count
+
+        _progress("packing", 80)
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            all_files = [p for p in staging.rglob("*") if p.is_file()]
+            total = max(len(all_files), 1)
+            for index, path in enumerate(all_files, start=1):
+                zf.write(path, arcname=str(path.relative_to(staging)).replace("\\", "/"))
+                if index == 1 or index == total or index % 40 == 0:
+                    pct = 80 + int(15 * (index / total))
+                    _progress("packing", pct, files_done=index, files_total=total)
+
+        size = zip_path.stat().st_size
+        _progress("ready", 95, bytes=size, files=files)
+        return {
+            "path": str(zip_path),
+            "bytes": size,
+            "files": files,
+            "manifest": manifest,
+        }
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def write_organization_backup_tree(organization, destination_path: str) -> dict:

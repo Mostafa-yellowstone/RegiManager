@@ -20,7 +20,7 @@ STAGE_LABELS = {
     "collecting": "Collecting records & documents",
     "packing": "Packing files into zip",
     "saving": "Saving zip to server path",
-    "ready": "Ready — starting download",
+    "ready": "Ready — saving to your folder",
     "success": "Backup complete",
     "failed": "Backup failed",
 }
