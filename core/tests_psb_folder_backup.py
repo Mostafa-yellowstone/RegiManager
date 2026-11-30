@@ -171,7 +171,6 @@ class PSBFolderBackupTests(TestCase):
             expected = Path(tmp) / BACKUP_ROOT_NAME / stable_backup_zip_name(self.org)
             self.assertTrue(expected.is_file())
 
-    @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
     def test_run_now_endpoint_owner_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             url = reverse("psb-backup-run")
@@ -192,10 +191,25 @@ class PSBFolderBackupTests(TestCase):
             self.assertEqual(response.status_code, 200)
             payload = response.json()
             self.assertTrue(payload["ok"])
+            self.assertIn("saved", payload.get("detail", "").lower())
             settings_row = backup_settings_for(self.org)
             settings_row.refresh_from_db()
             self.assertEqual(settings_row.last_status, OrganizationBackupSettings.Status.SUCCESS)
             self.assertTrue((Path(tmp) / BACKUP_ROOT_NAME / stable_backup_zip_name(self.org)).is_file())
+
+    def test_download_endpoint_streams_zip(self):
+        self.http.login(username="folder_owner", password="pass12345")
+        response = self.http.get(
+            reverse("psb-backup-download"),
+            {"organization_id": str(self.org.pk)},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/zip")
+        self.assertIn("attachment", response["Content-Disposition"])
+        payload = b"".join(response.streaming_content)
+        with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+            self.assertIn("manifest.json", zf.namelist())
+            self.assertIn("data.json", zf.namelist())
 
     def test_status_endpoint_owner_only(self):
         url = reverse("psb-backup-status")

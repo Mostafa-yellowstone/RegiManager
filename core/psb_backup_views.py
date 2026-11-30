@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+import os
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.http import HttpResponse, JsonResponse
+from django.http import FileResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.views.decorators.http import require_GET, require_POST
 
@@ -15,9 +18,11 @@ from .organization_backup_models import OrganizationBackupSettings
 from .psb_folder_backup import (
     BackupError,
     backup_settings_for,
-    build_readable_backup_zip,
+    build_backup_zip_temp_path,
     run_organization_backup,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _owner_orgs(request):
@@ -96,6 +101,7 @@ def psb_backup_save_settings(request):
 @login_required
 @require_POST
 def psb_backup_run_now(request):
+    """Run the backup now (synchronously) so it works even without a Celery worker."""
     org_id = (request.POST.get("organization_id") or "").strip()
     if not org_id.isdigit():
         return JsonResponse({"ok": False, "detail": "Choose a PSB."}, status=400)
@@ -106,17 +112,42 @@ def psb_backup_run_now(request):
         row.destination_path = path[:500]
         row.save(update_fields=["destination_path", "updated_at"])
     if not row.destination_path:
-        return JsonResponse({"ok": False, "detail": "Set a destination path first."}, status=400)
+        return JsonResponse(
+            {
+                "ok": False,
+                "detail": "Set a destination path first, or use Download zip to get the file in your browser.",
+            },
+            status=400,
+        )
 
-    from .tasks import run_psb_folder_backup
+    try:
+        result = run_organization_backup(org, user=request.user, force_path=row.destination_path)
+    except BackupError as exc:
+        return JsonResponse(
+            {
+                "ok": False,
+                "detail": str(exc),
+                "settings": _serialize_settings(backup_settings_for(org)),
+            },
+            status=400,
+        )
+    except Exception:
+        logger.exception("PSB backup run-now failed for org %s", org.pk)
+        return JsonResponse(
+            {
+                "ok": False,
+                "detail": "Backup failed unexpectedly. Check server logs.",
+                "settings": _serialize_settings(backup_settings_for(org)),
+            },
+            status=500,
+        )
 
-    run_psb_folder_backup.delay(org.id, request.user.id)
-    row.refresh_from_db()
+    row = backup_settings_for(org)
     return JsonResponse(
         {
             "ok": True,
-            "detail": "Backup started. This page will refresh the status automatically.",
-            "settings": _serialize_settings(backup_settings_for(org)),
+            "detail": f"Backup saved to {result['path']}",
+            "settings": _serialize_settings(row),
         }
     )
 
@@ -124,20 +155,45 @@ def psb_backup_run_now(request):
 @login_required
 @require_GET
 def psb_backup_download(request):
+    """Build the full PSB zip and stream it as a file download."""
     org_id = (request.GET.get("organization_id") or "").strip()
     if not org_id.isdigit():
         messages.error(request, "Choose a PSB.")
         return redirect("dashboard")
     org = _require_owner_org(request, int(org_id))
+    tmp_path = None
     try:
-        payload, filename = build_readable_backup_zip(org)
+        tmp_path, filename = build_backup_zip_temp_path(org)
+        handle = open(tmp_path, "rb")
+        response = FileResponse(handle, as_attachment=True, filename=filename, content_type="application/zip")
+        original_close = response.close
+
+        def close_with_cleanup():
+            try:
+                original_close()
+            finally:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+        response.close = close_with_cleanup
+        response["Cache-Control"] = "no-store, private"
+        return response
     except BackupError as exc:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
         messages.error(request, str(exc))
         return redirect("dashboard")
     except Exception:
-        messages.error(request, "Could not build the backup zip.")
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        logger.exception("PSB backup download failed for org %s", org.pk)
+        messages.error(request, "Could not build the backup zip. Try again or check server logs.")
         return redirect("dashboard")
-    response = HttpResponse(payload, content_type="application/zip")
-    response["Content-Disposition"] = f'attachment; filename="{filename}"'
-    response["Cache-Control"] = "no-store, private"
-    return response

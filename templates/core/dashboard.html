@@ -1234,7 +1234,7 @@ function startAutomationScan() {
       </div>
       <div id="psbBackupStatus" style="border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;padding:0.85rem 1rem;font-size:0.84rem;color:#475569;"></div>
       <div style="display:flex;flex-wrap:wrap;gap:0.6rem;justify-content:flex-end;margin-top:0.25rem;">
-        <a id="psbBackupDownload" class="btn btn-secondary" href="#">Download zip</a>
+        <button type="button" class="btn btn-secondary" id="psbBackupDownloadBtn" onclick="downloadPsbBackupZip()">Download zip</button>
         <button type="button" class="btn btn-secondary" id="psbBackupRunBtn" onclick="runPsbBackupNow()">Run backup now</button>
         <button type="submit" class="btn btn-primary">Save settings</button>
       </div>
@@ -1306,12 +1306,10 @@ document.addEventListener('keydown', function (event) {
 
   window.fillPsbBackupForm = function () {
     const opt = selectedOption();
-    if (!opt) return;
+    if (!opt || !opt.value) return;
     document.getElementById('psbBackupPath').value = opt.dataset.path || '';
     document.getElementById('psbBackupEnabled').checked = opt.dataset.enabled === '1';
     document.getElementById('psbBackupHour').value = opt.dataset.hour || '2';
-    document.getElementById('psbBackupDownload').href =
-      '{% url "psb-backup-download" %}?organization_id=' + encodeURIComponent(opt.value);
     renderBackupStatus({
       last_status: opt.dataset.status || 'idle',
       last_error: opt.dataset.error || '',
@@ -1343,21 +1341,58 @@ document.addEventListener('keydown', function (event) {
   window.closePsbBackupManager = function () {
     const modal = document.getElementById('psbBackupModal');
     if (modal) modal.style.display = 'none';
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
+  };
+
+  window.downloadPsbBackupZip = function () {
+    const opt = selectedOption();
+    if (!opt || !opt.value) {
+      alert('Choose a PSB first.');
+      return;
     }
+    const btn = document.getElementById('psbBackupDownloadBtn');
+    const box = document.getElementById('psbBackupStatus');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Preparing zip…';
+    }
+    if (box) {
+      box.innerHTML = '<strong style="color:#0f172a;">Preparing full backup zip…</strong><br>This can take a minute for large PSBs. Your download will start when ready.';
+    }
+    const url = '{% url "psb-backup-download" %}?organization_id=' + encodeURIComponent(opt.value);
+    // Navigate so the browser handles the file download response.
+    window.location.href = url;
+    setTimeout(function () {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Download zip';
+      }
+    }, 4000);
   };
 
   window.runPsbBackupNow = function () {
     const opt = selectedOption();
-    if (!opt) return;
+    if (!opt || !opt.value) {
+      alert('Choose a PSB first.');
+      return;
+    }
+    const path = (document.getElementById('psbBackupPath').value || '').trim();
+    if (!path) {
+      alert('Set a destination path to save the zip on the server, or use Download zip instead.');
+      return;
+    }
     const body = new URLSearchParams({
       organization_id: opt.value,
-      destination_path: document.getElementById('psbBackupPath').value || '',
+      destination_path: path,
     });
     const btn = document.getElementById('psbBackupRunBtn');
-    if (btn) btn.disabled = true;
+    const box = document.getElementById('psbBackupStatus');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Backing up…';
+    }
+    if (box) {
+      box.innerHTML = '<strong style="color:#0f172a;">Running backup…</strong><br>Building the full zip and saving it to your destination path.';
+    }
     fetch('{% url "psb-backup-run" %}', {
       method: 'POST',
       headers: {
@@ -1367,41 +1402,36 @@ document.addEventListener('keydown', function (event) {
       },
       body: body.toString(),
     })
-      .then((r) => r.json())
-      .then((data) => {
-        if (!data.ok) throw new Error(data.detail || 'Could not start backup');
-        if (data.settings) renderBackupStatus(data.settings);
-        if (pollTimer) clearInterval(pollTimer);
-        pollTimer = setInterval(pollBackupStatus, 2500);
+      .then(async (r) => {
+        let data = {};
+        try { data = await r.json(); } catch (e) { data = {}; }
+        if (!r.ok || !data.ok) {
+          throw new Error(data.detail || ('Backup failed (' + r.status + ')'));
+        }
+        return data;
       })
-      .catch((err) => alert(err.message || 'Could not start backup'))
-      .finally(() => { if (btn) btn.disabled = false; });
+      .then((data) => {
+        if (data.settings) {
+          renderBackupStatus(data.settings);
+          const optEl = selectedOption();
+          if (optEl) {
+            optEl.dataset.status = data.settings.last_status || '';
+            optEl.dataset.error = data.settings.last_error || '';
+            optEl.dataset.bytes = String(data.settings.last_bytes || 0);
+            optEl.dataset.files = String(data.settings.last_file_count || 0);
+            optEl.dataset.path = data.settings.destination_path || optEl.dataset.path || '';
+          }
+        }
+        alert(data.detail || 'Backup saved.');
+      })
+      .catch((err) => alert(err.message || 'Could not run backup'))
+      .finally(() => {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Run backup now';
+        }
+      });
   };
-
-  function pollBackupStatus() {
-    const opt = selectedOption();
-    if (!opt) return;
-    fetch('{% url "psb-backup-status" %}?organization_id=' + encodeURIComponent(opt.value), {
-      headers: { 'X-Requested-With': 'XMLHttpRequest' },
-    })
-      .then((r) => r.json())
-      .then((data) => {
-        if (!data.ok || !data.settings) return;
-        renderBackupStatus(data.settings);
-        const optEl = selectedOption();
-        if (optEl) {
-          optEl.dataset.status = data.settings.last_status || '';
-          optEl.dataset.error = data.settings.last_error || '';
-          optEl.dataset.bytes = String(data.settings.last_bytes || 0);
-          optEl.dataset.files = String(data.settings.last_file_count || 0);
-        }
-        if (data.settings.last_status && data.settings.last_status !== 'running' && pollTimer) {
-          clearInterval(pollTimer);
-          pollTimer = null;
-        }
-      })
-      .catch(() => {});
-  }
 
   fillPsbBackupForm();
 })();

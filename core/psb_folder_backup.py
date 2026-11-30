@@ -512,11 +512,31 @@ def save_backup_zip_to_destination(organization, destination_path: str) -> dict:
 
 
 def build_readable_backup_zip(organization) -> tuple[bytes, str]:
-    """Build the same full backup zip used for download and path saves."""
-    with tempfile.TemporaryDirectory(prefix="psb-backup-") as tmp:
-        zip_path = Path(tmp) / stable_backup_zip_name(organization)
+    """Build the same full backup zip used for download and path saves (in-memory)."""
+    fd, name = tempfile.mkstemp(prefix="psb-backup-", suffix=".zip")
+    os.close(fd)
+    zip_path = Path(name)
+    try:
         write_full_backup_zip_file(organization, zip_path)
-        return zip_path.read_bytes(), zip_path.name
+        return zip_path.read_bytes(), stable_backup_zip_name(organization)
+    finally:
+        zip_path.unlink(missing_ok=True)
+
+
+def build_backup_zip_temp_path(organization) -> tuple[Path, str]:
+    """
+    Write the full backup zip to a temp file and return (path, download_filename).
+    Caller must delete the path when finished streaming.
+    """
+    fd, name = tempfile.mkstemp(prefix="psb-backup-", suffix=".zip")
+    os.close(fd)
+    zip_path = Path(name)
+    try:
+        write_full_backup_zip_file(organization, zip_path)
+    except Exception:
+        zip_path.unlink(missing_ok=True)
+        raise
+    return zip_path, stable_backup_zip_name(organization)
 
 
 def try_acquire_backup_lock(settings_row, *, user=None) -> bool:
