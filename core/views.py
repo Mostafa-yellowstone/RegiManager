@@ -2337,6 +2337,13 @@ def dashboard(request):
         {"organization": org, "status": psb_license_status(org)}
         for org in psb_license_orgs
     ]
+    psb_backup_orgs = []
+    if is_owner and psb_license_orgs:
+        from .psb_folder_backup import backup_settings_for
+
+        for org in psb_license_orgs:
+            row = backup_settings_for(org)
+            psb_backup_orgs.append({"organization": org, "settings": row})
 
     return render(
         request,
@@ -2378,6 +2385,7 @@ def dashboard(request):
             "psb_license_attention": psb_license_attention,
             "psb_license_attention_has_expired": psb_license_attention_has_expired,
             "psb_license_manage_orgs": psb_license_manage_orgs,
+            "psb_backup_orgs": psb_backup_orgs,
         },
     )
 

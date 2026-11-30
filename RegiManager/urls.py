@@ -22,6 +22,12 @@ from django.urls import path, include
 
 from core.assistant import assistant_chat
 from core.offline_sync import service_worker
+from core.psb_backup_views import (
+    psb_backup_download,
+    psb_backup_run_now,
+    psb_backup_save_settings,
+    psb_backup_status,
+)
 from core.password_reset_views import (
     RegiPasswordResetCompleteView,
     RegiPasswordResetConfirmView,
@@ -603,6 +609,10 @@ urlpatterns = [
         name="agent-portal-owner-review",
     ),
     path("dashboard/psb/license/", edit_psb_license, name="edit-psb-license"),
+    path("dashboard/psb/backup/status/", psb_backup_status, name="psb-backup-status"),
+    path("dashboard/psb/backup/settings/", psb_backup_save_settings, name="psb-backup-settings"),
+    path("dashboard/psb/backup/run/", psb_backup_run_now, name="psb-backup-run"),
+    path("dashboard/psb/backup/download/", psb_backup_download, name="psb-backup-download"),
     path("dashboard/reports/monthly-pdf/", monthly_report_pdf, name="monthly-report-pdf"),
     path("dashboard/reports/daily-pdf/", daily_report_pdf, name="daily-report-pdf"),
     path("dashboard/agent/permissions/", update_agent_permissions, name="update-agent-permissions"),

@@ -173,5 +173,46 @@ def check_psb_license_alerts():
     )
 
 
+@shared_task(soft_time_limit=60 * 50, time_limit=60 * 55)
+def run_psb_folder_backup(organization_id, user_id=None):
+    """Write one PSB's readable backup tree to its configured destination path."""
+    from django.contrib.auth import get_user_model
+
+    from .models import Organization
+    from .psb_folder_backup import BackupError, run_organization_backup
+
+    organization = Organization.objects.filter(id=organization_id).first()
+    if organization is None:
+        return f"Organization {organization_id} missing"
+    user = None
+    if user_id:
+        user = get_user_model().objects.filter(id=user_id).first()
+    try:
+        result = run_organization_backup(organization, user=user)
+        return f"Backup ok for {organization_id}: {result['path']} ({result['bytes']} bytes)"
+    except BackupError as exc:
+        return f"Backup failed for {organization_id}: {exc}"
 
 
+@shared_task
+def dispatch_due_psb_folder_backups():
+    """Hourly: run enabled backups whose schedule hour matches the local hour (once per day)."""
+    from django.utils import timezone
+
+    from .organization_backup_models import OrganizationBackupSettings
+
+    now = timezone.localtime()
+    due = OrganizationBackupSettings.objects.filter(
+        enabled=True,
+        schedule_hour=now.hour,
+    ).exclude(destination_path="").select_related("organization")
+    started = 0
+    for row in due:
+        if row.last_status == OrganizationBackupSettings.Status.RUNNING:
+            continue
+        if row.last_finished_at and timezone.localtime(row.last_finished_at).date() == now.date():
+            if row.last_status == OrganizationBackupSettings.Status.SUCCESS:
+                continue
+        run_psb_folder_backup.delay(row.organization_id)
+        started += 1
+    return f"Queued {started} PSB folder backups"

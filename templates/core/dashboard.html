@@ -30,10 +30,27 @@
                 {% if is_owner or user_can_manage_referrals %}
                 <div class="hero-actions">
                     {% if is_owner %}
-                    <button type="button" class="btn btn-secondary hero-btn-warning" onclick="openPsbLicenseManager()" title="PSB / DMV license dates &amp; renewal alerts">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>
-                        Edit PSB / DMV License{% if psb_license_attention %}<span class="hero-badge-alert">{{ psb_license_attention|length }}</span>{% endif %}
-                    </button>
+                    <div class="hero-tools" id="psbToolsMenu">
+                        <button type="button" class="btn btn-secondary hero-btn-warning hero-tools__toggle" id="psbToolsToggle" aria-haspopup="true" aria-expanded="false" title="PSB tools">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.2.6.8 1.1 1.5 1.1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+                            PSB Tools{% if psb_license_attention %}<span class="hero-badge-alert">{{ psb_license_attention|length }}</span>{% endif %}
+                            <svg class="hero-tools__chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                        </button>
+                        <div class="hero-tools__menu" id="psbToolsDropdown" hidden>
+                            <button type="button" class="hero-tools__item" onclick="closePsbToolsMenu(); openPsbLicenseManager();">
+                                <strong>Edit PSB / DMV License</strong>
+                                <span>License number, dates, and renewal alerts</span>
+                            </button>
+                            <button type="button" class="hero-tools__item" onclick="closePsbToolsMenu(); openPsbBackupManager();">
+                                <strong>Backup PSB data</strong>
+                                <span>Save clients, docs, insurance, TLC and spaces to a folder</span>
+                            </button>
+                            <div class="hero-tools__item hero-tools__item--soon" aria-disabled="true">
+                                <strong>More tools soon</strong>
+                                <span>Reserved for upcoming owner actions</span>
+                            </div>
+                        </div>
+                    </div>
                     {% endif %}
                     {% if is_owner or user_can_manage_referrals %}
                     <a href="{% url 'all-referrals' %}" class="btn btn-secondary hero-btn-glass">
@@ -1139,6 +1156,64 @@ function startAutomationScan() {
         </div>
     </div>
 
+{% if is_owner %}
+<div class="modal-overlay" id="psbBackupModal" onclick="if(event.target===this)closePsbBackupManager()" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.35);backdrop-filter:blur(8px);z-index:2200;align-items:center;justify-content:center;">
+  <div class="modal-box" style="width:min(560px,94vw);max-height:90vh;overflow:auto;border-radius:18px;background:#fff;padding:1.25rem 1.35rem;box-shadow:0 24px 60px rgba(15,23,42,0.25);">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:1rem;">
+      <div>
+        <h3 style="margin:0;font-weight:850;font-size:1.1rem;">Backup PSB data</h3>
+        <p style="margin:0.35rem 0 0;color:#64748b;font-size:0.88rem;line-height:1.45;">Writes clients, documents, insurance, TLC, E-ZPass and other space files into a clean folder tree. Each run overwrites the previous backup for that PSB.</p>
+      </div>
+      <button type="button" onclick="closePsbBackupManager()" style="background:transparent;border:none;font-size:1.5rem;cursor:pointer;color:#94a3b8;">&times;</button>
+    </div>
+    <form method="post" action="{% url 'psb-backup-settings' %}" id="psbBackupForm" style="display:flex;flex-direction:column;gap:0.9rem;">
+      {% csrf_token %}
+      <div>
+        <label class="field-label" for="psbBackupOrg">PSB</label>
+        <select id="psbBackupOrg" name="organization_id" class="field-input" required onchange="fillPsbBackupForm()">
+          {% for row in psb_backup_orgs %}
+          <option
+            value="{{ row.organization.id }}"
+            data-enabled="{% if row.settings.enabled %}1{% else %}0{% endif %}"
+            data-path="{{ row.settings.destination_path|escape }}"
+            data-hour="{{ row.settings.schedule_hour }}"
+            data-status="{{ row.settings.last_status }}"
+            data-error="{{ row.settings.last_error|escape }}"
+            data-bytes="{{ row.settings.last_bytes }}"
+            data-files="{{ row.settings.last_file_count }}"
+            data-finished="{% if row.settings.last_finished_at %}{{ row.settings.last_finished_at|date:'M j, Y g:i A' }}{% endif %}"
+          >{{ row.organization.name }}</option>
+          {% empty %}
+          <option value="">No owner PSB available</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="field-label" for="psbBackupPath">Destination path (saved once)</label>
+        <input type="text" id="psbBackupPath" name="destination_path" class="field-input" placeholder="e.g. /mnt/backups or E:\RegiManagerBackups" autocomplete="off">
+        <p style="margin:0.35rem 0 0;color:#64748b;font-size:0.78rem;">Must be a folder the <em>server</em> can write to (mounted drive or share). Backup lands in <code>RegiManager-Backup/&lt;PSB&gt;/</code>.</p>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
+        <label style="display:flex;align-items:center;gap:0.55rem;font-weight:700;color:#0f172a;">
+          <input type="checkbox" id="psbBackupEnabled" name="enabled" value="1">
+          Enable daily automation
+        </label>
+        <div>
+          <label class="field-label" for="psbBackupHour">Run at (local hour)</label>
+          <select id="psbBackupHour" name="schedule_hour" class="field-input"></select>
+        </div>
+      </div>
+      <div id="psbBackupStatus" style="border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;padding:0.85rem 1rem;font-size:0.84rem;color:#475569;"></div>
+      <div style="display:flex;flex-wrap:wrap;gap:0.6rem;justify-content:flex-end;margin-top:0.25rem;">
+        <a id="psbBackupDownload" class="btn btn-secondary" href="#">Download zip</a>
+        <button type="button" class="btn btn-secondary" id="psbBackupRunBtn" onclick="runPsbBackupNow()">Run backup now</button>
+        <button type="submit" class="btn btn-primary">Save settings</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
 <script>
 function confirmAutomationScan() {
     Swal.fire({
@@ -1165,5 +1240,149 @@ function confirmAutomationScan() {
         }
     });
 }
+
+(function () {
+  const toggle = document.getElementById('psbToolsToggle');
+  const menu = document.getElementById('psbToolsDropdown');
+  if (!toggle || !menu) return;
+  window.closePsbToolsMenu = function () {
+    menu.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+  };
+  toggle.addEventListener('click', function (event) {
+    event.stopPropagation();
+    const open = menu.hidden;
+    menu.hidden = !open;
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  document.addEventListener('click', function (event) {
+    if (!event.target.closest('#psbToolsMenu')) window.closePsbToolsMenu();
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') window.closePsbToolsMenu();
+  });
+})();
+
+{% if is_owner %}
+(function () {
+  const hourSelect = document.getElementById('psbBackupHour');
+  if (hourSelect && !hourSelect.options.length) {
+    for (let h = 0; h < 24; h += 1) {
+      const opt = document.createElement('option');
+      opt.value = String(h);
+      opt.textContent = String(h).padStart(2, '0') + ':00';
+      hourSelect.appendChild(opt);
+    }
+  }
+  let pollTimer = null;
+  const csrf = (document.querySelector('#psbBackupForm [name=csrfmiddlewaretoken]') || {}).value || '';
+
+  function selectedOption() {
+    const select = document.getElementById('psbBackupOrg');
+    return select && select.selectedOptions[0];
+  }
+
+  window.fillPsbBackupForm = function () {
+    const opt = selectedOption();
+    if (!opt) return;
+    document.getElementById('psbBackupPath').value = opt.dataset.path || '';
+    document.getElementById('psbBackupEnabled').checked = opt.dataset.enabled === '1';
+    document.getElementById('psbBackupHour').value = opt.dataset.hour || '2';
+    document.getElementById('psbBackupDownload').href =
+      '{% url "psb-backup-download" %}?organization_id=' + encodeURIComponent(opt.value);
+    renderBackupStatus({
+      last_status: opt.dataset.status || 'idle',
+      last_error: opt.dataset.error || '',
+      last_bytes: opt.dataset.bytes || '0',
+      last_file_count: opt.dataset.files || '0',
+      last_finished_at: opt.dataset.finished || '',
+    });
+  };
+
+  function renderBackupStatus(settings) {
+    const box = document.getElementById('psbBackupStatus');
+    if (!box) return;
+    const status = settings.last_status || 'idle';
+    const finished = settings.last_finished_at || settings.last_finished_label || '—';
+    const mb = ((Number(settings.last_bytes) || 0) / (1024 * 1024)).toFixed(2);
+    box.innerHTML =
+      '<strong style="color:#0f172a;text-transform:capitalize;">Status: ' + status + '</strong><br>' +
+      'Last finished: ' + finished + '<br>' +
+      'Last size: ' + mb + ' MB · ' + (settings.last_file_count || 0) + ' files' +
+      (settings.last_error ? '<br><span style="color:#b45309;">' + settings.last_error + '</span>' : '');
+  }
+
+  window.openPsbBackupManager = function () {
+    const modal = document.getElementById('psbBackupModal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+    fillPsbBackupForm();
+  };
+  window.closePsbBackupManager = function () {
+    const modal = document.getElementById('psbBackupModal');
+    if (modal) modal.style.display = 'none';
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  window.runPsbBackupNow = function () {
+    const opt = selectedOption();
+    if (!opt) return;
+    const body = new URLSearchParams({
+      organization_id: opt.value,
+      destination_path: document.getElementById('psbBackupPath').value || '',
+    });
+    const btn = document.getElementById('psbBackupRunBtn');
+    if (btn) btn.disabled = true;
+    fetch('{% url "psb-backup-run" %}', {
+      method: 'POST',
+      headers: {
+        'X-CSRFToken': csrf,
+        'X-Requested-With': 'XMLHttpRequest',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!data.ok) throw new Error(data.detail || 'Could not start backup');
+        if (data.settings) renderBackupStatus(data.settings);
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = setInterval(pollBackupStatus, 2500);
+      })
+      .catch((err) => alert(err.message || 'Could not start backup'))
+      .finally(() => { if (btn) btn.disabled = false; });
+  };
+
+  function pollBackupStatus() {
+    const opt = selectedOption();
+    if (!opt) return;
+    fetch('{% url "psb-backup-status" %}?organization_id=' + encodeURIComponent(opt.value), {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!data.ok || !data.settings) return;
+        renderBackupStatus(data.settings);
+        const optEl = selectedOption();
+        if (optEl) {
+          optEl.dataset.status = data.settings.last_status || '';
+          optEl.dataset.error = data.settings.last_error || '';
+          optEl.dataset.bytes = String(data.settings.last_bytes || 0);
+          optEl.dataset.files = String(data.settings.last_file_count || 0);
+        }
+        if (data.settings.last_status && data.settings.last_status !== 'running' && pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      })
+      .catch(() => {});
+  }
+
+  fillPsbBackupForm();
+})();
+{% endif %}
 </script>
 {% endblock %}

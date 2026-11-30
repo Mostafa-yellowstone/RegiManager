@@ -422,6 +422,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "core.tasks.check_psb_license_alerts",
         "schedule": 60 * 60 * 24,
     },
+    "dispatch-due-psb-folder-backups-hourly": {
+        "task": "core.tasks.dispatch_due_psb_folder_backups",
+        "schedule": 60 * 60,
+    },
     "dispatch-tlc-installment-reminders-hourly": {
         "task": "core.tlc_tasks.dispatch_due_tlc_installment_reminders",
         "schedule": 60 * 60,

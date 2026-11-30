@@ -413,6 +413,67 @@ body.portal-body .dashboard-hero .brand-pill {
     align-items: center;
 }
 
+.hero-tools {
+    position: relative;
+    display: inline-flex;
+}
+.hero-tools__toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+.hero-tools__chevron {
+    opacity: 0.75;
+}
+.hero-tools__menu {
+    position: absolute;
+    top: calc(100% + 0.45rem);
+    left: 0;
+    z-index: 40;
+    min-width: 280px;
+    padding: 0.4rem;
+    border-radius: 14px;
+    background: #fff;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.16);
+}
+.portal-theme-dark .hero-tools__menu {
+    background: #111827;
+    border-color: rgba(148, 163, 184, 0.25);
+}
+.hero-tools__item {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.15rem;
+    text-align: left;
+    border: 0;
+    background: transparent;
+    border-radius: 10px;
+    padding: 0.7rem 0.8rem;
+    cursor: pointer;
+    color: inherit;
+}
+.hero-tools__item:hover {
+    background: rgba(9, 61, 230, 0.08);
+}
+.hero-tools__item strong {
+    font-size: 0.9rem;
+}
+.hero-tools__item span {
+    font-size: 0.76rem;
+    color: #64748b;
+    line-height: 1.35;
+}
+.hero-tools__item--soon {
+    cursor: default;
+    opacity: 0.55;
+}
+.hero-tools__item--soon:hover {
+    background: transparent;
+}
+
 .hero-actions--flush {
     margin-top: 0;
 }
