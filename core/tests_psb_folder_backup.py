@@ -177,6 +177,7 @@ class PSBFolderBackupTests(TestCase):
             expected = Path(tmp) / BACKUP_ROOT_NAME / stable_backup_zip_name(self.org)
             self.assertTrue(expected.is_file())
 
+    @override_settings(PSB_BACKUP_INLINE_JOBS=True, SECURE_SSL_REDIRECT=False)
     def test_run_now_endpoint_owner_only(self):
         import time
 
@@ -228,6 +229,34 @@ class PSBFolderBackupTests(TestCase):
         with zipfile.ZipFile(io.BytesIO(payload)) as zf:
             self.assertIn("manifest.json", zf.namelist())
             self.assertIn("data.json", zf.namelist())
+
+    @override_settings(
+        PSB_BACKUP_INLINE_JOBS=False,
+        CELERY_TASK_ALWAYS_EAGER=True,
+        SECURE_SSL_REDIRECT=False,
+    )
+    def test_prepare_returns_immediately_without_blocking(self):
+        """HTTP prepare must not build the zip inline (avoids gateway timeouts)."""
+        import time
+
+        from core.psb_backup_jobs import get_job
+
+        self.http.login(username="folder_owner", password="pass12345")
+        started = time.perf_counter()
+        response = self.http.post(
+            reverse("psb-backup-prepare"),
+            {"organization_id": str(self.org.pk), "mode": "download"},
+        )
+        elapsed = time.perf_counter() - started
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"])
+        self.assertIn("job_id", payload)
+        # Should return almost immediately even while zip builds in a thread.
+        self.assertLess(elapsed, 2.5)
+        job = get_job(payload["job_id"])
+        self.assertIsNotNone(job)
+        self.assertIn(job.get("stage"), {"starting", "collecting", "packing", "ready", "success", "failed"})
 
     def test_status_endpoint_owner_only(self):
         url = reverse("psb-backup-status")

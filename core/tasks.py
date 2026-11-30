@@ -194,6 +194,20 @@ def run_psb_folder_backup(organization_id, user_id=None):
         return f"Backup failed for {organization_id}: {exc}"
 
 
+@shared_task(soft_time_limit=60 * 50, time_limit=60 * 55)
+def prepare_psb_backup_zip_job(job_id, organization_id, user_id=None, destination_path=""):
+    """Build a downloadable/server backup zip while the portal polls job progress."""
+    from .psb_backup_jobs import _run_prepare_job
+
+    _run_prepare_job(
+        job_id=job_id,
+        organization_id=organization_id,
+        user_id=user_id,
+        destination_path=destination_path or "",
+    )
+    return f"Prepare job {job_id} finished for org {organization_id}"
+
+
 @shared_task
 def dispatch_due_psb_folder_backups():
     """Hourly: run enabled backups whose schedule hour matches the local hour (once per day)."""

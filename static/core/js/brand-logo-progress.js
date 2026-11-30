@@ -31,6 +31,9 @@
     '/chat/messages',
     '/chat/clear',
     '/chat/delete',
+    // PSB backup has its own delivery roadmap — never show the circle loader over it.
+    '/dashboard/psb/backup/',
+    'psb/backup',
   ];
 
   function ensureDom() {

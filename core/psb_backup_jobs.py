@@ -1,8 +1,7 @@
 """Background prepare jobs for PSB backup zip with progress stages.
 
-Job state is stored on the local filesystem (and mirrored to cache when possible)
-so progress survives multi-worker gunicorn and Redis blips — the browser can keep
-polling the roadmap while the zip builds.
+Job state lives only on the local filesystem so progress never blocks on Redis
+timeouts (which caused gateway 502 / "Server error while starting backup").
 """
 
 from __future__ import annotations
@@ -16,12 +15,10 @@ import uuid
 from pathlib import Path
 
 from django.conf import settings
-from django.core.cache import cache
-from django.db import close_old_connections, connection
+from django.db import close_old_connections
 
 logger = logging.getLogger(__name__)
 
-JOB_TTL_SECONDS = 60 * 60
 STAGE_LABELS = {
     "starting": "Starting backup",
     "collecting": "Collecting records & documents",
@@ -39,7 +36,10 @@ def job_cache_key(job_id: str) -> str:
 
 
 def _job_dir() -> Path:
-    root = Path(getattr(settings, "PSB_BACKUP_JOB_DIR", "") or (Path(tempfile.gettempdir()) / "regimanager-psb-backup-jobs"))
+    root = Path(
+        getattr(settings, "PSB_BACKUP_JOB_DIR", "")
+        or (Path(tempfile.gettempdir()) / "regimanager-psb-backup-jobs")
+    )
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -53,48 +53,59 @@ def _job_path(job_id: str) -> Path:
 
 def get_job(job_id: str) -> dict | None:
     path = _job_path(job_id)
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-        except Exception:
-            logger.exception("Could not read backup job file %s", path)
+    if not path.is_file():
+        return None
     try:
-        data = cache.get(job_cache_key(job_id))
+        data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else None
     except Exception:
-        logger.exception("Cache get failed for backup job %s", job_id)
+        logger.exception("Could not read backup job file %s", path)
         return None
 
 
 def _set_job(job_id: str, **fields):
-    key = job_cache_key(job_id)
     current = get_job(job_id) or {}
     if not isinstance(current, dict):
         current = {}
     current.update(fields)
     stage = current.get("stage") or "starting"
-    # Prefer an explicit label when provided; otherwise map from stage.
     if "label" not in fields or not fields.get("label"):
         current["label"] = STAGE_LABELS.get(stage, current.get("label") or stage)
     current["roadmap"] = list(ROADMAP_STAGES)
     current["id"] = job_id
+    path = _job_path(job_id)
+    tmp = path.with_suffix(".json.tmp")
     raw = json.dumps(current, default=str)
     try:
-        _job_path(job_id).write_text(raw, encoding="utf-8")
+        tmp.write_text(raw, encoding="utf-8")
+        tmp.replace(path)
     except Exception:
         logger.exception("Could not persist backup job file for %s", job_id)
-    try:
-        cache.set(key, current, timeout=JOB_TTL_SECONDS)
-    except Exception:
-        # Filesystem is the source of truth; cache is optional.
-        logger.warning("Cache set failed for backup job %s (file store still used)", job_id)
+        try:
+            path.write_text(raw, encoding="utf-8")
+        except Exception:
+            logger.exception("Fallback write failed for backup job %s", job_id)
     return current
 
 
+def _start_prepare_thread(**job_kwargs):
+    thread = threading.Thread(
+        target=_run_prepare_job,
+        kwargs=job_kwargs,
+        daemon=True,
+        name=f"psb-backup-{str(job_kwargs.get('job_id', ''))[:8]}",
+    )
+    thread.start()
+    return thread
+
+
 def start_backup_prepare_job(*, organization_id: int, user_id: int | None = None, destination_path: str = "") -> str:
-    """Start a background zip build. Returns job_id for polling."""
+    """
+    Start a zip build and return job_id immediately for roadmap polling.
+
+    Never builds the zip inside the HTTP request — that caused gateway 502/HTML
+    500s ("Server error while starting backup") on SQLite/DEBUG and large PSBs.
+    """
     job_id = uuid.uuid4().hex
     _set_job(
         job_id,
@@ -108,6 +119,7 @@ def start_backup_prepare_job(*, organization_id: int, user_id: int | None = None
         filename="",
         bytes=0,
         files=0,
+        label=STAGE_LABELS["starting"],
     )
     job_kwargs = {
         "job_id": job_id,
@@ -115,19 +127,29 @@ def start_backup_prepare_job(*, organization_id: int, user_id: int | None = None
         "user_id": user_id,
         "destination_path": (destination_path or "").strip(),
     }
-    # Inline only for SQLite tests / explicit override — never block the HTTP
-    # request on Postgres/production or the gateway times out → "Could not start".
-    run_inline = connection.vendor == "sqlite" or bool(getattr(settings, "PSB_BACKUP_INLINE_JOBS", False))
-    if run_inline:
+    # Unit tests only: run synchronously so assertions can read the finished job.
+    if bool(getattr(settings, "PSB_BACKUP_INLINE_JOBS", False)):
         _run_prepare_job(**job_kwargs)
-    else:
-        thread = threading.Thread(
-            target=_run_prepare_job,
-            kwargs=job_kwargs,
-            daemon=True,
-            name=f"psb-backup-{job_id[:8]}",
-        )
-        thread.start()
+        return job_id
+
+    # Prefer Celery when a real worker will pick it up (not eager-in-request).
+    eager = bool(getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False))
+    if not eager:
+        try:
+            from .tasks import prepare_psb_backup_zip_job
+
+            prepare_psb_backup_zip_job.delay(
+                job_id,
+                organization_id,
+                user_id,
+                (destination_path or "").strip(),
+            )
+            return job_id
+        except Exception:
+            logger.exception("Celery enqueue failed for backup job %s; using thread", job_id)
+
+    # DEBUG / eager / broker down: real background thread so HTTP returns now.
+    _start_prepare_thread(**job_kwargs)
     return job_id
 
 
@@ -257,6 +279,5 @@ def pop_job_file(job_id: str) -> tuple[Path, str] | None:
     filename = (data.get("filename") or "").strip() or "psb-backup.zip"
     if not path or not Path(path).is_file():
         return None
-    # Mark success and clear path after handoff so cleanup is owned by the response.
     _set_job(job_id, stage="success", file_path="", label=STAGE_LABELS["success"])
     return Path(path), filename

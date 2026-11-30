@@ -1383,10 +1383,12 @@ document.addEventListener('keydown', function (event) {
 
   function startStartPulse(label) {
     stopStartPulse();
+    hideBrandLoader();
     startPulsePercent = 3;
     updateRoadmap({ stage: 'starting', label: label || 'Starting backup…', percent: startPulsePercent });
     startPulseTimer = setInterval(function () {
       // Soft pulse while the start request / first poll is in flight.
+      hideBrandLoader();
       if (startPulsePercent < 18) startPulsePercent += 1;
       updateRoadmap({
         stage: 'starting',
@@ -1410,6 +1412,14 @@ document.addEventListener('keydown', function (event) {
     }
   }
 
+  function hideBrandLoader() {
+    try {
+      if (window.RegiBrandLoader && typeof window.RegiBrandLoader.hide === 'function') {
+        window.RegiBrandLoader.hide();
+      }
+    } catch (e) {}
+  }
+
   async function readBackupJson(response) {
     const text = await response.text();
     let data = {};
@@ -1422,13 +1432,18 @@ document.addEventListener('keydown', function (event) {
       if (response.status === 404) {
         throw new Error('Backup route not found. Deploy may still be updating.');
       }
+      if (response.status === 502 || response.status === 504) {
+        throw new Error('Server timed out starting backup. Refresh and try again — progress should stay on this roadmap.');
+      }
       if (response.status >= 500) {
-        throw new Error('Server error while starting backup. Check server logs.');
+        throw new Error('Server error while starting backup (HTTP ' + response.status + ').');
       }
       throw new Error('Could not start backup (HTTP ' + response.status + ').');
     }
     if (!response.ok || !data.ok) {
-      throw new Error(data.detail || ('Could not start backup (HTTP ' + response.status + ').'));
+      throw new Error(
+        data.detail || data.message || ('Could not start backup (HTTP ' + response.status + ').')
+      );
     }
     return data;
   }
@@ -1508,7 +1523,9 @@ document.addEventListener('keydown', function (event) {
   function pollJob(jobId, { forDownload, dirHandle }) {
     stopPoll();
     stopStartPulse();
+    hideBrandLoader();
     pollTimer = setInterval(function () {
+      hideBrandLoader();
       fetch('{% url "psb-backup-job-status" %}?job_id=' + encodeURIComponent(jobId), {
         headers: { 'X-Requested-With': 'XMLHttpRequest' },
       })
@@ -1525,7 +1542,7 @@ document.addEventListener('keydown', function (event) {
                 stage: 'starting',
                 label: 'Waiting for progress…',
                 percent: Math.max(startPulsePercent, 12),
-                error: (data && data.detail) || 'Status check retrying…',
+                error: (data && (data.detail || data.message)) || 'Status check retrying…',
               });
             }
             return;

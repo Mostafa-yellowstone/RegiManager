@@ -7,7 +7,8 @@ import os
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.http import FileResponse, JsonResponse
+from django.core.exceptions import PermissionDenied
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.views.decorators.http import require_GET, require_POST
 
@@ -133,6 +134,10 @@ def psb_backup_prepare(request):
         )
         job = get_job(job_id) or {"job_id": job_id, "stage": "starting", "percent": 2, "label": "Starting backup"}
         return JsonResponse({"ok": True, "job_id": job_id, "job": job})
+    except PermissionDenied as exc:
+        return JsonResponse({"ok": False, "detail": str(exc) or "Owner access required."}, status=403)
+    except Http404:
+        return JsonResponse({"ok": False, "detail": "PSB not found."}, status=404)
     except Exception as exc:
         logger.exception("PSB backup prepare failed to start")
         return JsonResponse(
@@ -187,6 +192,10 @@ def psb_backup_run_now(request):
         )
         job = get_job(job_id) or {"job_id": job_id, "stage": "starting", "percent": 2, "label": "Starting backup"}
         return JsonResponse({"ok": True, "job_id": job_id, "job": job})
+    except PermissionDenied as exc:
+        return JsonResponse({"ok": False, "detail": str(exc) or "Owner access required."}, status=403)
+    except Http404:
+        return JsonResponse({"ok": False, "detail": "PSB not found."}, status=404)
     except Exception as exc:
         logger.exception("PSB backup run-now failed to start")
         return JsonResponse(
