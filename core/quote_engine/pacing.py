@@ -64,7 +64,8 @@ def can_start(credential, now=None) -> str | None:
     last = jobs.exclude(status__in=("queued",)).order_by("-created_at").first()
     if last and now - last.created_at < min_gap(credential.carrier_key):
         wait = int((min_gap(credential.carrier_key) - (now - last.created_at)).total_seconds() // 60) + 1
-        return f"Wait about {wait} minute(s) between quotes on the same login."
+        unit = "minute" if wait == 1 else "minutes"
+        return f"Wait about {wait} {unit} between quotes on the same login."
     start_of_day = now.astimezone(timezone.get_current_timezone()).replace(hour=0, minute=0, second=0, microsecond=0)
     if jobs.filter(created_at__gte=start_of_day).count() >= daily_cap(credential.carrier_key):
         return f"Daily limit of {daily_cap(credential.carrier_key)} quotes on this login reached."

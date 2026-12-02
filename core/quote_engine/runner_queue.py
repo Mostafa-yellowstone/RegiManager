@@ -35,7 +35,7 @@ def enqueue(lead, extra: dict, user, org, spend_approved: bool = False, credenti
     from .lead_bridge import lead_to_request
 
     if not runner_online(org):
-        return None, "The office runner PC is offline. Nothing was sent to the carrier."
+        return None, "The office computer is offline. Nothing was sent to the carrier."
     cred = credential or CarrierCredential.objects.filter(organization=org, carrier_key="progressive", line="auto", enabled=True).order_by("id").first()
     with transaction.atomic():
         if cred is not None:

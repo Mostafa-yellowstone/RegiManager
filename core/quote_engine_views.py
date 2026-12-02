@@ -27,7 +27,7 @@ from .quote_engine.lead_bridge import (
     run_for_lead,
     run_job,
 )
-from .quote_engine import pacing
+from .quote_engine import pacing, runner_queue
 from .quote_engine.validators import validate_quote_request
 
 
@@ -87,7 +87,6 @@ def quote_engine_page(request, lead_id: int):
                 if report.blocked and request.headers.get("X-Requested-With") != "quote-engine":
                     messages.error(request, "Fix the items below, then run again. Nothing was sent to any carrier.")
             else:
-                from .quote_engine import runner_queue
                 from .quote_engine_models import QuoteEngineJob
 
                 if runner_queue.org_uses_runner(org):
@@ -159,6 +158,7 @@ def quote_engine_page(request, lead_id: int):
         "progressive_login_url": reverse("insurance-progressive") if can_manage else "",
         "job_id": request.GET.get("job", ""),
         "override_options": pacing.OVERRIDE_OPTIONS,
+        "uses_runner": runner_queue.org_uses_runner(org),
     })
 
 

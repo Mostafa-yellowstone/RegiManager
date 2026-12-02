@@ -5,17 +5,23 @@
 
 {% block portal_head %}
 <link rel="stylesheet" href="{% static 'core/css/insurance_quote_pipeline.css' %}?v=26">
-<link rel="stylesheet" href="{% static 'core/css/quote_engine.css' %}?v=6">
+<link rel="stylesheet" href="{% static 'core/css/quote_engine.css' %}?v=8">
 {% endblock %}
 
 {% block portal_content %}
 <main class="dashboard-shell iqp qe">
   <a class="iqp-records__back" href="{% url 'insurance-pipeline' %}">← Back to pipeline</a>
   {% if progressive_login_url %}
-  <p class="qe-sub" style="margin: 0 0 12px;">This run uses Progressive only.
-    {% if progressive_login and progressive_login.enabled and progressive_login.has_password %}Portal password is saved{% if progressive_login.otp_email %} · the login code goes to {{ progressive_login.otp_email }}{% endif %}. You type that code here when the portal asks.{% else %}The portal login is not turned on yet.{% endif %}
-    <a href="{{ progressive_login_url }}">Open the Progressive section</a>
-  </p>
+  <div class="qe-banner">
+    <p>This run uses Progressive only.
+      {% if progressive_login and progressive_login.enabled and progressive_login.has_password_or_local %}
+        {% if progressive_login.password_on_runner %}The password stays on the office computer{% else %}Portal password is saved{% endif %}{% if progressive_login.otp_email %} · the login code goes to {{ progressive_login.otp_email }}{% endif %}. You type that code here when the portal asks.
+      {% else %}
+        The portal login is not turned on yet.
+      {% endif %}
+      <a href="{{ progressive_login_url }}">Open the Progressive section</a>
+    </p>
+  </div>
   {% endif %}
   <header class="qe-hero">
     <div>
@@ -28,6 +34,16 @@
     </span>
   </header>
 
+  {% if uses_runner %}
+  <section class="qe-runner" aria-label="How this run works">
+    <div>
+      <p class="qe-runner__kicker">Office computer</p>
+      <p class="qe-runner__title">Quotes run on the office PC</p>
+    </div>
+    <p class="qe-runner__body">The run waits until that computer picks it up. If the carrier asks for something the automation will not guess, answer it in the run window and the same page continues.</p>
+  </section>
+  {% endif %}
+
   {% if messages %}{% for m in messages %}<div class="qe-note qe-note--{{ m.tags }}">{{ m }}</div>{% endfor %}{% endif %}
 
   <section class="qe-card qe-snapshot">
@@ -39,7 +55,8 @@
         <p>{{ lead.client_name }}{% if lead.gender %} · {{ lead.get_gender_display }}{% endif %}</p>
         <p>{{ lead.phone }}{% if lead.email %} · {{ lead.email }}{% endif %}</p>
         <p class="qe-muted">{% if lead.date_of_birth %}Born {{ lead.date_of_birth|date:"M j, Y" }}{% else %}Date of birth is still missing{% endif %}</p>
-        <p class="qe-muted">Effective {{ flat.effective_date }} · Bodily injury {{ flat.bodily_injury_limit }}</p>
+        <p class="qe-muted">Effective {{ flat.effective_date }}</p>
+        <p class="qe-muted">Bodily injury {{ flat.bodily_injury_limit }}</p>
         <p class="qe-muted">
           {% if lead.street_address %}{{ lead.street_address }}{% if lead.apartment %}, Apt {{ lead.apartment }}{% endif %}<br>{% endif %}
           {{ lead.city }}{% if lead.city and lead.state %}, {% endif %}{{ lead.state }} {{ lead.zip_code }}
@@ -79,13 +96,13 @@
   {% if errors %}
   <section id="qe-missing" class="qe-card qe-card--errors">
     <h2>Needs fixing before it can run</h2>
-    <ul>{% for i in errors %}<li><code>{{ i.field }}</code> {{ i.message }}</li>{% endfor %}</ul>
+    <ul class="qe-issues">{% for i in errors %}<li>{{ i.message }}</li>{% endfor %}</ul>
   </section>
   {% endif %}
   {% if warnings %}
   <section class="qe-card qe-card--warnings">
     <h2>Heads up</h2>
-    <ul>{% for i in warnings %}<li><code>{{ i.field }}</code> {{ i.message }}</li>{% endfor %}</ul>
+    <ul class="qe-issues">{% for i in warnings %}<li>{{ i.message }}</li>{% endfor %}</ul>
   </section>
   {% endif %}
 
@@ -156,8 +173,7 @@
       <button type="submit" name="action" value="save" class="qe-btn qe-btn--ghost">Save details</button>
       <button type="button" class="qe-btn qe-btn--primary" id="qe-open-confirm">Run quotes</button>
     </div>
-    {{ override_options|json_script:"qe-override-options" }}
-<dialog id="qe-confirm" class="qe-dialog">
+    <dialog id="qe-confirm" class="qe-dialog">
       <h3>Run quotes and order MVR?</h3>
       <p>The run goes through the carrier steps on its own. Point of Sale orders CLUE and MVR, and the carrier may charge a fee.</p>
       <label class="qe-check"><input type="checkbox" id="qe-consent"> The customer was given the consumer-report disclosure and agreed to the CLUE/MVR pull.</label>
@@ -168,10 +184,13 @@
     </dialog>
   </form>
 
-  <dialog id="qe-progress" class="qe-dialog qe-progress">
-    <p class="qe-kicker">Running the quote</p>
-    <h3 id="qe-progress-title">Working through the carrier</h3>
-    <p class="qe-sub" id="qe-progress-status">Checking the lead…</p>
+  {{ override_options|json_script:"qe-override-options" }}
+  <dialog id="qe-progress" class="qe-dialog qe-progress" aria-labelledby="qe-progress-title">
+    <header class="qe-progress__head">
+      <p class="qe-kicker" id="qe-progress-kicker">Running the quote</p>
+      <h3 id="qe-progress-title">Working through the carrier</h3>
+      <p class="qe-progress__status" id="qe-progress-status" role="status" aria-live="polite">Checking the lead…</p>
+    </header>
     <ol class="qe-runsteps" id="qe-runsteps">
       <li data-label="Checking the lead">Checking the lead</li>
       <li data-label="Opening the carrier">Opening the carrier</li>
@@ -182,28 +201,52 @@
       <li data-label="Point of sale">Point of sale</li>
       <li data-label="Reading the rate">Reading the rate</li>
     </ol>
+    <p class="qe-progress__link" id="qe-progress-link" role="status" hidden>The page lost the connection. Still trying.</p>
     <div class="qe-otp" id="qe-otp" hidden>
-      <p>Progressive sent a code to <strong id="qe-otp-email">the email on the Progressive login</strong>. Type it here.</p>
-      <input id="qe-otp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="Code">
-      <p id="qe-otp-err" class="qe-otp-err"></p>
+      <p class="qe-panel__kicker">Login code</p>
+      <p class="qe-panel__lead">Progressive sent a code to <strong id="qe-otp-email">the email on the Progressive login</strong>. Type it here.</p>
+      <input id="qe-otp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="Code" aria-label="Login code">
+      <p id="qe-otp-err" class="qe-otp-err" role="status"></p>
       <div class="qe-actions">
         <button type="button" class="qe-btn qe-btn--ghost" id="qe-otp-cancel">Cancel run</button>
         <button type="button" class="qe-btn qe-btn--primary" id="qe-otp-send">Continue</button>
       </div>
     </div>
-    <div class="qe-otp" id="qe-answer" hidden>
-      <p><strong>Extra information for the next run.</strong> The automation never guesses. Pick an allowed answer, or leave a note for the team. Then run again.</p>
-      <select id="qe-answer-key"></select>
-      <select id="qe-answer-value"></select>
-      <input id="qe-answer-miles" inputmode="numeric" maxlength="5" placeholder="Annual miles" hidden>
-      <input id="qe-answer-note" maxlength="500" placeholder="Note for people (not used by the automation)">
-      <p id="qe-answer-msg" class="qe-otp-err"></p>
-      <div class="qe-actions">
-        <button type="button" class="qe-btn qe-btn--ghost" id="qe-answer-save-note">Save note</button>
+    <div class="qe-otp qe-ask" id="qe-answer" hidden>
+      <p class="qe-panel__kicker">Allowed answers only</p>
+      <h4 id="qe-answer-heading">Extra information</h4>
+      <p class="qe-ask__question" id="qe-answer-question" hidden></p>
+      <p class="qe-panel__lead" id="qe-answer-lead">The automation never guesses. Pick an allowed answer, or leave a note for the team.</p>
+      <div class="qe-ask__empty" id="qe-answer-empty" hidden>
+        <p>No answers can be sent from this page. Leave a note for the team instead.</p>
+      </div>
+      <div class="qe-ask__fields" id="qe-answer-fields">
+        <label class="qe-field" for="qe-answer-key">What to answer
+          <select id="qe-answer-key"></select>
+        </label>
+        <label class="qe-field" id="qe-answer-value-label" for="qe-answer-value">Allowed answer
+          <select id="qe-answer-value"></select>
+        </label>
+        <label class="qe-field" id="qe-answer-miles-label" for="qe-answer-miles" hidden>Annual miles
+          <input id="qe-answer-miles" inputmode="numeric" maxlength="5" placeholder="e.g. 12000" autocomplete="off" aria-describedby="qe-answer-miles-hint" hidden>
+          <span class="qe-hint" id="qe-answer-miles-hint">A whole number from 1,000 to 50,000.</span>
+        </label>
+      </div>
+      <div class="qe-actions qe-ask__save" id="qe-answer-save-row">
         <button type="button" class="qe-btn qe-btn--primary" id="qe-answer-save">Save answer</button>
       </div>
+      <p id="qe-answer-msg" class="qe-feedback" role="status" aria-live="polite"></p>
+      <div class="qe-ask__note">
+        <label class="qe-field" for="qe-answer-note">Note for the team
+          <textarea id="qe-answer-note" maxlength="500" rows="2" placeholder="Visible to people. The automation does not use this."></textarea>
+          <span class="qe-hint">Up to 500 characters. This is not sent to the carrier as an answer.</span>
+        </label>
+        <div class="qe-actions">
+          <button type="button" class="qe-btn qe-btn--ghost" id="qe-answer-save-note">Save note</button>
+        </div>
+      </div>
     </div>
-    <div class="qe-actions">
+    <div class="qe-actions qe-progress__close">
       <button type="button" class="qe-btn qe-btn--primary" id="qe-progress-continue" hidden>Show the page</button>
     </div>
   </dialog>
@@ -216,13 +259,13 @@
       <tbody>
       {% for r in report.results %}
         <tr class="qe-row qe-row--{{ r.status }}">
-          <td>{{ r.carrier }}</td>
-          <td><span class="qe-pill qe-pill--{{ r.status }}">{{ r.status|cut:"_"|title }}</span></td>
-          <td>{% if r.premium_monthly %}${{ r.premium_monthly|floatformat:2 }}{% else %}—{% endif %}</td>
-          <td>{% if r.premium_term %}${{ r.premium_term|floatformat:2 }}{% else %}—{% endif %}</td>
-          <td>{{ r.detail }}</td>
+          <td data-label="Carrier">{{ r.carrier }}</td>
+          <td data-label="Status"><span class="qe-pill qe-pill--{{ r.status }}">{{ r.status|cut:"_"|title }}</span></td>
+          <td data-label="Per month">{% if r.premium_monthly %}${{ r.premium_monthly|floatformat:2 }}{% else %}—{% endif %}</td>
+          <td data-label="Term total">{% if r.premium_term %}${{ r.premium_term|floatformat:2 }}{% else %}—{% endif %}</td>
+          <td data-label="Note">{{ r.detail }}</td>
         </tr>
-      {% empty %}<tr><td colspan="5">Progressive has no enabled login.{% if progressive_login_url %} Save it in the <a href="{{ progressive_login_url }}">Progressive</a> section.{% endif %}</td></tr>{% endfor %}
+      {% empty %}<tr class="qe-empty"><td colspan="5">Progressive has no enabled login.{% if progressive_login_url %} Save it in the <a href="{{ progressive_login_url }}">Progressive</a> section.{% endif %}</td></tr>{% endfor %}
       </tbody>
     </table>
   </section>
@@ -231,7 +274,7 @@
   {% if past_runs %}
   <section class="qe-card">
     <h2>Recent runs</h2>
-    <ul class="qe-runs">{% for r in past_runs %}<li>{{ r.created_at|date:"M j, H:i" }} · {% if r.blocked %}blocked ({{ r.issues|length }} issues){% else %}{{ r.results|length }} carriers{% endif %}</li>{% endfor %}</ul>
+    <ul class="qe-runs">{% for r in past_runs %}<li>{{ r.created_at|date:"M j, H:i" }} · {% if r.blocked %}blocked ({{ r.issues|length }} issue{{ r.issues|length|pluralize }}){% else %}{{ r.results|length }} carrier{{ r.results|length|pluralize }}{% endif %}</li>{% endfor %}</ul>
   </section>
   {% endif %}
 </main>
@@ -255,10 +298,44 @@
     confirmBox.close();
   });
 
+  var PHASES = ['working', 'queued', 'ask', 'blocked', 'done', 'error', 'approval', 'warn'];
+  var PHASE_KICKER = {
+    working: 'Running the quote',
+    queued: 'Waiting in line',
+    ask: 'Paused for an answer',
+    blocked: 'Stopped by the portal',
+    done: 'Quote finished',
+    error: 'Run stopped',
+    approval: 'Needs approval',
+    warn: 'Needs attention'
+  };
+
+  function setPhase(phase) {
+    PHASES.forEach(function (name) {
+      progress.classList.toggle('is-' + name, name === phase);
+    });
+    if (phase !== 'error') progress.classList.remove('is-prestart');
+    var kicker = document.getElementById('qe-progress-kicker');
+    if (kicker) kicker.textContent = PHASE_KICKER[phase] || 'Running the quote';
+  }
+
+  function showPrestart(message) {
+    paint(0, 'clear');
+    setPhase('error');
+    progress.classList.add('is-prestart');
+    title.textContent = 'The run did not start';
+    status.textContent = message;
+    next.textContent = 'Close';
+    next.hidden = false;
+  }
+
   function paint(active, mode) {
     steps.forEach(function (li, index) {
       li.className = '';
-      if (mode === 'blocked' && index === 0) li.classList.add('is-blocked');
+      if (mode === 'blocked' && index === active) li.classList.add('is-blocked');
+      else if (mode === 'blocked' && index < active) li.classList.add('is-done');
+      else if (mode === 'waiting' && index === active) li.classList.add('is-waiting');
+      else if (mode === 'waiting' && index < active) li.classList.add('is-done');
       else if (mode === 'skipped' && index > active) li.classList.add('is-skipped');
       else if (mode === 'skipped') li.classList.add('is-done');
       else if (index < active) li.classList.add('is-done');
@@ -275,9 +352,17 @@
     }
     confirmBox.close();
     progress.showModal();
+    setPhase('working');
+    title.textContent = 'Working through the carrier';
     paint(0, 'working');
     status.textContent = 'Checking the lead…';
     document.getElementById('qe-otp').hidden = true;
+    document.getElementById('qe-progress-link').hidden = true;
+    if (answerBox) {
+      answerBox.hidden = true;
+      delete answerBox.dataset.open;
+    }
+    clearAnswerFeedback();
     var body = new FormData(form);
     body.set('action', 'run');
     body.set('spend_approved', '1');
@@ -299,36 +384,36 @@
         watchJob(result.json.status_url, result.json.otp_url);
         return;
       }
+      if (result.json && result.json.error) {
+        showPrestart(result.json.error);
+        return;
+      }
       var looksLikePage = result.ok && result.html && result.html.indexOf('id="qe-form"') !== -1;
       var blocked = looksLikePage && result.html.indexOf('qe-card--errors') !== -1;
       if (!looksLikePage) {
-        paint(0, 'blocked');
+        showPrestart('The page could not read the result. You can run it again.');
         title.textContent = 'The run did not finish';
-        status.textContent = 'The page could not read the result. You can run it again.';
-        next.textContent = 'Close';
-        next.hidden = false;
         return;
       }
       reloadAfter = true;
       if (blocked) {
         paint(0, 'blocked');
+        setPhase('warn');
         title.textContent = 'The lead still needs details';
         status.textContent = 'Nothing was sent to a carrier.';
         next.textContent = 'Show what is missing';
         landOn = '#qe-missing';
       } else {
         paint(0, 'skipped');
+        setPhase('warn');
         title.textContent = 'The lead checked out';
         status.textContent = 'The run stopped before a rate came back.';
         next.textContent = 'Show the page';
       }
       next.hidden = false;
     }).catch(function () {
-      paint(0, 'blocked');
+      showPrestart('The page lost the connection. You can run it again.');
       title.textContent = 'The run did not finish';
-      status.textContent = 'The page lost the connection. You can run it again.';
-      next.textContent = 'Close';
-      next.hidden = false;
     });
   });
 
@@ -354,10 +439,13 @@
         document.getElementById('qe-otp-code').value = '';
         document.getElementById('qe-otp-err').textContent = '';
         paint(3, 'working');
+        setPhase('working');
         status.textContent = 'Entering the drivers…';
       } else {
         document.getElementById('qe-otp-err').textContent = j.error || 'Could not send the code.';
       }
+    }).catch(function () {
+      document.getElementById('qe-otp-err').textContent = 'The page lost the connection. Try the code again.';
     });
   });
   document.getElementById('qe-otp-cancel').addEventListener('click', function () {
@@ -371,38 +459,130 @@
   var answerKey = document.getElementById('qe-answer-key');
   var answerValue = document.getElementById('qe-answer-value');
   var answerMiles = document.getElementById('qe-answer-miles');
+  var answerValueLabel = document.getElementById('qe-answer-value-label');
+  var answerMilesLabel = document.getElementById('qe-answer-miles-label');
+  var KEY_LABELS = {
+    marital_status: 'Marital status',
+    vehicle_use: 'Vehicle use',
+    residence: 'Residence',
+    annual_miles: 'Annual miles',
+    owned_for: 'How long owned'
+  };
+  function prettyKey(k) {
+    if (KEY_LABELS[k]) return KEY_LABELS[k];
+    return String(k || '').replace(/_/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+  }
+  function prettyValue(v) {
+    if (!v || /[A-Z]/.test(v) || v.indexOf(' ') !== -1) return v;
+    return v.charAt(0).toUpperCase() + v.slice(1);
+  }
   Object.keys(overrideOptions).forEach(function (k) {
-    var o = document.createElement('option'); o.value = k; o.textContent = k.replace(/_/g, ' '); answerKey.appendChild(o);
+    var o = document.createElement('option');
+    o.value = k;
+    o.textContent = prettyKey(k);
+    answerKey.appendChild(o);
   });
+  var answerFields = document.getElementById('qe-answer-fields');
+  var answerEmpty = document.getElementById('qe-answer-empty');
+  var answerSaveRow = document.getElementById('qe-answer-save-row');
+  if (!Object.keys(overrideOptions).length) {
+    if (answerFields) answerFields.hidden = true;
+    if (answerSaveRow) answerSaveRow.hidden = true;
+    if (answerEmpty) answerEmpty.hidden = false;
+  }
   function fillValues() {
     var opts = overrideOptions[answerKey.value];
+    var miles = !opts;
     answerValue.innerHTML = '';
-    answerValue.hidden = !opts;
-    answerMiles.hidden = !!opts;
-    (opts || []).forEach(function (v) { var o = document.createElement('option'); o.value = v; o.textContent = v; answerValue.appendChild(o); });
+    answerValue.hidden = miles;
+    answerMiles.hidden = !miles;
+    if (answerValueLabel) answerValueLabel.hidden = miles;
+    if (answerMilesLabel) answerMilesLabel.hidden = !miles;
+    (opts || []).forEach(function (v) {
+      var o = document.createElement('option');
+      o.value = v;
+      o.textContent = prettyValue(v);
+      answerValue.appendChild(o);
+    });
   }
   answerKey.addEventListener('change', function () { answerKey.dataset.touched = '1'; fillValues(); });
+  answerValue.addEventListener('change', function () { answerValue.dataset.touched = '1'; });
+  answerMiles.addEventListener('input', function () { answerMiles.dataset.touched = '1'; });
   fillValues();
+  function showFeedback(text, ok) {
+    var msg = document.getElementById('qe-answer-msg');
+    if (!msg) return;
+    msg.textContent = text || '';
+    msg.classList.toggle('is-ok', !!ok && !!text);
+    msg.classList.toggle('is-err', !ok && !!text);
+    if (text && msg.scrollIntoView) msg.scrollIntoView({ block: 'nearest' });
+  }
+  function clearAnswerFeedback() {
+    showFeedback('', false);
+  }
+  var answerBusy = false;
   function postAnswer(data) {
+    if (!window.__qeAnswerUrl) {
+      showFeedback('Start a run before saving this.', false);
+      return Promise.resolve(null);
+    }
+    if (answerBusy) return Promise.resolve(null);
+    answerBusy = true;
+    var saveBtn = document.getElementById('qe-answer-save');
+    var noteBtn = document.getElementById('qe-answer-save-note');
+    if (saveBtn) saveBtn.disabled = true;
+    if (noteBtn) noteBtn.disabled = true;
     var fd = new FormData();
     Object.keys(data).forEach(function (k) { fd.append(k, data[k]); });
-    var csrf = document.querySelector('input[name=csrfmiddlewaretoken]');
-    return fetch(window.__qeAnswerUrl, { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-CSRFToken': csrf ? csrf.value : '' } })
-      .then(function (r) { return r.json(); });
+    var token = document.querySelector('input[name=csrfmiddlewaretoken]');
+    return fetch(window.__qeAnswerUrl, {
+      method: 'POST',
+      body: fd,
+      credentials: 'same-origin',
+      headers: { 'X-CSRFToken': token ? token.value : '' }
+    }).then(function (r) {
+      return r.json().catch(function () { return { ok: false, error: 'Could not save.' }; });
+    }).catch(function () {
+      return { ok: false, error: 'The page lost the connection. Try again.' };
+    }).then(function (j) {
+      answerBusy = false;
+      if (saveBtn) saveBtn.disabled = false;
+      if (noteBtn) noteBtn.disabled = false;
+      return j;
+    });
   }
   document.getElementById('qe-answer-save').addEventListener('click', function () {
-    var value = answerValue.hidden ? answerMiles.value : answerValue.value;
+    var value = answerValue.hidden ? answerMiles.value.trim() : answerValue.value;
     postAnswer({ action: 'answer', key: answerKey.value, value: value }).then(function (j) {
-      document.getElementById('qe-answer-msg').textContent = j.ok ? 'Saved. A paused run continues by itself; otherwise run again.' : (j.error || 'Could not save.');
+      if (!j) return;
+      showFeedback(j.ok ? 'Saved. A paused run continues by itself; otherwise run again.' : (j.error || 'Could not save.'), !!j.ok);
     });
   });
   document.getElementById('qe-answer-save-note').addEventListener('click', function () {
     var box = document.getElementById('qe-answer-note');
+    if (!box.value.trim()) {
+      showFeedback('Write the note first.', false);
+      box.focus();
+      return;
+    }
     postAnswer({ action: 'note', text: box.value }).then(function (j) {
-      document.getElementById('qe-answer-msg').textContent = j.ok ? 'Note saved.' : (j.error || 'Could not save.');
-      if (j.ok) { box.value = ''; }
+      if (!j) return;
+      showFeedback(j.ok ? 'Note saved.' : (j.error || 'Could not save.'), !!j.ok);
+      if (j.ok) box.value = '';
     });
   });
+  function showQuestion(text) {
+    var q = document.getElementById('qe-answer-question');
+    if (!q) return;
+    q.textContent = text || '';
+    q.hidden = !text;
+  }
+  function setAnswerCopy(heading, lead) {
+    var head = document.getElementById('qe-answer-heading');
+    var leadEl = document.getElementById('qe-answer-lead');
+    if (head && heading) head.textContent = heading;
+    if (leadEl && lead) leadEl.textContent = lead;
+  }
 
   function showOutcome(j) {
     var first = (j.results || [])[0] || {};
@@ -411,32 +591,47 @@
     dropSearch = true;
     otpBox.hidden = true;
     answerBox.hidden = !(window.__qeAnswerUrl && (first.status === 'needs_input' || j.status === 'failed' || j.status === 'blocked' || first.status === 'needs_approval'));
+    if (!answerBox.hidden) {
+      showQuestion('');
+      if (first.status === 'needs_approval') {
+        setAnswerCopy('Before the next run', 'The run stopped before Point of Sale. Leave a note for the team, or save an answer for the next run.');
+      } else if (first.status === 'needs_input') {
+        setAnswerCopy('For the next run', 'Save an allowed answer, then run again. The automation does not guess.');
+      } else {
+        setAnswerCopy('For the next run', 'If you know what the carrier asked, save an allowed answer for the next run, or leave a note for the team.');
+      }
+    }
     if (first.status === 'quoted') {
       paint(steps.length, 'done');
+      setPhase('done');
       title.textContent = 'Quote run finished';
       status.textContent = 'The rate is on the page.';
       next.textContent = 'Show the rates';
       landOn = '#qe-results';
     } else if (first.status === 'skipped') {
       paint(0, 'skipped');
+      setPhase('warn');
       title.textContent = 'Progressive login is off';
       status.textContent = detail || 'Turn the login on in the Progressive section.';
       next.textContent = 'Show the page';
       landOn = '';
     } else if (j.status === 'blocked') {
       paint(2, 'blocked');
+      setPhase('blocked');
       title.textContent = 'The portal stopped the run';
       status.textContent = (j.message || 'A challenge appeared.') + ' The login is turned off until a person checks it.';
       next.textContent = 'Show the page';
       landOn = '';
     } else if (first.status === 'needs_approval') {
       paint(6, 'working');
+      setPhase('approval');
       title.textContent = 'Stopped before Point of Sale';
       status.textContent = detail || 'Approve the MVR charge to continue.';
       next.textContent = 'Show the page';
       landOn = '#qe-results';
     } else {
       paint(2, 'blocked');
+      setPhase('error');
       title.textContent = 'The run stopped';
       status.textContent = detail || j.message || 'Nothing was quoted.';
       next.textContent = 'Show the page';
@@ -449,37 +644,74 @@
     window.__qeOtpUrl = otpUrl;
     window.__qeAnswerUrl = otpUrl ? otpUrl.replace('/otp/', '/answer/') : '';
     paint(1, 'working');
+    setPhase('working');
     status.textContent = 'Opening the carrier…';
     function tick() {
-      fetch(statusUrl, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) {
+      fetch(statusUrl, { credentials: 'same-origin' }).then(function (r) {
+        return r.json().catch(function () { throw new Error('status'); });
+      }).then(function (j) {
+        document.getElementById('qe-progress-link').hidden = true;
+        if (j.status !== 'needs_input') {
+          answerBox.hidden = true;
+          delete answerBox.dataset.open;
+        }
         if (j.status === 'queued' || j.status === 'claimed') {
-          paint(1, 'working');
-          status.textContent = j.message || 'Waiting for the office runner PC…';
+          paint(1, 'waiting');
+          setPhase('queued');
+          title.textContent = j.status === 'claimed' ? 'The office computer has the quote' : 'Waiting for the office computer';
+          status.textContent = j.message || (j.status === 'claimed' ? 'Starting the carrier on that computer.' : 'The quote is in line until the office computer picks it up.');
         } else if (j.status === 'needs_input') {
           answerBox.hidden = false;
-          paint(3, 'working');
+          paint(3, 'waiting');
+          setPhase('ask');
           title.textContent = 'The portal needs an answer';
-          status.textContent = (j.question && j.question.text) || j.message || 'Pick an allowed answer below. The run is paused and will continue.';
-          if (j.question && j.question.field && !answerKey.dataset.touched) { answerKey.value = j.question.field; fillValues(); }
+          var qtext = (j.question && j.question.text) || '';
+          status.textContent = qtext
+            ? 'The run is paused on the open page. Save an allowed answer and it continues.'
+            : (j.message || 'Pick an allowed answer below. The run is paused and will continue.');
+          showQuestion(qtext);
+          setAnswerCopy('Answer the portal', 'Only the answers in this list can be sent. The automation does not guess, and it does not read the note.');
+          if (j.question && j.question.field && !answerKey.dataset.touched && !answerValue.dataset.touched && !answerMiles.dataset.touched && answerKey.value !== j.question.field) {
+            answerKey.value = j.question.field;
+            fillValues();
+          }
+          if (!answerBox.dataset.open) {
+            answerBox.dataset.open = '1';
+            var focusEl = answerValue.hidden ? answerMiles : answerValue;
+            if (focusEl) focusEl.focus();
+          }
         } else if (j.status === 'waiting_otp' && !otpSent) {
           document.getElementById('qe-otp-email').textContent = j.email || 'the email on the Progressive login';
           otpBox.hidden = false;
-          paint(2, 'working');
+          paint(2, 'waiting');
+          setPhase('working');
           title.textContent = 'Signing in';
           status.textContent = 'Waiting for the login code.';
         } else if (j.status === 'running' && otpSent) {
           paint(3, 'working');
+          setPhase('working');
+          title.textContent = 'Working through the carrier';
           status.textContent = j.message || 'Continuing through the portal.';
         } else if (j.status === 'running') {
           paint(1, 'working');
+          setPhase('working');
+          title.textContent = 'Working through the carrier';
           status.textContent = j.message || 'Opening the carrier…';
+        } else if (j.status === 'needs_approval') {
+          paint(6, 'waiting');
+          setPhase('approval');
+          title.textContent = 'Stopped before Point of Sale';
+          status.textContent = j.message || 'Approve the MVR charge to continue.';
         }
         if (j.status === 'done' || j.status === 'failed' || j.status === 'blocked') {
           showOutcome(j);
           return;
         }
         setTimeout(tick, 2000);
-      }).catch(function () { setTimeout(tick, 4000); });
+      }).catch(function () {
+        document.getElementById('qe-progress-link').hidden = false;
+        setTimeout(tick, 4000);
+      });
     }
     tick();
   }
