@@ -197,3 +197,41 @@ class GenderTests(SimpleTestCase):
         self.assertNotIn("_gender", flat_to_extra({"gender": "other"}))
         req = {**REQ, "drivers": [{**REQ["drivers"][0], "gender": flat_to_extra({"gender": "female"})["_gender"]}]}
         self.assertEqual(w.to_driver_input(req)[0][0]["gender"], "F")
+
+
+class LoginVerifyTests(SimpleTestCase):
+    class LoginPage(FakePage):
+        def __init__(self, text="", url="https://x/Login/", leave_on_click=False):
+            super().__init__(text)
+            self._url, self.leave = url, leave_on_click
+
+        def url(self): return self._url
+
+        def click(self, label):
+            super().click(label)
+            if self.leave and label == "Log In":
+                self._url = "https://x/Home/"
+
+    def test_success_leaves_login_page(self):
+        p = self.LoginPage(leave_on_click=True)
+        drv(p).login(lambda: "1")
+        self.assertEqual(p.clicks, ["Log In"])
+
+    def test_stuck_on_login_reports_portal_message_and_never_retries(self):
+        p = self.LoginPage(text="Log In\nThe User ID or password is incorrect. Please try again.\nForgot password?")
+        with self.assertRaises(PortalBlocked) as cm:
+            drv(p).login(lambda: "1")
+        msg = str(cm.exception)
+        self.assertIn("still on the login page", msg)
+        self.assertIn("incorrect", msg)
+        self.assertEqual(p.clicks, ["Log In"])  # one attempt only
+        self.assertEqual(list(p.vals.values()), ["u", "p"])
+
+    def test_stuck_without_message(self):
+        p = self.LoginPage(text="Log In\nUser ID\nUser Password")
+        with self.assertRaises(PortalBlocked) as cm:
+            drv(p).login(lambda: "1")
+        self.assertIn("no message", str(cm.exception))
+
+    def test_page_without_url_keeps_old_behaviour(self):
+        drv(FakePage()).login(lambda: "1")

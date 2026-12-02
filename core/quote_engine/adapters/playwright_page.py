@@ -61,6 +61,9 @@ class PlaywrightPage:
             where = ""
         raise LookupError(f"Could not find '{label}' on the page after {int(self.wait_seconds)} seconds.{where}{shot}")
 
+    def url(self) -> str:
+        return self.page.url
+
     def text(self) -> str:
         return self.page.inner_text("body")
 

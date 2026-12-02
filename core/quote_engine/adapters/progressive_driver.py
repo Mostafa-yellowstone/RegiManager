@@ -129,6 +129,39 @@ class ProgressiveBrowserDriver:
             if any(m in self.page.text().lower() for m in spec.OTP_MARKERS):
                 raise PortalQuestion("The login code was rejected. Request a new code.")
         self._guard()
+        self._verify_logged_in()
+
+    LOGIN_ERROR_WORDS = ("invalid", "incorrect", "does not match", "not recognized", "locked", "disabled", "expired", "try again",
+                         "unable", "unsuccessful", "error", "verify", "verification", "security", "reset your password", "change your password")
+
+    def _on_login_page(self) -> bool:
+        url_fn = getattr(self.page, "url", None)
+        if callable(url_fn):
+            try:
+                return "/login" in (url_fn() or "").lower()
+            except Exception:
+                return False
+        return False
+
+    def _verify_logged_in(self):
+        """Login only counts when the browser left the login page. Never retype the password: a failed attempt counts toward lockout."""
+        for _ in range(15):
+            if not self._on_login_page():
+                return
+            self._sleep(1)
+        shot = ""
+        try:
+            shot = f" Screenshot saved on this PC: {__import__('os').path.basename(self.page.screenshot())}."
+        except Exception:
+            pass
+        lines = [ln.strip() for ln in self.page.text().splitlines() if ln.strip()]
+        seen = []
+        for ln in lines:
+            low = ln.lower()
+            if len(ln) <= 160 and any(w in low for w in self.LOGIN_ERROR_WORDS) and ln not in seen and not (len(self._pw) >= 4 and self._pw in ln):
+                seen.append(ln)
+        said = (" The portal says: " + " | ".join(seen[:3])) if seen else " The portal showed no message."
+        raise PortalBlocked("Sign-in did not go through, the browser is still on the login page. Stopped without trying again, so the login does not get locked." + said[:400] + shot)
 
     def new_auto_quote(self, state: str) -> None:
         self.page.select("State", state)

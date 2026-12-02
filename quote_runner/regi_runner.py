@@ -147,8 +147,9 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
         res = plugin.run(page, req, job["username"], password, otp, answers, bool(ctl.get("spend_approved")), ask)
         client.result(jid, [result_to_payload(res)])
         return res.status
-    except ChallengeDetected:
-        client.event(jid, "blocked", "The portal showed a challenge or lockout. Stopped. A person must check the login.", steps)
+    except ChallengeDetected as exc:
+        detail = str(exc)[:500]  # portal wording and our own text only, never secrets or customer data
+        client.event(jid, "blocked", detail if detail.startswith("Sign-in did not go through") else "The portal showed a challenge or lockout. Stopped. A person must check the login.", steps)
         return "blocked"
     except Exception as exc:  # report the kind of failure only: messages can contain customer data
         if type(exc).__name__ == "PortalValidation":
