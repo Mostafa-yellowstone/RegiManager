@@ -571,3 +571,30 @@ class TokenHandlingTests(Base):
         self.client.post(reverse("admin:core_runnerdevice_change", args=[dev.id]), {"organization": self.org.id, "name": "PC2 renamed", "enabled": "on"})
         dev.refresh_from_db()
         self.assertEqual(dev.token_hash, RunnerDevice.hash_token(tok))
+
+
+class LookupErrorDetailTests(TestCase):
+    def test_lookup_error_names_step_and_label_only(self):
+        from .tests_carrier_credentials import base_auto
+
+        class Fake:
+            def login(self, otp): pass
+            def new_auto_quote(self, state): raise LookupError("Could not find 'State' on the page after 20 seconds.")
+            def screenshot(self): return ""
+            def close(self): pass
+        r = run_progressive(base_auto(), Fake(), lambda: "1", spend_approved=False)
+        self.assertEqual(r.status, "error")
+        self.assertIn("step 'new_quote'", r.detail)
+        self.assertIn("'State'", r.detail)
+
+    def test_other_errors_still_hide_message(self):
+        from .tests_carrier_credentials import base_auto
+
+        class Fake:
+            def login(self, otp): pass
+            def new_auto_quote(self, state): raise ValueError("John Smith 1980-01-01")
+            def screenshot(self): return ""
+            def close(self): pass
+        r = run_progressive(base_auto(), Fake(), lambda: "1", spend_approved=False)
+        self.assertNotIn("John", r.detail)
+        self.assertIn("ValueError", r.detail)

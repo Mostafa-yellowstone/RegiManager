@@ -12,7 +12,9 @@ import time
 
 
 class PlaywrightPage:
-    def __init__(self, profile_dir: str, headless: bool = True, channel: str | None = None):
+    def __init__(self, profile_dir: str, headless: bool = True, channel: str | None = None,
+                 shots_dir: str | None = None, wait_seconds: float = 20.0):
+        self.shots_dir, self.wait_seconds = shots_dir, wait_seconds
         from playwright.sync_api import sync_playwright  # imported late: optional dependency
         self._pw = sync_playwright().start()
         try:
@@ -29,13 +31,35 @@ class PlaywrightPage:
     def goto(self, url: str) -> None:
         self.page.goto(url, wait_until="domcontentloaded")
 
-    def _loc(self, label: str):
+    def _find(self, label: str):
         p = self.page
         for loc in (p.get_by_label(label, exact=False), p.get_by_role("button", name=label), p.get_by_role("link", name=label),
                     p.get_by_text(label, exact=False)):
             if loc.count():
                 return loc.first
-        raise LookupError(f"No element for '{label}'")
+        return None
+
+    def _loc(self, label: str):
+        """Wait for the element: a page that is still loading after a click is normal, not an error."""
+        deadline = time.time() + self.wait_seconds
+        while True:
+            el = self._find(label)
+            if el is not None:
+                return el
+            if time.time() >= deadline:
+                break
+            time.sleep(0.5)
+        shot = ""
+        try:
+            shot = " Screenshot saved on this PC: " + os.path.basename(self.screenshot("missing"))
+        except Exception:
+            pass
+        try:
+            from urllib.parse import urlparse
+            where = f" Page: {urlparse(self.page.url).netloc}{urlparse(self.page.url).path} (title: {self.page.title()[:60]})."
+        except Exception:
+            where = ""
+        raise LookupError(f"Could not find '{label}' on the page after {int(self.wait_seconds)} seconds.{where}{shot}")
 
     def text(self) -> str:
         return self.page.inner_text("body")
@@ -62,8 +86,10 @@ class PlaywrightPage:
     def pick_suggestion(self, text: str) -> None:
         self.page.get_by_role("option", name=text, exact=False).first.click()
 
-    def screenshot(self) -> str:
-        path = f"/tmp/progressive-{int(time.time())}.png"
+    def screenshot(self, tag: str = "progressive") -> str:
+        folder = self.shots_dir or "/tmp"
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"{tag}-{int(time.time())}.png")
         self.page.screenshot(path=path)
         return path
 

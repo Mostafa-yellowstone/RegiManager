@@ -124,7 +124,10 @@ def run_progressive(req: dict, driver: ProgressiveDriver, otp: Callable[[], str]
     except Exception as exc:
         if type(exc).__name__ in ("PortalBlocked", "PortalValidation"):
             raise
-        return QuoteResult(name, "error", detail=f"{type(exc).__name__} after {run.steps_done[-1] if run.steps_done else 'start'}", extra={"steps_done": run.steps_done})
+        order = ["login", "new_quote", "drivers", "vehicles"]
+        failing = order[len(run.steps_done)] if len(run.steps_done) < len(order) else "coverage"
+        more = f": {str(exc)[:300]}" if isinstance(exc, LookupError) else ""  # a LookupError names only a portal label, never customer data
+        return QuoteResult(name, "error", detail=f"{type(exc).__name__} in step '{failing}' (after {run.steps_done[-1] if run.steps_done else 'start'}){more}", extra={"steps_done": run.steps_done})
     finally:
         try:
             driver.close()

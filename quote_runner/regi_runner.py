@@ -213,7 +213,7 @@ def main() -> int:  # pragma: no cover - needs a real PC and portal
             continue
 
         def factory():
-            page = PlaywrightPage(profile, headless=False, channel="chrome")  # the PC's own Chrome, visible
+            page = PlaywrightPage(profile, headless=False, channel="chrome", shots_dir=os.path.join(os.path.dirname(cfg_path), "screenshots"))  # the PC's own Chrome, visible
             page.goto(job.get("portal_url") or (get_plugin(job["carrier"]).portal_url if get_plugin(job["carrier"]) else ""))
             return page
 
