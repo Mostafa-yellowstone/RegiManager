@@ -1,6 +1,7 @@
 """Office runner for Regi quote runs. Runs on the Windows PC. Calls out to Regi over HTTPS; nothing connects in.
 
 Rules (owner's: no trouble with the carrier portals):
+- One plugin per carrier (quote_runner/plugins.py). Generic rules below apply to every carrier.
 - One job at a time. Idle between jobs. Each step is tried once, no retry loops.
 - Any challenge, captcha or lockout: stop at once and report "blocked". Nothing is done to get past it.
 - The Progressive password is read from Windows Credential Manager on this PC. It is never sent to Regi.
@@ -65,37 +66,35 @@ def result_to_payload(res) -> dict:
 
 
 def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=time.sleep, clock=time.monotonic) -> str:
-    """Run one job. Returns the final state label. Never raises to the caller: a failure is reported to Regi."""
-    from core.quote_engine.adapters.progressive import run_progressive
-    from core.quote_engine.adapters.progressive_driver import PortalBlocked, PortalValidation, ProgressiveBrowserDriver
-    from core.quote_engine.adapters.progressive_wiring import to_driver_input
+    """Run one job with the plugin for its carrier. Returns the final state label. Never raises: a failure is reported to Regi."""
     from core.quote_engine.otp import OtpNotFound
+
+    from .plugins import ChallengeDetected, get_plugin
 
     jid = job["id"]
     steps: list[str] = []
     page = None
     try:
-        if job.get("carrier") != "progressive":
-            client.event(jid, "failed", "This runner only knows Progressive.")
+        plugin = get_plugin(job.get("carrier", ""))
+        if plugin is None:
+            client.event(jid, "failed", "This runner has no plugin for that carrier.")
             return "failed"
         if not password:
-            client.event(jid, "failed", "The Progressive password is not saved on this PC yet.")
+            client.event(jid, "failed", f"The {plugin.name} password is not saved on this PC yet.")
             return "failed"
         ctl = client.control(jid)
         if ctl.get("cancel"):
             client.event(jid, "failed", "Cancelled before it started.")
             return "failed"
-        drivers, vehicles, why = to_driver_input(job["request"])
+        req, why = plugin.prepare(job["request"])
         if why:
-            client.result(jid, [{"carrier": "Progressive", "status": "needs_input", "detail": why}])
+            client.result(jid, [{"carrier": plugin.name, "status": "needs_input", "detail": why}])
             return "needs_input"
-        req = {**job["request"], "drivers": drivers, "vehicles": vehicles}
-        client.event(jid, "running", "Opening the Progressive portal.", steps)
+        client.event(jid, "running", f"Opening the {plugin.name} portal.", steps)
         page = page_factory()
-        driver = ProgressiveBrowserDriver(page, job["username"], password)
 
         def otp() -> str:
-            client.event(jid, "waiting_otp", "Enter the login code Progressive sent.", steps)
+            client.event(jid, "waiting_otp", f"Enter the login code {plugin.name} sent.", steps)
             deadline = clock() + OTP_WAIT_SECONDS
             while clock() < deadline:
                 c = client.control(jid)
@@ -108,17 +107,17 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
             raise OtpNotFound("No login code was entered in time.")
 
         ctl = client.control(jid)
-        answers = {k: v for k, v in (ctl.get("overrides") or {}).items() if k in ("marital_status", "vehicle_use", "residence", "annual_miles")}
-        res = run_progressive(req, driver, otp, bool(ctl.get("spend_approved")), answers=answers)
+        answers = {k: v for k, v in (ctl.get("overrides") or {}).items() if k in plugin.answer_keys}
+        res = plugin.run(page, req, job["username"], password, otp, answers, bool(ctl.get("spend_approved")))
         client.result(jid, [result_to_payload(res)])
         return res.status
-    except PortalBlocked:
+    except ChallengeDetected:
         client.event(jid, "blocked", "The portal showed a challenge or lockout. Stopped. A person must check the login.", steps)
         return "blocked"
-    except PortalValidation as exc:
-        client.result(jid, [{"carrier": "Progressive", "status": "needs_input", "detail": ("The portal rejected a field: " + "; ".join(exc.errors))[:300]}])
-        return "needs_input"
     except Exception as exc:  # report the kind of failure only: messages can contain customer data
+        if type(exc).__name__ == "PortalValidation":
+            client.result(jid, [{"carrier": job.get("carrier", ""), "status": "needs_input", "detail": ("The portal rejected a field: " + "; ".join(getattr(exc, "errors", [])))[:300]}])
+            return "needs_input"
         try:
             client.event(jid, "failed", f"Runner error: {type(exc).__name__}", steps)
         except Exception:
@@ -134,6 +133,8 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
 
 def main() -> int:  # pragma: no cover - needs a real PC and portal
     from core.quote_engine.adapters.playwright_page import PlaywrightPage
+
+    from .plugins import get_plugin
 
     cfg_path = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "regi-runner", "config.json")
     cfg = json.load(open(cfg_path)) if os.path.exists(cfg_path) else {}
@@ -156,8 +157,8 @@ def main() -> int:  # pragma: no cover - needs a real PC and portal
             continue
 
         def factory():
-            page = PlaywrightPage(profile, headless=False)
-            page.goto(job.get("portal_url") or "https://www.foragentsonly.com")
+            page = PlaywrightPage(profile, headless=False, channel="chrome")  # the PC's own Chrome, visible
+            page.goto(job.get("portal_url") or (get_plugin(job["carrier"]).portal_url if get_plugin(job["carrier"]) else ""))
             return page
 
         state = run_job(client, job, factory, get_secret("regi-runner", "progressive-" + job["username"]))

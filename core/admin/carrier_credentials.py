@@ -1,7 +1,10 @@
 from django import forms
 from django.contrib import admin
 
+from django.contrib import messages
+
 from ..carrier_credentials_models import CarrierCredential, CarrierCredentialLog
+from ..quote_engine_models import RunnerDevice
 
 
 class CarrierCredentialForm(forms.ModelForm):
@@ -17,7 +20,7 @@ class CarrierCredentialForm(forms.ModelForm):
 
     def clean(self):
         data = super().clean()
-        if data.get("enabled") and not (data.get("new_password") or (self.instance and self.instance.has_password())):
+        if data.get("enabled") and not (data.get("new_password") or data.get("password_on_runner") or (self.instance and self.instance.has_password())):
             raise forms.ValidationError("Cannot enable a login that has no password saved.")
         return data
 
@@ -76,3 +79,22 @@ class CarrierCredentialAdmin(admin.ModelAdmin):
             c.enabled = False
             c.save(update_fields=["enabled", "updated_at"])
             CarrierCredentialLog.objects.create(credential=c, action="disabled", actor=str(request.user)[:100])
+
+
+@admin.register(RunnerDevice)
+class RunnerDeviceAdmin(admin.ModelAdmin):
+    """Create a device to get its token. The token is shown once, right after saving. Untick Enabled to cut a PC off."""
+
+    list_display = ("name", "organization", "enabled", "last_seen_at", "created_at")
+    list_filter = ("enabled",)
+    readonly_fields = ("token_hash", "last_seen_at", "created_at")
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            import secrets
+            token = "rgr_" + secrets.token_urlsafe(32)
+            obj.token_hash = RunnerDevice.hash_token(token)
+            super().save_model(request, obj, form, change)
+            messages.warning(request, f"Runner token (shown once, copy it now): {token}")
+            return
+        super().save_model(request, obj, form, change)

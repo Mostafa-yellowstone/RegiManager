@@ -1,0 +1,29 @@
+"""Progressive agent portal plugin. Wraps the recorded driver in core/quote_engine/adapters (shared with the Regi server tests)."""
+from __future__ import annotations
+
+from core.quote_engine.adapters import progressive_portal_spec as spec
+from core.quote_engine.adapters.progressive import run_progressive
+from core.quote_engine.adapters.progressive_driver import PortalBlocked, ProgressiveBrowserDriver
+from core.quote_engine.adapters.progressive_wiring import LOGIN_URL, to_driver_input
+
+from .plugins import CarrierPlugin, ChallengeDetected, register
+
+
+def prepare(req: dict):
+    drivers, vehicles, why = to_driver_input(req)
+    return {**req, "drivers": drivers, "vehicles": vehicles}, why
+
+
+def run(page, req, username, password, otp, answers, spend_approved):
+    driver = ProgressiveBrowserDriver(page, username, password)
+    try:
+        return run_progressive(req, driver, otp, spend_approved, answers=answers)
+    except PortalBlocked as exc:
+        raise ChallengeDetected(str(exc)) from exc
+
+
+PLUGIN = register(CarrierPlugin(
+    key="progressive", name="Progressive", portal_url=LOGIN_URL, prepare=prepare, run=run,
+    answer_keys=("marital_status", "vehicle_use", "residence", "annual_miles"),
+    challenge_markers=spec.CHALLENGE_MARKERS,
+))

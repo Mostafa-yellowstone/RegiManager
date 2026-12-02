@@ -104,7 +104,7 @@ def claim_next(device):
     payload = json.loads(decrypt_secret(job.payload_enc)) if job.payload_enc else {}
     return {"id": job.id, "carrier": job.carrier_key, "username": cred.username, "portal_url": cred.portal_url,
             "spend_approved": job.spend_approved, "request": payload.get("request", {}), "extra": payload.get("extra", {}),
-            "limits": {"min_gap_minutes": int(pacing.min_gap().total_seconds() // 60), "daily_cap": pacing.daily_cap()}}
+            "limits": {"min_gap_minutes": int(pacing.min_gap(job.carrier_key).total_seconds() // 60), "daily_cap": pacing.daily_cap(job.carrier_key)}}
 
 
 def record_event(job, status: str, message: str = "", steps_done=None, question=None) -> None:

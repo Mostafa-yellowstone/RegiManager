@@ -94,9 +94,19 @@ class QueueTests(Base):
         QuoteEngineJob.objects.update(status="done")
         job, why = runner_queue.enqueue(self.lead, {}, self.user, self.org)
         self.assertIn("minute", why)
-        QuoteEngineJob.objects.update(created_at=timezone.now() - timedelta(minutes=11))
+        QuoteEngineJob.objects.update(created_at=timezone.now() - timedelta(minutes=6))
         job, why = runner_queue.enqueue(self.lead, {}, self.user, self.org)
         self.assertIsNone(why)
+
+    def test_default_gap_is_five_minutes_and_carrier_can_be_stricter(self):
+        self.assertEqual(pacing.min_gap().total_seconds(), 300)
+        pacing.CARRIER_LIMITS["x"] = {"min_gap_minutes": 20, "daily_cap": 3}
+        try:
+            self.assertEqual((pacing.min_gap("x").total_seconds(), pacing.daily_cap("x")), (1200, 3))
+            pacing.CARRIER_LIMITS["x"] = {"min_gap_minutes": 1, "daily_cap": 99}
+            self.assertEqual((pacing.min_gap("x").total_seconds(), pacing.daily_cap("x")), (300, 15))  # never looser than the settings
+        finally:
+            pacing.CARRIER_LIMITS.pop("x")
 
     def test_daily_cap(self):
         for _ in range(pacing.daily_cap()):
@@ -286,3 +296,30 @@ class RunnerProgramTests(TestCase):
         run_job(c, self.JOB, boom, "pw")
         self.assertNotIn("123456789", json.dumps(c.events))
         self.assertEqual(c.events[-1][0], "failed")
+
+
+class PluginTests(TestCase):
+    def test_unknown_carrier_fails_without_browser(self):
+        from quote_runner.regi_runner import run_job
+        c, opened = FakeClient(), []
+        job = {"id": 1, "carrier": "nope", "username": "u", "request": {}}
+        self.assertEqual(run_job(c, job, lambda: opened.append(1), "pw"), "failed")
+        self.assertEqual(opened, [])
+
+    def test_progressive_plugin_registered_with_challenge_markers_and_limited_answers(self):
+        from quote_runner.plugins import get_plugin
+        p = get_plugin("progressive")
+        self.assertIn("captcha", p.challenge_markers)
+        self.assertNotIn("vin", p.answer_keys)
+
+    def test_second_carrier_can_be_added_and_generic_challenge_stop_applies(self):
+        from quote_runner.plugins import CarrierPlugin, ChallengeDetected, register
+        from quote_runner.regi_runner import run_job
+
+        def run(page, req, u, p, otp, answers, spend):
+            raise ChallengeDetected("captcha")
+        register(CarrierPlugin("demo", "Demo", "https://x", lambda r: (r, None), run))
+        c = FakeClient()
+        page = RunnerProgramTests.Page("")
+        self.assertEqual(run_job(c, {"id": 2, "carrier": "demo", "username": "u", "request": {}}, lambda: page, "pw"), "blocked")
+        self.assertTrue(page.closed)

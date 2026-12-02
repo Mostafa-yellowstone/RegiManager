@@ -12,13 +12,13 @@ import time
 
 
 class PlaywrightPage:
-    def __init__(self, profile_dir: str, headless: bool = True):
+    def __init__(self, profile_dir: str, headless: bool = True, channel: str | None = None):
         from playwright.sync_api import sync_playwright  # imported late: optional dependency
         self._pw = sync_playwright().start()
         try:
             os.makedirs(profile_dir, exist_ok=True)
             self._ctx = self._pw.chromium.launch_persistent_context(
-                profile_dir, headless=headless, viewport={"width": 1280, "height": 720})
+                profile_dir, headless=headless, channel=channel, viewport={"width": 1280, "height": 720})
             self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
         except Exception:
             # start() keeps an event loop in this thread. Stop it before the error leaves,
