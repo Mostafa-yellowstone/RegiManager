@@ -783,6 +783,7 @@ urlpatterns = [
         name="update-quote-lead-stage",
     ),
     path("dashboard/insurance-quotes/<int:lead_id>/quote-engine/job/<int:job_id>/answer/", quote_engine_job_answer, name="quote-engine-job-answer"),
+    path("api/quote-runner/ping/", quote_runner_api.ping, name="quote-runner-ping"),
     path("api/quote-runner/claim/", quote_runner_api.claim, name="quote-runner-claim"),
     path("api/quote-runner/jobs/<int:job_id>/event/", quote_runner_api.event, name="quote-runner-event"),
     path("api/quote-runner/jobs/<int:job_id>/control/", quote_runner_api.control, name="quote-runner-control"),

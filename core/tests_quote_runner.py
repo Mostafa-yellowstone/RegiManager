@@ -506,3 +506,29 @@ class ProgressivePageRunnerCheckboxTests(Base):
         c = CarrierCredential.objects.get()
         self.assertFalse(c.password_on_runner)
         self.assertFalse(c.enabled)
+
+
+class PingTests(Base):
+    def test_ping_names_device_and_organization(self):
+        r = self.client.get(reverse("quote-runner-ping"), **self.hdr())
+        self.assertEqual(r.json(), {"ok": True, "device": "office pc", "organization": "Org", "organization_id": self.org.id})
+
+    def test_ping_says_why_it_is_refused(self):
+        r = self.client.get(reverse("quote-runner-ping"), **self.hdr("rgr_wrong"))
+        self.assertEqual(r.status_code, 401)
+        self.assertIn("not known", r.json()["detail"])
+        RunnerDevice.objects.filter(id=self.dev.id).update(enabled=False)
+        r = self.client.get(reverse("quote-runner-ping"), **self.hdr())
+        self.assertIn("switched off", r.json()["detail"])
+        self.assertIn("no token", self.client.get(reverse("quote-runner-ping")).json()["detail"])
+
+    def test_client_surfaces_http_status_instead_of_swallowing(self):
+        import io, urllib.error
+        from unittest import mock
+        from quote_runner.regi_runner import RegiClient, RegiHTTPError
+        err = urllib.error.HTTPError("u", 401, "Unauthorized", {}, io.BytesIO(b'{"detail": "this token is not known"}'))
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            with self.assertRaises(RegiHTTPError) as cm:
+                RegiClient("https://x", "t").ping()
+        self.assertEqual(cm.exception.status, 401)
+        self.assertNotIn("t", cm.exception.detail.replace("this token is not known", ""))

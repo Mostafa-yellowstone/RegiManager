@@ -4,7 +4,7 @@ Opens the Progressive agent portal in Chrome on this PC and runs quotes that Reg
 It only calls out to Regi. Nothing connects in to this PC. The Progressive password stays on this PC.
 
 One-time setup (about 10 minutes):
-1. Install Python 3.12 and Google Chrome. Download the RegiManager folder (git clone or zip of the runner-v1 branch).
+1. Install Python 3.12 (3.13 or 3.14 may also work, 3.12 is the tested one) and Google Chrome. Download the RegiManager folder (git clone or zip of the runner-v1 branch).
 2. In a terminal inside that folder: `py -m pip install -r quote_runner/requirements.txt`
 3. In Regi admin, create a Runner device for the organization. The token is shown once.
 4. `py -m quote_runner.save_secret token` (paste the token), then `py -m quote_runner.save_secret progressive-<User ID>` (type the Progressive password).

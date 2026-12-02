@@ -38,6 +38,27 @@ def _deny():
     return JsonResponse({"error": "unauthorized"}, status=401)
 
 
+def _why_denied(request) -> str:
+    """Say what is wrong with the token, so the PC can print it. Reveals nothing about other devices."""
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        return "no token was sent"
+    dev = RunnerDevice.objects.filter(token_hash=RunnerDevice.hash_token(auth[7:].strip())).first()
+    if dev is None:
+        return "this token is not known to Regi (copied wrong, or the device was deleted)"
+    return "this runner device is switched off in Regi (Enabled is unticked)"
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def ping(request):
+    """Lets the PC check its token and see which organization it serves. Does not take any job."""
+    dev = _device(request)
+    if dev is None:
+        return JsonResponse({"error": "unauthorized", "detail": _why_denied(request)}, status=401)
+    return JsonResponse({"ok": True, "device": dev.name, "organization": dev.organization.name, "organization_id": dev.organization_id})
+
+
 @csrf_exempt
 @require_http_methods(["POST"])
 def claim(request):
