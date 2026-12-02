@@ -430,11 +430,17 @@ def insurance_progressive(request):
             cred.portal_url = portal_url if portal_url.startswith(("http://", "https://")) else ""
             cred.otp_email = (request.POST.get("otp_email") or "").strip()
             new_password = request.POST.get("new_password") or ""
+            on_runner = request.POST.get("password_on_runner") == "1"
+            cred.password_on_runner = on_runner
+            if on_runner:
+                # The password lives only on the office computer. Nothing is stored here, not even an old copy.
+                cred.password_enc = ""
+                new_password = ""
             if new_password:
                 cred.set_password(new_password)
                 cred.consecutive_failures = 0
             want_enabled = request.POST.get("enabled") == "1"
-            if want_enabled and not cred.has_password():
+            if want_enabled and not cred.has_password_or_local():
                 messages.error(request, "Save the Progressive password before turning the login on.")
                 want_enabled = False
             cred.enabled = want_enabled
@@ -446,7 +452,7 @@ def insurance_progressive(request):
                 credential=cred,
                 action="updated" if existed else "created",
                 actor=str(request.user)[:100],
-                detail="password changed" if new_password else "",
+                detail=("password kept on the office computer" if on_runner else "password changed" if new_password else ""),
             )
             messages.success(request, "Progressive login saved.")
             return redirect("insurance-progressive")

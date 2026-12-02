@@ -471,3 +471,38 @@ class DriverAskTests(TestCase):
         with self.assertRaises(PortalQuestion):
             d._set("Other", "x", "select")  # no ask_key: never asks
         self.assertEqual(asked, ["annual_miles"])
+
+
+class ProgressivePageRunnerCheckboxTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.su = get_user_model().objects.create_superuser("root8", "r8@x.com", "pw")
+        self.client.force_login(self.su)
+        s = self.client.session
+        s["active_org_id"] = self.org.id
+        s.save()
+        CarrierCredential.objects.all().delete()
+        self.url = reverse("insurance-progressive")
+
+    def test_can_enable_login_with_password_only_on_runner_and_old_copy_is_removed(self):
+        c = CarrierCredential(organization=self.org, carrier_key="progressive", line="auto", label="", username="agent1")
+        c.set_password("old-secret")
+        c.save()
+        r = self.client.post(self.url, {"username": "agent1", "new_password": "typed-now", "password_on_runner": "1", "enabled": "1"})
+        self.assertEqual(r.status_code, 302)
+        c.refresh_from_db()
+        self.assertTrue(c.enabled and c.password_on_runner)
+        self.assertEqual(c.password_enc, "")  # neither the old nor the newly typed password is kept
+        self.assertContains(self.client.get(self.url), "Password is on the office computer")
+
+    def test_without_checkbox_still_needs_a_saved_password(self):
+        r = self.client.post(self.url, {"username": "agent1", "enabled": "1"})
+        c = CarrierCredential.objects.get()
+        self.assertFalse(c.enabled)
+
+    def test_unticking_goes_back_to_stored_password_rules(self):
+        self.client.post(self.url, {"username": "agent1", "password_on_runner": "1", "enabled": "1"})
+        self.client.post(self.url, {"username": "agent1", "enabled": "1"})
+        c = CarrierCredential.objects.get()
+        self.assertFalse(c.password_on_runner)
+        self.assertFalse(c.enabled)

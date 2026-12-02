@@ -12,6 +12,7 @@
   .prg-card h2 { margin: 0 0 6px; font-size: 1.15rem; }
   .prg-card p { margin: 0 0 14px; color: var(--portal-text-muted); }
   .prg-grid { display: grid; gap: 12px; }
+  .prg-check { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 0.85rem; line-height: 1.4; }
   .prg-grid label { display: grid; gap: 4px; font-size: 0.82rem; font-weight: 700; }
   .prg-grid input[type="text"],
   .prg-grid input[type="email"],
@@ -54,7 +55,9 @@
     <h2>Progressive only</h2>
     <p>This section is just the Progressive agent portal. It is not connected to the Companies list. Other carriers are not part of the quote run.</p>
     <div class="prg-status">
-      {% if progressive_login and progressive_login.has_password %}
+      {% if progressive_login and progressive_login.password_on_runner %}
+      <span class="prg-pill is-on">Password is on the office computer</span>
+      {% elif progressive_login and progressive_login.has_password %}
       <span class="prg-pill is-on">Portal password saved</span>
       {% else %}
       <span class="prg-pill is-off">Portal password not saved</span>
@@ -89,6 +92,10 @@
           <input type="password" name="new_password" autocomplete="new-password" placeholder="{% if progressive_login and progressive_login.has_password %}Leave blank to keep the saved password{% else %}Portal password{% endif %}">
         </label>
       </div>
+      <label class="prg-check">
+        <input type="checkbox" name="password_on_runner" value="1" {% if progressive_login.password_on_runner %}checked{% endif %}>
+        The password stays on the office computer (the runner). Regi does not store it. Saving with this ticked removes any password saved here.
+      </label>
     </article>
 
     <article class="prg-card">
