@@ -156,7 +156,8 @@
       <button type="submit" name="action" value="save" class="qe-btn qe-btn--ghost">Save details</button>
       <button type="button" class="qe-btn qe-btn--primary" id="qe-open-confirm">Run quotes</button>
     </div>
-    <dialog id="qe-confirm" class="qe-dialog">
+    {{ override_options|json_script:"qe-override-options" }}
+<dialog id="qe-confirm" class="qe-dialog">
       <h3>Run quotes and order MVR?</h3>
       <p>The run goes through the carrier steps on its own. Point of Sale orders CLUE and MVR, and the carrier may charge a fee.</p>
       <label class="qe-check"><input type="checkbox" id="qe-consent"> The customer was given the consumer-report disclosure and agreed to the CLUE/MVR pull.</label>
@@ -188,6 +189,18 @@
       <div class="qe-actions">
         <button type="button" class="qe-btn qe-btn--ghost" id="qe-otp-cancel">Cancel run</button>
         <button type="button" class="qe-btn qe-btn--primary" id="qe-otp-send">Continue</button>
+      </div>
+    </div>
+    <div class="qe-otp" id="qe-answer" hidden>
+      <p><strong>Extra information for the next run.</strong> The automation never guesses. Pick an allowed answer, or leave a note for the team. Then run again.</p>
+      <select id="qe-answer-key"></select>
+      <select id="qe-answer-value"></select>
+      <input id="qe-answer-miles" inputmode="numeric" maxlength="5" placeholder="Annual miles" hidden>
+      <input id="qe-answer-note" maxlength="500" placeholder="Note for people (not used by the automation)">
+      <p id="qe-answer-msg" class="qe-otp-err"></p>
+      <div class="qe-actions">
+        <button type="button" class="qe-btn qe-btn--ghost" id="qe-answer-save-note">Save note</button>
+        <button type="button" class="qe-btn qe-btn--primary" id="qe-answer-save">Save answer</button>
       </div>
     </div>
     <div class="qe-actions">
@@ -352,12 +365,52 @@
     postCode(window.__qeOtpUrl, { cancel: '1' }).then(function () { otpBox.hidden = true; });
   });
 
+  // Extra information for the next run (office runner only). Only allowed answers are accepted by the server.
+  var answerBox = document.getElementById('qe-answer');
+  var overrideOptions = JSON.parse((document.getElementById('qe-override-options') || {textContent: '{}'}).textContent);
+  var answerKey = document.getElementById('qe-answer-key');
+  var answerValue = document.getElementById('qe-answer-value');
+  var answerMiles = document.getElementById('qe-answer-miles');
+  Object.keys(overrideOptions).forEach(function (k) {
+    var o = document.createElement('option'); o.value = k; o.textContent = k.replace(/_/g, ' '); answerKey.appendChild(o);
+  });
+  function fillValues() {
+    var opts = overrideOptions[answerKey.value];
+    answerValue.innerHTML = '';
+    answerValue.hidden = !opts;
+    answerMiles.hidden = !!opts;
+    (opts || []).forEach(function (v) { var o = document.createElement('option'); o.value = v; o.textContent = v; answerValue.appendChild(o); });
+  }
+  answerKey.addEventListener('change', fillValues);
+  fillValues();
+  function postAnswer(data) {
+    var fd = new FormData();
+    Object.keys(data).forEach(function (k) { fd.append(k, data[k]); });
+    var csrf = document.querySelector('input[name=csrfmiddlewaretoken]');
+    return fetch(window.__qeAnswerUrl, { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-CSRFToken': csrf ? csrf.value : '' } })
+      .then(function (r) { return r.json(); });
+  }
+  document.getElementById('qe-answer-save').addEventListener('click', function () {
+    var value = answerValue.hidden ? answerMiles.value : answerValue.value;
+    postAnswer({ action: 'answer', key: answerKey.value, value: value }).then(function (j) {
+      document.getElementById('qe-answer-msg').textContent = j.ok ? 'Saved. Run again to use it.' : (j.error || 'Could not save.');
+    });
+  });
+  document.getElementById('qe-answer-save-note').addEventListener('click', function () {
+    var box = document.getElementById('qe-answer-note');
+    postAnswer({ action: 'note', text: box.value }).then(function (j) {
+      document.getElementById('qe-answer-msg').textContent = j.ok ? 'Note saved.' : (j.error || 'Could not save.');
+      if (j.ok) { box.value = ''; }
+    });
+  });
+
   function showOutcome(j) {
     var first = (j.results || [])[0] || {};
     var detail = first.detail || j.message || '';
     reloadAfter = true;
     dropSearch = true;
     otpBox.hidden = true;
+    answerBox.hidden = !(window.__qeAnswerUrl && (first.status === 'needs_input' || j.status === 'failed' || j.status === 'blocked' || first.status === 'needs_approval'));
     if (first.status === 'quoted') {
       paint(steps.length, 'done');
       title.textContent = 'Quote run finished';
@@ -368,6 +421,12 @@
       paint(0, 'skipped');
       title.textContent = 'Progressive login is off';
       status.textContent = detail || 'Turn the login on in the Progressive section.';
+      next.textContent = 'Show the page';
+      landOn = '';
+    } else if (j.status === 'blocked') {
+      paint(2, 'blocked');
+      title.textContent = 'The portal stopped the run';
+      status.textContent = (j.message || 'A challenge appeared.') + ' The login is turned off until a person checks it.';
       next.textContent = 'Show the page';
       landOn = '';
     } else if (first.status === 'needs_approval') {
@@ -388,11 +447,15 @@
 
   function watchJob(statusUrl, otpUrl) {
     window.__qeOtpUrl = otpUrl;
+    window.__qeAnswerUrl = otpUrl ? otpUrl.replace('/otp/', '/answer/') : '';
     paint(1, 'working');
     status.textContent = 'Opening the carrier…';
     function tick() {
       fetch(statusUrl, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) {
-        if (j.status === 'waiting_otp' && !otpSent) {
+        if (j.status === 'queued' || j.status === 'claimed') {
+          paint(1, 'working');
+          status.textContent = j.message || 'Waiting for the office runner PC…';
+        } else if (j.status === 'waiting_otp' && !otpSent) {
           document.getElementById('qe-otp-email').textContent = j.email || 'the email on the Progressive login';
           otpBox.hidden = false;
           paint(2, 'working');
@@ -405,7 +468,7 @@
           paint(1, 'working');
           status.textContent = j.message || 'Opening the carrier…';
         }
-        if (j.status === 'done' || j.status === 'failed') {
+        if (j.status === 'done' || j.status === 'failed' || j.status === 'blocked') {
           showOutcome(j);
           return;
         }

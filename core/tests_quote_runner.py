@@ -323,3 +323,45 @@ class PluginTests(TestCase):
         page = RunnerProgramTests.Page("")
         self.assertEqual(run_job(c, {"id": 2, "carrier": "demo", "username": "u", "request": {}}, lambda: page, "pw"), "blocked")
         self.assertTrue(page.closed)
+
+
+class RunPageRunnerTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.su = get_user_model().objects.create_superuser("root9", "r9@x.com", "pw")
+        self.client.force_login(self.su)
+        s = self.client.session
+        s["active_org_id"] = self.org.id
+        s.save()
+        self.url = reverse("quote-engine-lead", args=[self.lead.id])
+
+    def test_page_has_answer_panel_with_only_allowed_options(self):
+        r = self.client.get(self.url)
+        self.assertContains(r, 'id="qe-answer"')
+        self.assertContains(r, "marital_status")
+        self.assertNotContains(r, "license_number\":")
+
+    def test_run_button_queues_job_when_runner_online_and_nothing_runs_in_server(self):
+        flat = {"effective_date": "2027-01-05", "gender": "female", "license_state": "NY"}
+        r = self.client.post(self.url, {"action": "run", "spend_approved": "1", **flat}, HTTP_X_REQUESTED_WITH="quote-engine")
+        self.assertEqual(r.status_code, 200, r.content)
+        job = QuoteEngineJob.objects.get()
+        self.assertEqual((job.status, job.carrier_key), ("queued", "progressive"))
+
+    def test_run_refused_when_runner_offline(self):
+        RunnerDevice.objects.filter(id=self.dev.id).update(last_seen_at=timezone.now() - timedelta(hours=1))
+        flat = {"effective_date": "2027-01-05", "gender": "female", "license_state": "NY"}
+        r = self.client.post(self.url, {"action": "run", "spend_approved": "1", **flat}, HTTP_X_REQUESTED_WITH="quote-engine")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("offline", r.json()["error"])
+        self.assertEqual(QuoteEngineJob.objects.count(), 0)
+
+    def test_answer_endpoint_validates_and_works_after_run_finished(self):
+        job = QuoteEngineJob.objects.create(lead=self.lead, status="done", credential=self.cred, carrier_key="progressive")
+        url = reverse("quote-engine-job-answer", args=[self.lead.id, job.id])
+        bad = self.client.post(url, {"action": "answer", "key": "marital_status", "value": "x"})
+        self.assertEqual(bad.status_code, 400)
+        ok = self.client.post(url, {"action": "answer", "key": "marital_status", "value": "married"})
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(QuoteRunNote.objects.get(job=job).value, "married")
+        self.assertEqual(self.client.post(url, {"action": "cancel"}).status_code, 409)

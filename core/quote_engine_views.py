@@ -27,6 +27,7 @@ from .quote_engine.lead_bridge import (
     run_for_lead,
     run_job,
 )
+from .quote_engine import pacing
 from .quote_engine.validators import validate_quote_request
 
 
@@ -157,6 +158,7 @@ def quote_engine_page(request, lead_id: int):
         "progressive_login": progressive,
         "progressive_login_url": reverse("insurance-progressive") if can_manage else "",
         "job_id": request.GET.get("job", ""),
+        "override_options": pacing.OVERRIDE_OPTIONS,
     })
 
 

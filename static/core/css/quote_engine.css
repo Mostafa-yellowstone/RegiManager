@@ -164,3 +164,7 @@ body.portal-body .qe-hero .qe-kicker { color: #fff; }
   .qe-snapshot__grid { grid-template-columns: 1fr; }
   .qe-hero { align-items: flex-start; flex-direction: column; }
 }
+#qe-answer { margin-top: 14px; }
+#qe-answer[hidden] { display: none; }
+#qe-answer select, #qe-answer input { display: block; width: 100%; margin: 6px 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--portal-border, #cbd5e1); background: var(--portal-surface, #fff); color: inherit; }
+#qe-answer select[hidden], #qe-answer input[hidden] { display: none; }
