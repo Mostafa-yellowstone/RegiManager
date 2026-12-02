@@ -90,6 +90,14 @@ class RunnerDevice(models.Model):
         token = "rgr_" + secrets.token_urlsafe(32)
         return cls.objects.create(organization=organization, name=name[:80], token_hash=cls.hash_token(token)), token
 
+    def reset_token(self) -> str:
+        """Replace the token. The old one stops working at once. Returns the new plain token, to be shown once."""
+        import secrets
+        token = "rgr_" + secrets.token_urlsafe(32)
+        self.token_hash = self.hash_token(token)
+        self.save(update_fields=["token_hash"])
+        return token
+
     def is_online(self) -> bool:
         from django.utils import timezone
         return bool(self.enabled and self.last_seen_at and (timezone.now() - self.last_seen_at).total_seconds() <= self.ONLINE_WITHIN_SECONDS)

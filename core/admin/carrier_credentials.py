@@ -81,6 +81,13 @@ class CarrierCredentialAdmin(admin.ModelAdmin):
             CarrierCredentialLog.objects.create(credential=c, action="disabled", actor=str(request.user)[:100])
 
 
+def _token_message(token: str):
+    """One click selects the whole token (a double click would stop at the first '-')."""
+    from django.utils.html import format_html
+    return format_html('Runner token, shown once. Click it once to select all, then copy: '
+                       '<code style="user-select:all;-webkit-user-select:all;padding:4px 8px;background:#fff;color:#000;font-size:15px">{}</code> ({} characters)', token, len(token))
+
+
 @admin.register(RunnerDevice)
 class RunnerDeviceAdmin(admin.ModelAdmin):
     """Create a device to get its token. The token is shown once, right after saving. Untick Enabled to cut a PC off."""
@@ -88,6 +95,15 @@ class RunnerDeviceAdmin(admin.ModelAdmin):
     list_display = ("name", "organization", "enabled", "last_seen_at", "created_at")
     list_filter = ("enabled",)
     readonly_fields = ("token_hash", "last_seen_at", "created_at")
+    actions = ["reset_token"]
+
+    @admin.action(description="Reset token (old one stops working, new one is shown once)")
+    def reset_token(self, request, queryset):
+        if queryset.count() != 1:
+            self.message_user(request, "Select exactly one device.", level=messages.ERROR)
+            return
+        device = queryset.get()
+        messages.warning(request, _token_message(device.reset_token()))
 
     def save_model(self, request, obj, form, change):
         if not change:
@@ -95,6 +111,6 @@ class RunnerDeviceAdmin(admin.ModelAdmin):
             token = "rgr_" + secrets.token_urlsafe(32)
             obj.token_hash = RunnerDevice.hash_token(token)
             super().save_model(request, obj, form, change)
-            messages.warning(request, f"Runner token (shown once, copy it now): {token}")
+            messages.warning(request, _token_message(token))
             return
         super().save_model(request, obj, form, change)

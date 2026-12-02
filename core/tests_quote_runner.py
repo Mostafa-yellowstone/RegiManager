@@ -532,3 +532,42 @@ class PingTests(Base):
                 RegiClient("https://x", "t").ping()
         self.assertEqual(cm.exception.status, 401)
         self.assertNotIn("t", cm.exception.detail.replace("this token is not known", ""))
+
+
+class TokenHandlingTests(Base):
+    def test_clean_token_finds_full_token_in_messy_paste(self):
+        from quote_runner.secret_clean import clean_token
+        t = self.token
+        self.assertEqual(len(t), 47)
+        for raw in (t, f" {t}\r\n", f'"{t}"', f"Runner token (shown once, copy it now): {t}", t[:20] + "\n" + t[20:]):
+            self.assertEqual(clean_token(raw), t)
+        self.assertIsNone(clean_token(t[:30]))  # truncated by a double click: refused, not saved
+        self.assertIsNone(clean_token(""))
+
+    def test_clean_plain_password_only_strips_line_end_and_outer_quotes(self):
+        from quote_runner.secret_clean import clean_plain
+        self.assertEqual(clean_plain("pa ss'wd\r\n"), "pa ss'wd")
+        self.assertEqual(clean_plain('"abc"'), "abc")
+
+    def test_reset_token_invalidates_old_and_new_one_works(self):
+        new = self.dev.reset_token()
+        self.assertEqual(self.client.get(reverse("quote-runner-ping"), **self.hdr()).status_code, 401)
+        self.assertEqual(self.client.get(reverse("quote-runner-ping"), **self.hdr(new)).status_code, 200)
+
+    def test_token_with_spaces_around_it_is_accepted_by_server(self):
+        self.assertEqual(self.client.get(reverse("quote-runner-ping"), HTTP_AUTHORIZATION=f"Bearer  {self.token} ").status_code, 200)
+
+    def test_admin_add_then_second_save_keeps_same_token(self):
+        su = get_user_model().objects.create_superuser("root7", "r7@x.com", "pw")
+        self.client.force_login(su)
+        url = reverse("admin:core_runnerdevice_add")
+        r = self.client.post(url, {"organization": self.org.id, "name": "PC2", "enabled": "on"}, follow=True)
+        self.assertEqual(r.status_code, 200)
+        msgs = " ".join(str(m) for m in r.context["messages"])
+        import re
+        tok = re.search(r"rgr_[A-Za-z0-9_-]{43}", msgs).group(0)
+        dev = RunnerDevice.objects.get(name="PC2")
+        self.assertEqual(dev.token_hash, RunnerDevice.hash_token(tok))
+        self.client.post(reverse("admin:core_runnerdevice_change", args=[dev.id]), {"organization": self.org.id, "name": "PC2 renamed", "enabled": "on"})
+        dev.refresh_from_db()
+        self.assertEqual(dev.token_hash, RunnerDevice.hash_token(tok))

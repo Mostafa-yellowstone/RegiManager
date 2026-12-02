@@ -33,7 +33,7 @@ class RegiHTTPError(Exception):
 
 class RegiClient:
     def __init__(self, base_url: str, token: str, timeout: float = 30):
-        self.base, self.token, self.timeout = base_url.rstrip("/"), token, timeout
+        self.base, self.token, self.timeout = base_url.strip().rstrip("/"), (token or "").strip().strip("\"'"), timeout
 
     def _call(self, method: str, path: str, body: dict | None = None) -> dict:
         req = urllib.request.Request(self.base + path, method=method,
@@ -72,7 +72,7 @@ def get_secret(service: str, name: str) -> str:
     if env:
         return env
     import keyring  # imported late: only needed on the PC
-    return keyring.get_password(service, name) or ""
+    return (keyring.get_password(service, name) or "").strip()
 
 
 def result_to_payload(res) -> dict:
