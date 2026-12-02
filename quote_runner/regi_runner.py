@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 
 POLL_SECONDS = 15
-OTP_WAIT_SECONDS = 240
+OTP_WAIT_SECONDS = 600
 PAUSE_MAX_SECONDS = 600  # a paused session stays open at most 10 minutes, then it is closed and reported
 CONTROL_POLL_SECONDS = 3
 
@@ -149,7 +149,7 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
         return res.status
     except ChallengeDetected as exc:
         detail = str(exc)[:500]  # portal wording and our own text only, never secrets or customer data
-        client.event(jid, "blocked", detail if detail.startswith("Sign-in did not go through") else "The portal showed a challenge or lockout. Stopped. A person must check the login.", steps)
+        client.event(jid, "blocked", detail if detail.startswith(("Sign-in did not go through", "The login code was not accepted")) else "The portal showed a challenge or lockout. Stopped. A person must check the login.", steps)
         return "blocked"
     except Exception as exc:  # report the kind of failure only: messages can contain customer data
         if type(exc).__name__ == "PortalValidation":

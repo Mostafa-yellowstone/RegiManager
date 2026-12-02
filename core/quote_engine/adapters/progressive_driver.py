@@ -119,20 +119,22 @@ class ProgressiveBrowserDriver:
         self.page.fill("User ID", self._user)
         self.page.fill("User Password", self._pw)
         self.page.click("Log In")
-        _pause(2, 4, sleep=self._sleep)
-        self._guard()
-        if any(m in self.page.text().lower() for m in spec.OTP_MARKERS):
-            code = otp()  # blocks until the user types it in the Regi modal; raises OtpNotFound on timeout
+        state = self._wait_login_outcome()
+        if state == "otp":
+            # Progressive asks for a one-time passcode e-mailed to the account. A person types it in Regi. Resend and Cancel are never clicked.
+            code = otp()  # blocks until the code is typed in the Regi modal; raises OtpNotFound on timeout
             self.page.fill("One-time passcode", code)
             self.page.click("Continue")
-            _pause(2, 4, sleep=self._sleep)
-            if any(m in self.page.text().lower() for m in spec.OTP_MARKERS):
-                raise PortalQuestion("The login code was rejected. Request a new code.")
+            state = self._wait_login_outcome(after_code=True)
+            if state == "otp":
+                raise PortalBlocked(self._login_problem("The login code was not accepted. Stopped without trying again."))
+        if state == "stuck":
+            raise PortalBlocked(self._login_problem("Sign-in did not go through, the browser is still on the login page. Stopped without trying again, so the login does not get locked."))
         self._guard()
-        self._verify_logged_in()
 
     LOGIN_ERROR_WORDS = ("invalid", "incorrect", "does not match", "not recognized", "locked", "disabled", "expired", "try again",
                          "unable", "unsuccessful", "error", "verify", "verification", "security", "reset your password", "change your password")
+    OTP_PAGE_MARKERS = spec.OTP_MARKERS + ("reauthenticated",)
 
     def _on_login_page(self) -> bool:
         url_fn = getattr(self.page, "url", None)
@@ -143,25 +145,37 @@ class ProgressiveBrowserDriver:
                 return False
         return False
 
-    def _verify_logged_in(self):
-        """Login only counts when the browser left the login page. Never retype the password: a failed attempt counts toward lockout."""
-        for _ in range(15):
-            if not self._on_login_page():
-                return
+    def _wait_login_outcome(self, after_code: bool = False) -> str:
+        """Returns 'ok' (left the login page), 'otp' (passcode page showing) or 'stuck' (still on login after 20 s).
+        The passcode page loads some seconds after Log In, so a single look right after the click is not enough."""
+        for _ in range(20):
+            self._guard()
+            t = self.page.text().lower()
+            otp_page = any(m in t for m in self.OTP_PAGE_MARKERS)
+            if otp_page and not after_code:
+                return "otp"
+            if not otp_page and not self._on_login_page():
+                return "ok"
             self._sleep(1)
+        t = self.page.text().lower()
+        if any(m in t for m in self.OTP_PAGE_MARKERS):
+            return "otp"
+        return "stuck"
+
+    def _login_problem(self, head: str) -> str:
+        """Our wording plus the portal's own short messages (never a line that holds the password) and a local screenshot name."""
         shot = ""
         try:
             shot = f" Screenshot saved on this PC: {__import__('os').path.basename(self.page.screenshot())}."
         except Exception:
             pass
-        lines = [ln.strip() for ln in self.page.text().splitlines() if ln.strip()]
         seen = []
-        for ln in lines:
+        for ln in (x.strip() for x in self.page.text().splitlines() if x.strip()):
             low = ln.lower()
             if len(ln) <= 160 and any(w in low for w in self.LOGIN_ERROR_WORDS) and ln not in seen and not (len(self._pw) >= 4 and self._pw in ln):
                 seen.append(ln)
         said = (" The portal says: " + " | ".join(seen[:3])) if seen else " The portal showed no message."
-        raise PortalBlocked("Sign-in did not go through, the browser is still on the login page. Stopped without trying again, so the login does not get locked." + said[:400] + shot)
+        return head + said[:400] + shot
 
     def new_auto_quote(self, state: str) -> None:
         self.page.select("State", state)

@@ -86,7 +86,7 @@ class DriverTests(SimpleTestCase):
 
     def test_rejected_otp_stops(self):
         p = FakePage(text="Your login needs to be reauthenticated. One-time passcode")
-        with self.assertRaises(PortalQuestion):
+        with self.assertRaises(PortalBlocked):
             drv(p).login(lambda: "000000")
 
     def test_stops_at_coverages(self):
@@ -235,3 +235,52 @@ class LoginVerifyTests(SimpleTestCase):
 
     def test_page_without_url_keeps_old_behaviour(self):
         drv(FakePage()).login(lambda: "1")
+
+
+class LoginOtpTests(SimpleTestCase):
+    OTP_TEXT = "Your login needs to be reauthenticated. A one-time passcode was sent to you via email.\nOne-time passcode\nContinue\nCancel\nResend one-time passcode"
+
+    class OtpPage(FakePage):
+        def __init__(self, accept=True, late=3):
+            super().__init__("Log In\nUser ID")
+            self._url, self.accept, self.late, self.looks, self.clicked_login = "https://x/Login/", accept, late, 0, False
+
+        def url(self): return self._url
+
+        def text(self):
+            if self.clicked_login and "Continue" not in self.clicks:
+                self.looks += 1
+                if self.looks > self.late:  # the passcode page appears a few seconds after Log In
+                    return LoginOtpTests.OTP_TEXT
+            if "Continue" in self.clicks:
+                return "Home" if self.accept else LoginOtpTests.OTP_TEXT + "\nThe passcode is incorrect."
+            return self._text
+
+        def click(self, label):
+            super().click(label)
+            if label == "Log In":
+                self.clicked_login = True
+            if label == "Continue" and self.accept:
+                self._url = "https://x/Home/"
+
+    def test_late_passcode_page_is_the_otp_step(self):
+        p, asked = self.OtpPage(), []
+        drv(p).login(lambda: asked.append(1) or "123456")
+        self.assertEqual(asked, [1])
+        self.assertEqual(p.vals["One-time passcode"], "123456")
+        self.assertEqual(p.clicks, ["Log In", "Continue"])  # never Resend or Cancel
+        self.assertNotIn("Resend one-time passcode", p.clicks)
+
+    def test_rejected_code_stops_once_as_blocked(self):
+        p = self.OtpPage(accept=False)
+        with self.assertRaises(PortalBlocked) as cm:
+            drv(p).login(lambda: "000000")
+        self.assertIn("login code was not accepted", str(cm.exception))
+        self.assertIn("incorrect", str(cm.exception))
+        self.assertEqual(p.clicks.count("Continue"), 1)
+
+    def test_no_code_in_time_propagates(self):
+        class NoCode(Exception): ...
+        def otp(): raise NoCode()
+        with self.assertRaises(NoCode):
+            drv(self.OtpPage()).login(otp)
