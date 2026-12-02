@@ -101,8 +101,17 @@ def run_progressive(req: dict, driver: ProgressiveDriver, otp: Callable[[], str]
         driver.set_coverage(cov)
         run.steps_done.append("coverage")
         if not spend_approved:
-            return QuoteResult(name, "needs_approval", detail="Ready for Point of Sale. Approve the MVR/Point of Sale charge to continue.",
-                               extra={"steps_done": run.steps_done})
+            # The Coverages page already shows a premium. Return it as indicative (before MVR/CLUE), never as final.
+            indicative = None
+            reader = getattr(driver, "read_indicative", None)
+            if reader:
+                try:
+                    indicative = reader()
+                except Exception:
+                    indicative = None
+            return QuoteResult(name, "needs_approval", premium_term=indicative,
+                               detail="Indicative rate before MVR/CLUE. Approve the MVR/Point of Sale charge and run again for the final rate.",
+                               extra={"steps_done": run.steps_done, "indicative": indicative is not None})
         driver.go_to_point_of_sale()
         run.steps_done.append("point_of_sale")
         rate = driver.read_rate()

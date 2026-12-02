@@ -50,6 +50,12 @@ def enqueue(lead, extra: dict, user, org, spend_approved: bool = False, credenti
             payload_enc=encrypt_secret(json.dumps({"request": req, "extra": extra or {}})),
             message="Waiting for the runner.",
         )
+    # Answers given on this lead's last run carry over (the run re-starts from the beginning, so they must be asked again at most once).
+    from ..quote_engine_models import QuoteRunNote
+    prev = QuoteEngineJob.objects.filter(lead=lead).exclude(id=job.id).order_by("-created_at").first()
+    if prev and timezone.now() - prev.created_at < timedelta(hours=24):
+        for n in QuoteRunNote.objects.filter(job=prev, kind="override"):
+            QuoteRunNote.objects.create(job=job, author=n.author, kind="override", key=n.key, value=n.value)
     return job, None
 
 

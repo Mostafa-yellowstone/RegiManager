@@ -214,9 +214,9 @@ def quote_engine_job_answer(request, lead_id: int, job_id: int):
     from .quote_engine_models import QuoteEngineJob, QuoteRunNote
 
     job = _job_for(request, lead_id, job_id)
-    if job.status not in QuoteEngineJob.ACTIVE_RUNNER_STATUSES:
-        return JsonResponse({"ok": False, "error": "This run is finished."}, status=409)
     action = request.POST.get("action", "")
+    if job.status not in QuoteEngineJob.ACTIVE_RUNNER_STATUSES and action not in ("answer", "note"):
+        return JsonResponse({"ok": False, "error": "This run is finished."}, status=409)
     if action == "cancel":
         QuoteEngineJob.objects.filter(id=job.id).update(cancel_requested=True)
         return JsonResponse({"ok": True})

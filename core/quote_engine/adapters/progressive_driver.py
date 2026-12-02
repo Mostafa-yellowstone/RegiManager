@@ -176,6 +176,10 @@ class ProgressiveBrowserDriver:
         if "$ --" in self.page.text():
             raise PortalQuestion("The portal did not return a premium after Recalculate.")
 
+    def read_indicative(self) -> float | None:
+        """Premium shown on the Coverages page after Recalculate. Read only, no click. None when not shown."""
+        return self._read_total()
+
     def go_to_portfolio(self) -> None:
         self.page.click("PORTFOLIO (SUBMIT")
         _pause(2, 4, sleep=self._sleep)

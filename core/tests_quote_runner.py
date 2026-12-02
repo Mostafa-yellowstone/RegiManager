@@ -207,3 +207,82 @@ class StopAndAskTests(TestCase):
             r = run_progressive(self.req(nd, nv), self.D(), lambda: "1", False)
             self.assertEqual(r.status, "needs_input")
             self.assertIn("by hand", r.detail)
+
+
+class FakeClient:
+    def __init__(self, ctl=None):
+        self.events, self.results, self.ctl = [], [], ctl or {}
+
+    def control(self, jid):
+        c = {"cancel": False, "spend_approved": False, "otp_code": "", "overrides": {}}
+        c.update(self.ctl.pop(0) if isinstance(self.ctl, list) and self.ctl else (self.ctl if isinstance(self.ctl, dict) else {}))
+        return c
+
+    def event(self, jid, status, message="", steps_done=None, question=None):
+        self.events.append((status, message))
+
+    def result(self, jid, results):
+        self.results.append(results)
+
+
+class RunnerProgramTests(TestCase):
+    JOB = {"id": 7, "carrier": "progressive", "username": "agent1", "request": {
+        "line_of_business": "auto", "effective_date": "2026-12-05", "contact": {"phone": "7186230134"},
+        "garaging_address": {"street": "12 Main St", "city": "Brooklyn", "state": "NY", "zip": "11201"},
+        "drivers": [{"first_name": "Ann", "last_name": "Lee", "date_of_birth": "1985-04-02", "gender": "F"}],
+        "vehicles": [{"vin": "1HGCM82633A004352", "ownership": "owned", "coverage": "liability"}]}}
+
+    class Page:
+        def __init__(self, text):
+            self._t, self.closed, self.clicks = text, False, []
+        def text(self): return self._t
+        def fill(self, *a): pass
+        def read(self, l): return ""
+        def select(self, *a): pass
+        def click(self, l): self.clicks.append(l)
+        def pick_suggestion(self, t): pass
+        def screenshot(self): return ""
+        def close(self): self.closed = True
+
+    def test_challenge_page_stops_and_reports_blocked_without_going_on(self):
+        from quote_runner.regi_runner import run_job
+        page = self.Page("Please verify you are human")
+        c = FakeClient()
+        state = run_job(c, self.JOB, lambda: page, "pw", sleep=lambda s: None)
+        self.assertEqual(state, "blocked")
+        self.assertEqual(c.events[-1][0], "blocked")
+        self.assertTrue(page.closed)
+        self.assertEqual(c.results, [])
+        self.assertNotIn("AUTO", page.clicks)  # never went on to start a quote
+
+    def test_missing_password_fails_without_opening_browser(self):
+        from quote_runner.regi_runner import run_job
+        c = FakeClient()
+        opened = []
+        state = run_job(c, self.JOB, lambda: opened.append(1), "", sleep=lambda s: None)
+        self.assertEqual((state, opened), ("failed", []))
+
+    def test_cancel_before_start_never_opens_browser(self):
+        from quote_runner.regi_runner import run_job
+        c = FakeClient({"cancel": True})
+        opened = []
+        self.assertEqual(run_job(c, self.JOB, lambda: opened.append(1), "pw"), "failed")
+        self.assertEqual(opened, [])
+
+    def test_missing_gender_stops_before_portal(self):
+        from quote_runner.regi_runner import run_job
+        job = json.loads(json.dumps(self.JOB))
+        del job["request"]["drivers"][0]["gender"]
+        c, opened = FakeClient(), []
+        self.assertEqual(run_job(c, job, lambda: opened.append(1), "pw"), "needs_input")
+        self.assertEqual(opened, [])
+        self.assertEqual(c.results[0][0]["status"], "needs_input")
+
+    def test_runner_error_reports_type_only_not_message(self):
+        from quote_runner.regi_runner import run_job
+        def boom():
+            raise RuntimeError("license 123456789 leaked")
+        c = FakeClient()
+        run_job(c, self.JOB, boom, "pw")
+        self.assertNotIn("123456789", json.dumps(c.events))
+        self.assertEqual(c.events[-1][0], "failed")
