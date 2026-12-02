@@ -14,3 +14,7 @@ One-time setup (about 10 minutes):
 
 Behaviour: one job at a time; stops at once on any captcha, verification or lockout and tells Regi (the login is then locked until a person checks it);
 asks for the login code in the Regi page; never retries in a loop; never creates quotes on its own.
+
+Scout (look only, nothing is created): `py -m quote_runner.scout progressive-<User ID>`. Signs in once (type the e-mailed passcode in the window),
+saves screenshots and a .json of the visible buttons, links, drop-down options and field labels for the login page, the page after sign-in and the
+new-quote page, into `%APPDATA%\regi-runner\scout\<date-time>\`. Never clicks AUTO or Add Products to Quote. Files stay on this PC.

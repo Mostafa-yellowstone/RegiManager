@@ -13,8 +13,8 @@ import time
 
 class PlaywrightPage:
     def __init__(self, profile_dir: str, headless: bool = True, channel: str | None = None,
-                 shots_dir: str | None = None, wait_seconds: float = 20.0):
-        self.shots_dir, self.wait_seconds = shots_dir, wait_seconds
+                 shots_dir: str | None = None, wait_seconds: float = 20.0, action_seconds: float = 15.0):
+        self.shots_dir, self.wait_seconds, self.action_ms = shots_dir, wait_seconds, int(action_seconds * 1000)
         from playwright.sync_api import sync_playwright  # imported late: optional dependency
         self._pw = sync_playwright().start()
         try:
@@ -31,12 +31,19 @@ class PlaywrightPage:
     def goto(self, url: str) -> None:
         self.page.goto(url, wait_until="domcontentloaded")
 
-    def _find(self, label: str):
+    def _find(self, label: str, visible_only: bool = True):
+        """First match, preferring one the user can see: a label can also match a hidden duplicate."""
         p = self.page
         for loc in (p.get_by_label(label, exact=False), p.get_by_role("button", name=label), p.get_by_role("link", name=label),
                     p.get_by_text(label, exact=False)):
-            if loc.count():
+            n = loc.count()
+            if not n:
+                continue
+            if not visible_only:
                 return loc.first
+            for i in range(min(n, 10)):
+                if loc.nth(i).is_visible():
+                    return loc.nth(i)
         return None
 
     def _loc(self, label: str):
@@ -47,19 +54,76 @@ class PlaywrightPage:
             if el is not None:
                 return el
             if time.time() >= deadline:
+                el = self._find(label, visible_only=False)  # last resort: the old behaviour, a match that is not visible
+                if el is not None:
+                    return el
                 break
             time.sleep(0.5)
+        raise LookupError(self._problem(f"Could not find '{label}' on the page after {int(self.wait_seconds)} seconds.", "missing"))
+
+    def _problem(self, head: str, tag: str) -> str:
+        """Message for the run page: step detail with page host/path/title and a local screenshot name. No customer data.
+        A text file with the visible headings, buttons, links and field labels is saved next to the screenshot, on this PC only."""
         shot = ""
         try:
-            shot = " Screenshot saved on this PC: " + os.path.basename(self.screenshot("missing"))
+            png = self.screenshot(tag)
+            shot = " Screenshot saved on this PC: " + os.path.basename(png)
+            self._dump_controls(png[:-4] + ".json")
         except Exception:
             pass
         try:
             from urllib.parse import urlparse
-            where = f" Page: {urlparse(self.page.url).netloc}{urlparse(self.page.url).path} (title: {self.page.title()[:60]})."
+            u = urlparse(self.page.url)
+            where = f" Page: {u.netloc}{u.path} (title: {self.page.title()[:60]})."
         except Exception:
             where = ""
-        raise LookupError(f"Could not find '{label}' on the page after {int(self.wait_seconds)} seconds.{where}{shot}")
+        return f"{head}{where}{shot}"
+
+    DUMP_JS = r"""() => {
+      const clean = (x) => (x || '').trim().replace(/\s+/g, ' ').replace(/\d{4,}/g, '####').slice(0, 80);
+      const t = (e) => clean(e.innerText || e.value || e.getAttribute('aria-label'));
+      const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+      const pick = (q) => Array.from(document.querySelectorAll(q)).filter(vis).map(t).filter(Boolean).slice(0, 60);
+      const label = (e) => clean(e.labels && e.labels[0] ? e.labels[0].innerText : (e.getAttribute('aria-label') || e.name || ''));
+      return {
+        headings: pick('h1,h2,h3,h4'),
+        buttons: pick('button,input[type=button],input[type=submit],[role=button]'),
+        links: pick('a'),
+        selects: Array.from(document.querySelectorAll('select')).slice(0, 40).map(e => ({visible: vis(e), label: label(e),
+                 options: Array.from(e.options).slice(0, 80).map(o => clean(o.text))})),
+        inputs: Array.from(document.querySelectorAll('input:not([type=hidden]),textarea')).slice(0, 60).map(e => ({visible: vis(e), type: e.type || '', label: label(e),
+                 placeholder: clean(e.placeholder), required: !!e.required})),
+        dialogs: Array.from(document.querySelectorAll('[role=dialog],[aria-modal=true],.modal')).filter(vis).map(t).slice(0, 5),
+        frames: Array.from(document.querySelectorAll('iframe')).map(f => clean(f.getAttribute('title') || f.name || '')).slice(0, 10)};
+    }"""
+
+    def _dump_controls(self, path: str) -> None:
+        """Visible headings, buttons, links, select options and field labels (never field values). Runs of 4+ digits are masked."""
+        import json
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"page": self._where(), **self.page.evaluate(self.DUMP_JS)}, fh, indent=1)
+
+    def _where(self) -> dict:
+        from urllib.parse import urlparse
+        u = urlparse(self.page.url)
+        return {"host": u.netloc, "path": u.path, "title": self.page.title()[:80]}
+
+    def snapshot(self, tag: str) -> str:
+        """Screenshot plus a text dump of the page structure, saved in the shots folder. Local only. Returns the screenshot path."""
+        png = self.screenshot(tag)
+        self._dump_controls(png[:-4] + ".json")
+        return png
+
+    def _act(self, label: str, what: str, fn):
+        """Run one browser action on an element. A Playwright timeout (found but hidden, covered or not usable) names the action and label."""
+        try:
+            return fn(self._loc(label))
+        except LookupError:
+            raise
+        except Exception as exc:
+            if type(exc).__name__ == "TimeoutError":
+                raise LookupError(self._problem(f"Could not {what} '{label}': the element was found but did not become usable within {int(self.action_ms / 1000)} seconds.", "unusable")) from exc
+            raise
 
     def url(self) -> str:
         return self.page.url
@@ -68,26 +132,37 @@ class PlaywrightPage:
         return self.page.inner_text("body")
 
     def fill(self, label: str, value: str) -> None:
-        el = self._loc(label)
-        el.click()
-        el.fill("")  # clear first, typing appends on this portal
-        el.press_sequentially(value, delay=60)
+        def go(el):
+            el.click(timeout=self.action_ms)
+            el.fill("", timeout=self.action_ms)  # clear first, typing appends on this portal
+            el.press_sequentially(value, delay=60, timeout=self.action_ms)
+        self._act(label, "type into", go)
 
     def read(self, label: str) -> str:
         el = self._loc(label)
         try:
-            return el.input_value()
+            return el.input_value(timeout=self.action_ms)
         except Exception:
-            return el.inner_text()
+            try:
+                return el.inner_text(timeout=self.action_ms)
+            except Exception as exc:
+                if type(exc).__name__ == "TimeoutError":
+                    raise LookupError(self._problem(f"Could not read '{label}': the element did not become usable.", "unusable")) from exc
+                raise
 
     def select(self, label: str, option: str) -> None:
-        self._loc(label).select_option(label=option)
+        self._act(label, "choose an option in", lambda el: el.select_option(label=option, timeout=self.action_ms))
 
     def click(self, label: str) -> None:
-        self._loc(label).click()
+        self._act(label, "click", lambda el: el.click(timeout=self.action_ms))
 
     def pick_suggestion(self, text: str) -> None:
-        self.page.get_by_role("option", name=text, exact=False).first.click()
+        try:
+            self.page.get_by_role("option", name=text, exact=False).first.click(timeout=self.action_ms)
+        except Exception as exc:
+            if type(exc).__name__ == "TimeoutError":
+                raise LookupError(self._problem("Could not click the address suggestion.", "unusable")) from exc
+            raise
 
     def screenshot(self, tag: str = "progressive") -> str:
         folder = self.shots_dir or "/tmp"

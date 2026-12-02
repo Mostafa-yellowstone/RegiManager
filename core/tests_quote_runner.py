@@ -598,3 +598,89 @@ class LookupErrorDetailTests(TestCase):
         r = run_progressive(base_auto(), Fake(), lambda: "1", spend_approved=False)
         self.assertNotIn("John", r.detail)
         self.assertIn("ValueError", r.detail)
+
+
+class PlaywrightPageErrorTests(TestCase):
+    """PlaywrightPage with fake Playwright objects: a timeout on an action must name the action, the label and the page."""
+
+    def _page(self, el_error):
+        from .quote_engine.adapters.playwright_page import PlaywrightPage
+
+        class TimeoutError(Exception): ...  # same class name as Playwright's
+        err = TimeoutError("Timeout 15000ms exceeded. secret customer text")
+
+        class El:
+            def click(self, **kw): raise err
+            def select_option(self, **kw): raise err
+        class Loc:
+            def __init__(self, el): self.el = el
+            def count(self): return 1
+            @property
+            def first(self): return self.el
+            def nth(self, i): return self.el
+        El.is_visible = lambda self: True
+        class Pg:
+            url = "https://www.foragentsonly.com/Home/Start?id=SECRET"
+            def get_by_label(self, label, exact=False): return Loc(El())
+            def get_by_role(self, *a, **k): return Loc(El())
+            def get_by_text(self, *a, **k): return Loc(El())
+            def title(self): return "Agent Home"
+            def screenshot(self, path): open(path, "wb").write(b"x")
+            def evaluate(self, js): return {"buttons": ["Start"]}
+        pp = PlaywrightPage.__new__(PlaywrightPage)
+        import tempfile
+        pp.page, pp.shots_dir, pp.wait_seconds, pp.action_ms = Pg(), tempfile.mkdtemp(), 1, 15000
+        return pp
+
+    def test_select_timeout_is_named(self):
+        pp = self._page(None)
+        with self.assertRaises(LookupError) as cm:
+            pp.select("State", "New York")
+        m = str(cm.exception)
+        self.assertIn("choose an option in 'State'", m)
+        self.assertIn("www.foragentsonly.com/Home/Start", m)
+        self.assertIn("Agent Home", m)
+        self.assertIn("Screenshot saved on this PC", m)
+        self.assertNotIn("SECRET", m)
+        self.assertNotIn("customer", m)
+        self.assertTrue(any(f.endswith(".json") for f in os.listdir(pp.shots_dir)))
+
+    def test_click_timeout_is_named(self):
+        pp = self._page(None)
+        with self.assertRaises(LookupError) as cm:
+            pp.click("AUTO")
+        self.assertIn("click 'AUTO'", str(cm.exception))
+
+
+class ScoutTests(TestCase):
+    def test_scout_never_creates_a_quote(self):
+        from quote_runner.scout import run_scout
+
+        class P:
+            def __init__(self): self.log = []
+            def snapshot(self, tag): self.log.append(("snap", tag)); return f"/tmp/{tag}.png"
+            def select(self, label, option): self.log.append(("select", label, option))
+            def click(self, label): self.log.append(("click", label))
+        class D:
+            def login(self, otp): self.otp = otp
+            def _guard(self): pass
+        p = P()
+        out = run_scout(p, D(), "/tmp", "New York", say=lambda *a: None, sleep=lambda s: None)
+        self.assertEqual([x[1] for x in p.log if x[0] == "snap"], ["01-login-page", "02-after-login", "03-new-quote-products-open"])
+        clicks = [x[1] for x in p.log if x[0] == "click"]
+        self.assertEqual(clicks, ["Select Product(s)"])  # never AUTO, never Add Products to Quote
+        self.assertEqual(len(out), 3)
+
+    def test_scout_stops_when_login_is_blocked(self):
+        from core.quote_engine.adapters.progressive_driver import PortalBlocked
+        from quote_runner.scout import run_scout
+
+        class P:
+            def snapshot(self, tag): return f"/tmp/{tag}.png"
+            def select(self, *a): raise AssertionError("must not continue")
+            def click(self, *a): raise AssertionError("must not continue")
+        class D:
+            def login(self, otp): raise PortalBlocked("locked")
+            def _guard(self): pass
+        with self.assertRaises(PortalBlocked):
+            run_scout(P(), D(), "/tmp", "NY", say=lambda *a: None, sleep=lambda s: None)
