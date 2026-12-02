@@ -1,0 +1,209 @@
+import json
+import os
+from datetime import date, timedelta
+
+from cryptography.fernet import Fernet
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from .carrier_credentials_models import CarrierCredential
+from .models import InsuranceQuoteLead, Organization
+from .quote_engine import pacing, runner_queue
+from .quote_engine.adapters.progressive import run_progressive
+from .quote_engine_models import QuoteEngineJob, QuoteRunNote, RunnerDevice
+
+
+def setUpModule():
+    os.environ["CARRIER_CRED_KEY"] = Fernet.generate_key().decode()
+
+
+def tearDownModule():
+    os.environ.pop("CARRIER_CRED_KEY", None)
+
+
+class Base(TestCase):
+    def setUp(self):
+        self.org = Organization.objects.create(name="Org")
+        self.cred = CarrierCredential.objects.create(organization=self.org, carrier_key="progressive", line="auto", label="m",
+                                                     username="agent1", password_on_runner=True, enabled=True)
+        self.lead = InsuranceQuoteLead.objects.create(
+            organization=self.org, client_name="Ann Lee", phone="(718) 623-0134", email="a@b.com",
+            street_address="12 Main St", city="Brooklyn", state="NY", zip_code="11201",
+            insurance_type="auto_personal", vin="1HGCM82633A004352", vehicle_year="2003",
+            vehicle_make="Honda", vehicle_model="Accord", dl_number="123456789",
+            date_of_birth=date(1985, 4, 2), vehicle_ownership="owned", has_prior=False)
+        self.dev, self.token = RunnerDevice.issue(self.org, "office pc")
+        RunnerDevice.objects.filter(id=self.dev.id).update(last_seen_at=timezone.now())
+        self.user = get_user_model().objects.create_user("u1", password="x")
+
+    def hdr(self, token=None):
+        return {"HTTP_AUTHORIZATION": f"Bearer {token or self.token}"}
+
+    def post(self, name, body=None, token=None, **kw):
+        return self.client.post(reverse(name, kwargs=kw), data=json.dumps(body or {}), content_type="application/json", **self.hdr(token))
+
+    def queue(self):
+        job, why = runner_queue.enqueue(self.lead, {}, self.user, self.org)
+        self.assertIsNone(why)
+        return job
+
+
+class AuthTests(Base):
+    def test_token_hashed_and_required(self):
+        self.assertNotIn(self.token, self.dev.token_hash)
+        self.assertEqual(self.client.post(reverse("quote-runner-claim")).status_code, 401)
+        self.assertEqual(self.post("quote-runner-claim", token="rgr_wrong").status_code, 401)
+        self.assertEqual(self.post("quote-runner-claim").status_code, 200)
+
+    def test_disabled_device_refused(self):
+        RunnerDevice.objects.filter(id=self.dev.id).update(enabled=False)
+        self.assertEqual(self.post("quote-runner-claim").status_code, 401)
+
+    def test_other_orgs_runner_cannot_touch_job(self):
+        job = self.queue()
+        other = Organization.objects.create(name="Other")
+        _, tok = RunnerDevice.issue(other, "x")
+        self.assertIsNone(self.post("quote-runner-claim", token=tok).json()["job"])
+        self.assertEqual(self.post("quote-runner-event", {"status": "running"}, token=tok, job_id=job.id).status_code, 404)
+
+
+class QueueTests(Base):
+    def test_offline_runner_refuses_enqueue(self):
+        RunnerDevice.objects.filter(id=self.dev.id).update(last_seen_at=timezone.now() - timedelta(minutes=10))
+        job, why = runner_queue.enqueue(self.lead, {}, self.user, self.org)
+        self.assertIsNone(job)
+        self.assertIn("offline", why)
+
+    def test_claim_gives_payload_without_password_and_payload_encrypted_at_rest(self):
+        job = self.queue()
+        self.assertNotIn("123456789", job.payload_enc)
+        got = self.post("quote-runner-claim").json()["job"]
+        self.assertEqual(got["id"], job.id)
+        self.assertEqual(got["username"], "agent1")
+        self.assertNotIn("password", json.dumps(got).lower().replace("password_on_runner", ""))
+        self.assertEqual(got["request"]["drivers"][0]["license_number"], "123456789")
+        self.assertEqual(self.post("quote-runner-claim").json()["job"], None)
+
+    def test_one_active_job_per_login_and_min_gap(self):
+        self.queue()
+        job, why = runner_queue.enqueue(self.lead, {}, self.user, self.org)
+        self.assertIsNone(job)
+        self.assertIn("already running", why)
+        QuoteEngineJob.objects.update(status="done")
+        job, why = runner_queue.enqueue(self.lead, {}, self.user, self.org)
+        self.assertIn("minute", why)
+        QuoteEngineJob.objects.update(created_at=timezone.now() - timedelta(minutes=11))
+        job, why = runner_queue.enqueue(self.lead, {}, self.user, self.org)
+        self.assertIsNone(why)
+
+    def test_daily_cap(self):
+        for _ in range(pacing.daily_cap()):
+            QuoteEngineJob.objects.create(lead=self.lead, credential=self.cred, status="done", carrier_key="progressive")
+        QuoteEngineJob.objects.update(created_at=timezone.now() - timedelta(minutes=30))
+        self.assertIn("Daily limit", pacing.can_start(self.cred))
+
+    def test_disabled_or_locked_login_never_starts(self):
+        CarrierCredential.objects.filter(id=self.cred.id).update(enabled=False)
+        self.cred.refresh_from_db()
+        self.assertIsNotNone(pacing.can_start(self.cred))
+        CarrierCredential.objects.filter(id=self.cred.id).update(enabled=True, status="locked")
+        self.cred.refresh_from_db()
+        self.assertIn("stopped", pacing.can_start(self.cred))
+
+    def test_stale_claim_is_failed_not_retried(self):
+        job = self.queue()
+        self.post("quote-runner-claim")
+        QuoteEngineJob.objects.filter(id=job.id).update(lease_expires_at=timezone.now() - timedelta(minutes=1))
+        runner_queue.expire_stale(self.org)
+        job.refresh_from_db()
+        self.assertEqual(job.status, "failed")
+        self.assertEqual(job.payload_enc, "")
+
+
+class EventTests(Base):
+    def claimed(self):
+        job = self.queue()
+        self.post("quote-runner-claim")
+        return job
+
+    def test_blocked_locks_login_and_wipes_payload(self):
+        job = self.claimed()
+        r = self.post("quote-runner-event", {"status": "blocked", "message": "challenge"}, job_id=job.id)
+        self.assertEqual(r.status_code, 200)
+        job.refresh_from_db()
+        self.cred.refresh_from_db()
+        self.assertEqual((job.status, job.payload_enc), ("blocked", ""))
+        self.assertFalse(self.cred.enabled)
+        self.assertEqual(self.cred.status, "locked")
+
+    def test_needs_input_stores_question_and_unknown_status_refused(self):
+        job = self.claimed()
+        self.post("quote-runner-event", {"status": "needs_input", "message": "m", "question": {"field": "marital_status", "text": "Marital?", "x": "y"}}, job_id=job.id)
+        job.refresh_from_db()
+        self.assertEqual(job.pending_question, {"field": "marital_status", "text": "Marital?"})
+        self.assertEqual(self.post("quote-runner-event", {"status": "done"}, job_id=job.id).status_code, 400)
+
+    def test_otp_returned_once(self):
+        from .carrier_credentials_models import encrypt_secret
+        job = self.claimed()
+        QuoteEngineJob.objects.filter(id=job.id).update(otp_code_enc=encrypt_secret("123456"))
+        c = self.client.get(reverse("quote-runner-control", args=[job.id]), **self.hdr()).json()
+        self.assertEqual(c["otp_code"], "123456")
+        c = self.client.get(reverse("quote-runner-control", args=[job.id]), **self.hdr()).json()
+        self.assertEqual(c["otp_code"], "")
+
+    def test_result_files_final_rate_only_and_indicative_stays_on_run(self):
+        job = self.claimed()
+        r = self.post("quote-runner-result", {"results": [{"carrier": "Progressive", "status": "quoted", "premium_term": 1234.5, "term_months": 6, "indicative": True}]}, job_id=job.id)
+        self.assertEqual(r.json()["options_added"], 0)
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.payload_enc), ("done", ""))
+        self.assertIn("Indicative", job.message)
+        self.assertEqual(job.run.results[0]["indicative"], True)
+
+    def test_final_rate_filed_to_pipeline(self):
+        job = self.claimed()
+        r = self.post("quote-runner-result", {"results": [{"carrier": "Progressive", "status": "quoted", "premium_term": 1500, "term_months": 6}]}, job_id=job.id)
+        self.assertEqual(r.json()["options_added"], 1)
+
+    def test_finished_job_cannot_be_updated(self):
+        job = self.claimed()
+        self.post("quote-runner-result", {"results": []}, job_id=job.id)
+        self.assertEqual(self.post("quote-runner-event", {"status": "running"}, job_id=job.id).status_code, 404)
+
+
+class AnswerTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.job = self.queue()
+
+    def test_overrides_whitelisted_and_validated_and_reach_runner(self):
+        self.post("quote-runner-claim")
+        self.assertEqual(pacing.validate_override("favorite_color", "x") is not None, True)
+        self.assertIsNotNone(pacing.validate_override("marital_status", "complicated"))
+        self.assertIsNotNone(pacing.validate_override("annual_miles", "99"))
+        self.assertIsNone(pacing.validate_override("annual_miles", "12000"))
+        QuoteRunNote.objects.create(job=self.job, kind="override", key="marital_status", value="married")
+        QuoteRunNote.objects.create(job=self.job, kind="note", text="customer says he moved")
+        c = self.client.get(reverse("quote-runner-control", args=[self.job.id]), **self.hdr()).json()
+        self.assertEqual(c["overrides"], {"marital_status": "married"})
+        self.assertNotIn("moved", json.dumps(c))  # notes are for people, never sent to the automation
+
+
+class StopAndAskTests(TestCase):
+    class D:
+        def __getattr__(self, n):
+            raise AssertionError("driver must not be used")
+        def close(self):
+            pass
+
+    def req(self, nd, nv):
+        return {"line_of_business": "auto", "drivers": [{}] * nd, "vehicles": [{}] * nv}
+
+    def test_multi_driver_or_vehicle_stops(self):
+        for nd, nv in ((2, 1), (1, 2)):
+            r = run_progressive(self.req(nd, nv), self.D(), lambda: "1", False)
+            self.assertEqual(r.status, "needs_input")
+            self.assertIn("by hand", r.detail)

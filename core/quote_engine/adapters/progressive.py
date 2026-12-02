@@ -67,6 +67,11 @@ def run_progressive(req: dict, driver: ProgressiveDriver, otp: Callable[[], str]
     if req.get("line_of_business") != "auto":
         _close(driver)
         return QuoteResult(name, "skipped", detail="Automation covers personal auto only for now.")
+    nd, nv = len(req.get("drivers") or []), len(req.get("vehicles") or [])
+    if nd > 1 or nv > 1:
+        _close(driver)
+        return QuoteResult(name, "needs_input", detail=f"This lead has {nd} driver(s) and {nv} vehicle(s). The automation enters only one driver and one vehicle, "
+                           "so it will not quote part of the household. Quote this one by hand.")
     ans = {**DEFAULT_ANSWERS, **(answers or {})}
     cov = {**DEFAULT_COVERAGE, **(coverage or {})}
     # Liability only vs full coverage, owned vs financed. Everything else stays default.

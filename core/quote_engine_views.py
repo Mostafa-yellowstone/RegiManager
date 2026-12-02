@@ -86,8 +86,23 @@ def quote_engine_page(request, lead_id: int):
                 if report.blocked and request.headers.get("X-Requested-With") != "quote-engine":
                     messages.error(request, "Fix the items below, then run again. Nothing was sent to any carrier.")
             else:
+                from .quote_engine import runner_queue
                 from .quote_engine_models import QuoteEngineJob
 
+                if runner_queue.org_uses_runner(org):
+                    job, why = runner_queue.enqueue(lead, extra, request.user, org, spend_approved=request.POST.get("spend_approved") == "1")
+                    if job is None:
+                        if request.headers.get("X-Requested-With") == "quote-engine":
+                            return JsonResponse({"error": why}, status=409)
+                        messages.error(request, why)
+                        return redirect(reverse("quote-engine-lead", args=[lead.id]))
+                    if request.headers.get("X-Requested-With") == "quote-engine":
+                        return JsonResponse({
+                            "job_id": job.id,
+                            "status_url": reverse("quote-engine-job-status", args=[lead.id, job.id]),
+                            "otp_url": reverse("quote-engine-job-otp", args=[lead.id, job.id]),
+                        })
+                    return redirect(reverse("quote-engine-lead", args=[lead.id]) + f"?job={job.id}")
                 cred = CarrierCredential.objects.filter(
                     organization=org, line="auto", enabled=True, carrier_key="progressive"
                 ).exclude(password_enc="").first()
@@ -161,7 +176,8 @@ def _job_for(request, lead_id: int, job_id: int):
 @require_http_methods(["GET"])
 def quote_engine_job_status(request, lead_id: int, job_id: int):
     job = _job_for(request, lead_id, job_id)
-    out = {"status": job.status, "message": job.message, "carrier": job.otp_carrier, "email": job.otp_hint_email}
+    out = {"status": job.status, "message": job.message, "carrier": job.otp_carrier, "email": job.otp_hint_email,
+           "steps_done": job.steps_done, "question": job.pending_question, "via_runner": bool(job.runner_id or job.status in ("queued", "claimed"))}
     if job.status == "done" and job.run_id:
         out["results"] = [
             {"carrier": r["carrier"], "status": r["status"], "premium_term": r.get("premium_term"), "detail": r.get("detail", "")}
@@ -188,3 +204,37 @@ def quote_engine_job_otp(request, lead_id: int, job_id: int):
         return JsonResponse({"ok": False, "error": "Enter the digits from the email."}, status=400)
     QuoteEngineJob.objects.filter(id=job.id).update(otp_code_enc=encrypt_secret(code))
     return JsonResponse({"ok": True})
+
+
+@login_required
+@require_http_methods(["POST"])
+def quote_engine_job_answer(request, lead_id: int, job_id: int):
+    """Give the paused run an allowed answer, add a note for people, approve spend, or cancel. Nothing is guessed from free text."""
+    from .quote_engine import pacing
+    from .quote_engine_models import QuoteEngineJob, QuoteRunNote
+
+    job = _job_for(request, lead_id, job_id)
+    if job.status not in QuoteEngineJob.ACTIVE_RUNNER_STATUSES:
+        return JsonResponse({"ok": False, "error": "This run is finished."}, status=409)
+    action = request.POST.get("action", "")
+    if action == "cancel":
+        QuoteEngineJob.objects.filter(id=job.id).update(cancel_requested=True)
+        return JsonResponse({"ok": True})
+    if action == "approve_spend":
+        QuoteEngineJob.objects.filter(id=job.id).update(spend_approved=True)
+        return JsonResponse({"ok": True})
+    if action == "note":
+        text = (request.POST.get("text") or "").strip()[:500]
+        if not text:
+            return JsonResponse({"ok": False, "error": "Write the note first."}, status=400)
+        QuoteRunNote.objects.create(job=job, author=request.user, kind="note", text=text)
+        return JsonResponse({"ok": True})
+    if action == "answer":
+        key, value = (request.POST.get("key") or "").strip(), (request.POST.get("value") or "").strip()
+        err = pacing.validate_override(key, value)
+        if err:
+            return JsonResponse({"ok": False, "error": err}, status=400)
+        QuoteRunNote.objects.filter(job=job, kind="override", key=key).delete()
+        QuoteRunNote.objects.create(job=job, author=request.user, kind="override", key=key, value=value)
+        return JsonResponse({"ok": True})
+    return JsonResponse({"ok": False, "error": "Unknown action."}, status=400)

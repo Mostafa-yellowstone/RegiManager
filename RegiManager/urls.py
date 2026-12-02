@@ -63,7 +63,8 @@ from core.insurance_report_views import (
     export_insurance_targets_pdf,
     export_insurance_unearned_pdf,
 )
-from core.quote_engine_views import quote_engine_job_otp, quote_engine_job_status, quote_engine_page
+from core import quote_runner_api
+from core.quote_engine_views import quote_engine_job_answer, quote_engine_job_otp, quote_engine_job_status, quote_engine_page
 from core.insurance_quote_pipeline_views import (
     add_insurance_agent_off_day,
     assign_quote_lead,
@@ -781,6 +782,11 @@ urlpatterns = [
         update_quote_lead_stage,
         name="update-quote-lead-stage",
     ),
+    path("dashboard/insurance-quotes/<int:lead_id>/quote-engine/job/<int:job_id>/answer/", quote_engine_job_answer, name="quote-engine-job-answer"),
+    path("api/quote-runner/claim/", quote_runner_api.claim, name="quote-runner-claim"),
+    path("api/quote-runner/jobs/<int:job_id>/event/", quote_runner_api.event, name="quote-runner-event"),
+    path("api/quote-runner/jobs/<int:job_id>/control/", quote_runner_api.control, name="quote-runner-control"),
+    path("api/quote-runner/jobs/<int:job_id>/result/", quote_runner_api.result, name="quote-runner-result"),
     path(
         "dashboard/insurance-quotes/<int:lead_id>/quote-engine/",
         quote_engine_page,

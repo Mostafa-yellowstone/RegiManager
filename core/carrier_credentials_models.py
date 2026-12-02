@@ -73,6 +73,7 @@ class CarrierCredential(models.Model):
     )
     username = models.CharField(max_length=200)
     password_enc = models.TextField(blank=True, default="")
+    password_on_runner = models.BooleanField(default=False, help_text="The password is kept only on the office runner PC and never stored here.")
     enabled = models.BooleanField(default=False, help_text="Off by default. Only enabled logins are used by quote runs.")
     status = models.CharField(max_length=24, choices=Status.choices, default=Status.UNTESTED)
     last_checked_at = models.DateTimeField(null=True, blank=True)
@@ -97,6 +98,10 @@ class CarrierCredential(models.Model):
 
     def has_password(self) -> bool:
         return bool(self.password_enc)
+
+    def has_password_or_local(self) -> bool:
+        """True when the runner holds the password on its own PC (no password stored here) or one is stored here."""
+        return bool(self.password_enc) or self.password_on_runner
 
     def get_password(self, actor: str = "", purpose: str = "") -> str:
         """Decrypt for a portal login. Every read is logged. Only adapters should call this."""
