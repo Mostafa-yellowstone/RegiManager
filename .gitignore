@@ -14,3 +14,5 @@ staticfiles/
 gunicorn.log
 scratch/
 dev-certs/
+tmp/
+default_*.sqlite3
