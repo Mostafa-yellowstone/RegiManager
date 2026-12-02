@@ -45,7 +45,7 @@ def _why_denied(request) -> str:
         return "no token was sent"
     dev = RunnerDevice.objects.filter(token_hash=RunnerDevice.hash_token(auth[7:].strip())).first()
     if dev is None:
-        return "this token is not known to Regi (copied wrong, or the device was deleted)"
+        return f"this token is not known to Regi at {request.get_host()} (copied wrong, deleted, or the device was created on another site)"
     return "this runner device is switched off in Regi (Enabled is unticked)"
 
 

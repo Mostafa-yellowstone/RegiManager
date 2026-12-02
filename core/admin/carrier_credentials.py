@@ -81,11 +81,11 @@ class CarrierCredentialAdmin(admin.ModelAdmin):
             CarrierCredentialLog.objects.create(credential=c, action="disabled", actor=str(request.user)[:100])
 
 
-def _token_message(token: str):
+def _token_message(token: str, request=None):
     """One click selects the whole token (a double click would stop at the first '-')."""
     from django.utils.html import format_html
     return format_html('Runner token, shown once. Click it once to select all, then copy: '
-                       '<code style="user-select:all;-webkit-user-select:all;padding:4px 8px;background:#fff;color:#000;font-size:15px">{}</code> ({} characters)', token, len(token))
+                       '<code style="user-select:all;-webkit-user-select:all;padding:4px 8px;background:#fff;color:#000;font-size:15px">{}</code> ({} characters). This device is created on: {}', token, len(token), request.build_absolute_uri("/").rstrip("/") if request else "")
 
 
 @admin.register(RunnerDevice)
@@ -103,7 +103,7 @@ class RunnerDeviceAdmin(admin.ModelAdmin):
             self.message_user(request, "Select exactly one device.", level=messages.ERROR)
             return
         device = queryset.get()
-        messages.warning(request, _token_message(device.reset_token()))
+        messages.warning(request, _token_message(device.reset_token(), request))
 
     def save_model(self, request, obj, form, change):
         if not change:
@@ -111,6 +111,6 @@ class RunnerDeviceAdmin(admin.ModelAdmin):
             token = "rgr_" + secrets.token_urlsafe(32)
             obj.token_hash = RunnerDevice.hash_token(token)
             super().save_model(request, obj, form, change)
-            messages.warning(request, _token_message(token))
+            messages.warning(request, _token_message(token, request))
             return
         super().save_model(request, obj, form, change)
