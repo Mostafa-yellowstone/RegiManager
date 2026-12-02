@@ -21,6 +21,7 @@ import urllib.request
 
 POLL_SECONDS = 15
 OTP_WAIT_SECONDS = 240
+PAUSE_MAX_SECONDS = 600  # a paused session stays open at most 10 minutes, then it is closed and reported
 CONTROL_POLL_SECONDS = 3
 
 
@@ -106,9 +107,28 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
                 sleep(CONTROL_POLL_SECONDS)
             raise OtpNotFound("No login code was entered in time.")
 
+        def ask(key: str, question: str, tried: str = ""):
+            """Pause on the open page and wait for an allowed answer for `key` that differs from what already failed."""
+            if key not in plugin.answer_keys:
+                return None
+            client.event(jid, "needs_input", "Waiting for an answer.", steps, {"field": key, "text": question})
+            deadline = clock() + PAUSE_MAX_SECONDS
+            while clock() < deadline:
+                sleep(CONTROL_POLL_SECONDS)
+                if any(m in (page.text() or "").lower() for m in plugin.challenge_markers):
+                    raise ChallengeDetected("challenge while paused")
+                c = client.control(jid)
+                if c.get("cancel"):
+                    return None
+                val = (c.get("overrides") or {}).get(key)
+                if val and str(val) != str(tried):
+                    client.event(jid, "running", "Continuing with the answer.", steps)
+                    return val
+            return None
+
         ctl = client.control(jid)
         answers = {k: v for k, v in (ctl.get("overrides") or {}).items() if k in plugin.answer_keys}
-        res = plugin.run(page, req, job["username"], password, otp, answers, bool(ctl.get("spend_approved")))
+        res = plugin.run(page, req, job["username"], password, otp, answers, bool(ctl.get("spend_approved")), ask)
         client.result(jid, [result_to_payload(res)])
         return res.status
     except ChallengeDetected:

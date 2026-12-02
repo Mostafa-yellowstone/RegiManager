@@ -381,7 +381,7 @@
     answerMiles.hidden = !!opts;
     (opts || []).forEach(function (v) { var o = document.createElement('option'); o.value = v; o.textContent = v; answerValue.appendChild(o); });
   }
-  answerKey.addEventListener('change', fillValues);
+  answerKey.addEventListener('change', function () { answerKey.dataset.touched = '1'; fillValues(); });
   fillValues();
   function postAnswer(data) {
     var fd = new FormData();
@@ -393,7 +393,7 @@
   document.getElementById('qe-answer-save').addEventListener('click', function () {
     var value = answerValue.hidden ? answerMiles.value : answerValue.value;
     postAnswer({ action: 'answer', key: answerKey.value, value: value }).then(function (j) {
-      document.getElementById('qe-answer-msg').textContent = j.ok ? 'Saved. Run again to use it.' : (j.error || 'Could not save.');
+      document.getElementById('qe-answer-msg').textContent = j.ok ? 'Saved. A paused run continues by itself; otherwise run again.' : (j.error || 'Could not save.');
     });
   });
   document.getElementById('qe-answer-save-note').addEventListener('click', function () {
@@ -455,6 +455,12 @@
         if (j.status === 'queued' || j.status === 'claimed') {
           paint(1, 'working');
           status.textContent = j.message || 'Waiting for the office runner PC…';
+        } else if (j.status === 'needs_input') {
+          answerBox.hidden = false;
+          paint(3, 'working');
+          title.textContent = 'The portal needs an answer';
+          status.textContent = (j.question && j.question.text) || j.message || 'Pick an allowed answer below. The run is paused and will continue.';
+          if (j.question && j.question.field && !answerKey.dataset.touched) { answerKey.value = j.question.field; fillValues(); }
         } else if (j.status === 'waiting_otp' && !otpSent) {
           document.getElementById('qe-otp-email').textContent = j.email || 'the email on the Progressive login';
           otpBox.hidden = false;

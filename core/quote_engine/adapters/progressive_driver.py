@@ -45,9 +45,23 @@ def _pause(lo=0.25, hi=0.9, sleep=time.sleep):
 
 
 class ProgressiveBrowserDriver:
-    def __init__(self, page: Page, username: str, password: str, sleep: Callable[[float], None] = time.sleep):
+    def __init__(self, page: Page, username: str, password: str, sleep: Callable[[float], None] = time.sleep,
+                 ask: Callable[[str, str, str], str | None] | None = None):
         self.page, self._user, self._pw, self._sleep = page, username, password, sleep
         self.errors_seen: list[str] = []
+        # ask(key, question, tried) -> a new answer for that key, or None (timeout/cancel). Only whitelisted keys are ever asked.
+        self.ask = ask
+
+    @staticmethod
+    def _answer_to_portal(key: str, answer: str) -> str | None:
+        a = str(answer).strip()
+        if key in ("marital_status", "residence"):
+            return a.capitalize() if a else None
+        if key == "vehicle_use":
+            return {"personal": "Pleasure/Personal", "commute": "Commute"}.get(a.lower())
+        if key == "annual_miles":
+            return spec.miles_band(int(a)) if a.isdigit() else None
+        return None
 
     # --- helpers
     def _guard(self):
@@ -55,7 +69,21 @@ class ProgressiveBrowserDriver:
         if any(m in t for m in spec.CHALLENGE_MARKERS):
             raise PortalBlocked("The portal showed a challenge or lockout page.")
 
-    def _set(self, label: str, value: str, kind: str = "text"):
+    def _set(self, label: str, value: str, kind: str = "text", ask_key: str | None = None, tried: str = ""):
+        try:
+            return self._set_once(label, value, kind)
+        except PortalQuestion as q:
+            # The run is paused on this same page: a person gives an allowed answer, we apply it and carry on. No restart.
+            if not (self.ask and ask_key):
+                raise
+            new = self.ask(ask_key, str(q), tried)
+            portal_value = self._answer_to_portal(ask_key, new) if new else None
+            if not portal_value:
+                raise
+            self._guard()
+            self._set_once(label, portal_value, kind)  # one more try only; a second failure stops the run
+
+    def _set_once(self, label: str, value: str, kind: str = "text"):
         for attempt in (1, 2):
             if kind == "select":
                 self.page.select(label, value)
@@ -132,12 +160,12 @@ class ProgressiveBrowserDriver:
         if "VERIFIED" not in self.page.text():
             raise PortalQuestion("The portal could not verify the VIN.")
         self._set(vh["owned_for"], v.get("owned_for", "Less than 1 month"), "select")
-        self._set(vh["use"], "Pleasure/Personal" if answers.get("vehicle_use") == "personal" else "Commute", "select")
+        self._set(vh["use"], "Pleasure/Personal" if answers.get("vehicle_use") == "personal" else "Commute", "select", "vehicle_use", str(answers.get("vehicle_use", "")))
         self._set(vh["for_hire"], "No", "select")
-        self._set(vh["miles"], spec.miles_band(int(answers.get("annual_miles", 10000))), "select")
+        self._set(vh["miles"], spec.miles_band(int(answers.get("annual_miles", 10000))), "select", "annual_miles", str(answers.get("annual_miles", 10000)))
         self._next("Products")
         hh = spec.HOUSEHOLD
-        self._set(hh["marital"], answers.get("marital_status", "single").capitalize(), "select")
+        self._set(hh["marital"], answers.get("marital_status", "single").capitalize(), "select", "marital_status", answers.get("marital_status", "single"))
         self._set(hh["license_type"], "Personal Auto", "select"); self._set(hh["license_status"], "Valid", "select")
         self._set(hh["years_licensed"], "3 years or more", "select")
         self._next("Household Members")
@@ -149,7 +177,7 @@ class ProgressiveBrowserDriver:
         self._set(ad["prior_years"], "At least 1 year but less than 3 years", "select")
         self._set(ad["titled"], "Yes", "select"); self._set(ad["everyone"], "Yes", "select")
         self._set(ad["pip_claims"], "0", "select"); self._set(ad["residents"], "1", "select")
-        self._set(ad["residence"], answers.get("residence", "other").capitalize(), "select")
+        self._set(ad["residence"], answers.get("residence", "other").capitalize(), "select", "residence", answers.get("residence", "other"))
         self.page.click("No additional risks apply")
         self._next("Additional Details")
 

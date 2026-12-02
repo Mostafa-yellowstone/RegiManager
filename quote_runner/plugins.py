@@ -34,7 +34,7 @@ class CarrierPlugin:
     portal_url: str
     # prepare(request) -> (request_for_driver, missing_reason | None): conversion and stop-and-ask checks before any browser opens.
     prepare: Callable[[dict], tuple[dict, str | None]]
-    # run(page, request, username, password, otp, answers, spend_approved) -> QuoteResult. Must raise ChallengeDetected on challenges.
+    # run(page, request, username, password, otp, answers, spend_approved, ask) -> QuoteResult. ask(key, question, tried) pauses on the open page for an allowed answer (None on timeout). Must raise ChallengeDetected on challenges.
     run: Callable[..., object]
     answer_keys: tuple[str, ...] = ()  # which per-run overrides this carrier may use
     challenge_markers: tuple[str, ...] = field(default_factory=tuple)
@@ -53,7 +53,12 @@ def _load() -> None:
     from . import plugin_progressive  # noqa: F401  (registers itself)
 
 
+_loaded = False
+
+
 def get_plugin(key: str) -> CarrierPlugin | None:
-    if not _PLUGINS:
+    global _loaded
+    if not _loaded:
+        _loaded = True
         _load()
     return _PLUGINS.get(key)

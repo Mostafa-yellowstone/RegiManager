@@ -14,8 +14,8 @@ def prepare(req: dict):
     return {**req, "drivers": drivers, "vehicles": vehicles}, why
 
 
-def run(page, req, username, password, otp, answers, spend_approved):
-    driver = ProgressiveBrowserDriver(page, username, password)
+def run(page, req, username, password, otp, answers, spend_approved, ask=None):
+    driver = ProgressiveBrowserDriver(page, username, password, ask=ask)
     try:
         return run_progressive(req, driver, otp, spend_approved, answers=answers)
     except PortalBlocked as exc:

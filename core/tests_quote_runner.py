@@ -230,6 +230,8 @@ class FakeClient:
 
     def event(self, jid, status, message="", steps_done=None, question=None):
         self.events.append((status, message))
+        if question:
+            self.questions = getattr(self, 'questions', []) + [question]
 
     def result(self, jid, results):
         self.results.append(results)
@@ -316,7 +318,7 @@ class PluginTests(TestCase):
         from quote_runner.plugins import CarrierPlugin, ChallengeDetected, register
         from quote_runner.regi_runner import run_job
 
-        def run(page, req, u, p, otp, answers, spend):
+        def run(page, req, u, p, otp, answers, spend, ask=None):
             raise ChallengeDetected("captcha")
         register(CarrierPlugin("demo", "Demo", "https://x", lambda r: (r, None), run))
         c = FakeClient()
@@ -365,3 +367,107 @@ class RunPageRunnerTests(Base):
         self.assertEqual(ok.status_code, 200)
         self.assertEqual(QuoteRunNote.objects.get(job=job).value, "married")
         self.assertEqual(self.client.post(url, {"action": "cancel"}).status_code, 409)
+
+
+class PauseResumeTests(TestCase):
+    def mk_plugin(self, key, seen):
+        from core.quote_engine.carriers import QuoteResult
+        from quote_runner.plugins import CarrierPlugin, register
+
+        def run(page, req, u, p, otp, answers, spend, ask=None):
+            seen.append(ask("marital_status", "Portal kept a different value", "single"))
+            return QuoteResult("Demo", "quoted", premium_term=100.0, term_months=6)
+        return register(CarrierPlugin(key, "Demo", "https://x", lambda r: (r, None), run,
+                                      answer_keys=("marital_status",), challenge_markers=("captcha",)))
+
+    def go(self, key, ctl, page_text="", clock=None):
+        from quote_runner.regi_runner import run_job
+        c = FakeClient(ctl)
+        page = RunnerProgramTests.Page(page_text)
+        state = run_job(c, {"id": 3, "carrier": key, "username": "u", "request": {}}, lambda: page, "pw",
+                        sleep=lambda s: None, **({"clock": clock} if clock else {}))
+        return state, c, page
+
+    def test_question_asked_once_answer_resumes_same_session(self):
+        seen = []
+        self.mk_plugin("pr1", seen)
+        ctl = [{}, {}, {}, {"overrides": {"marital_status": "single"}}, {"overrides": {"marital_status": "married"}}]
+        state, c, page = self.go("pr1", ctl)
+        self.assertEqual(seen, ["married"])  # the old failed value 'single' is not accepted as the answer
+        self.assertEqual(state, "quoted")
+        self.assertEqual(c.questions, [{"field": "marital_status", "text": "Portal kept a different value"}])
+        self.assertEqual([e[0] for e in c.events].count("needs_input"), 1)
+        self.assertTrue(page.closed)
+
+    def test_timeout_after_ten_minutes_gives_none_and_closes(self):
+        seen = []
+        self.mk_plugin("pr2", seen)
+        t = iter(range(0, 100000, 400))
+        state, c, page = self.go("pr2", {}, clock=lambda: next(t))
+        self.assertEqual(seen, [None])
+        self.assertTrue(page.closed)
+
+    def test_challenge_while_paused_stops_the_run(self):
+        seen = []
+        self.mk_plugin("pr3", seen)
+        state, c, page = self.go("pr3", {}, page_text="Please solve the CAPTCHA")
+        self.assertEqual(state, "blocked")
+        self.assertEqual(c.events[-1][0], "blocked")
+
+    def test_key_outside_whitelist_is_never_asked(self):
+        from quote_runner.plugins import CarrierPlugin, register
+        from core.quote_engine.carriers import QuoteResult
+        got = []
+
+        def run(page, req, u, p, otp, answers, spend, ask=None):
+            got.append(ask("vin", "q", ""))
+            return QuoteResult("Demo", "needs_input")
+        register(CarrierPlugin("pr4", "Demo", "https://x", lambda r: (r, None), run, answer_keys=("marital_status",)))
+        state, c, page = self.go("pr4", {})
+        self.assertEqual(got, [None])
+        self.assertFalse(hasattr(c, "questions"))
+
+
+class DriverAskTests(TestCase):
+    class P:
+        """Select works only for 'Married'. Anything else keeps the old value."""
+        def __init__(self):
+            self.v, self.closed = "", False
+        def text(self): return "page"
+        def fill(self, *a): pass
+        def read(self, l): return self.v
+        def select(self, l, o):
+            if o == "Married":
+                self.v = "Married"
+        def click(self, l): pass
+        def pick_suggestion(self, t): pass
+        def screenshot(self): return ""
+        def close(self): self.closed = True
+
+    def driver(self, ask):
+        from core.quote_engine.adapters.progressive_driver import ProgressiveBrowserDriver
+        return ProgressiveBrowserDriver(self.P(), "u", "p", sleep=lambda s: None, ask=ask)
+
+    def test_failed_field_asks_then_continues_without_restart(self):
+        calls = []
+        d = self.driver(lambda k, q, t: calls.append((k, t)) or "married")
+        d._set("Marital Status", "Single", "select", "marital_status", "single")
+        self.assertEqual(calls, [("marital_status", "single")])
+        self.assertEqual(d.page.v, "Married")
+
+    def test_no_answer_still_stops_with_portal_question(self):
+        from core.quote_engine.adapters.progressive import PortalQuestion
+        d = self.driver(lambda k, q, t: None)
+        with self.assertRaises(PortalQuestion):
+            d._set("Marital Status", "Single", "select", "marital_status", "single")
+
+    def test_bad_or_unmappable_answer_stops_and_no_ask_without_key(self):
+        from core.quote_engine.adapters.progressive import PortalQuestion
+        asked = []
+        d = self.driver(lambda k, q, t: asked.append(k) or "x" * 3)
+        d.ask = lambda k, q, t: asked.append(k) or ("abc" if k == "annual_miles" else "married")
+        with self.assertRaises(PortalQuestion):
+            d._set("Annual Miles", "10,000 - 11,999", "select", "annual_miles", "10000")  # 'abc' cannot be a number
+        with self.assertRaises(PortalQuestion):
+            d._set("Other", "x", "select")  # no ask_key: never asks
+        self.assertEqual(asked, ["annual_miles"])
