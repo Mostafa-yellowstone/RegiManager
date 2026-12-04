@@ -369,3 +369,66 @@ class EZPassStaffDocumentsTests(TestCase):
         outsider.login(username="ez_docs_outsider", password="password123")
         self.assertEqual(outsider.get(reverse("ezpass-client-documents", args=[self.tag.id])).status_code, 403)
         self.assertEqual(outsider.get(reverse("ezpass-client-document-file", args=[doc.id])).status_code, 403)
+
+
+class EZPassAdminRemoveInStockTests(TestCase):
+    def setUp(self):
+        self.org = Organization.objects.create(name="Admin EZ Org", city="Brooklyn")
+        self.admin = User.objects.create_superuser("ezadmin", "ezadmin@example.com", "password123")
+        self.space = ensure_inventory_space(
+            self.org, key="ezpass", label="E-ZPass", description="Tags",
+        )
+        self.client.force_login(self.admin)
+        InventoryProduct.objects.create(
+            organization=self.org,
+            space=self.space,
+            name="Interior Tag",
+            sku="EZP-INT",
+            unit_price=Decimal("35.00"),
+            cost_price=Decimal("25.00"),
+            quantity=2,
+        )
+        self.in_stock = EZPassTag.objects.create(
+            organization=self.org,
+            space=self.space,
+            tag_number="0042001",
+            tag_type=EZPassTag.TagType.INTERIOR,
+            status=EZPassTag.Status.IN_STOCK,
+        )
+        self.also_stock = EZPassTag.objects.create(
+            organization=self.org,
+            space=self.space,
+            tag_number="0042002",
+            tag_type=EZPassTag.TagType.INTERIOR,
+            status=EZPassTag.Status.IN_STOCK,
+        )
+        self.sold = EZPassTag.objects.create(
+            organization=self.org,
+            space=self.space,
+            tag_number="0042003",
+            tag_type=EZPassTag.TagType.INTERIOR,
+            status=EZPassTag.Status.SOLD,
+            customer_name="Kept Customer",
+        )
+
+    def test_admin_lists_the_remove_in_stock_action(self):
+        response = self.client.get(reverse("admin:core_ezpasstag_changelist"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Remove selected in-stock E-ZPass tags")
+        self.assertContains(response, "0042001")
+
+    def test_remove_action_deletes_only_in_stock_tags_and_updates_quantity(self):
+        response = self.client.post(
+            reverse("admin:core_ezpasstag_changelist"),
+            {
+                "action": "remove_in_stock_tags",
+                "_selected_action": [self.in_stock.pk, self.sold.pk],
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(EZPassTag.objects.filter(pk=self.in_stock.pk).exists())
+        self.assertTrue(EZPassTag.objects.filter(pk=self.sold.pk).exists())
+        self.assertTrue(EZPassTag.objects.filter(pk=self.also_stock.pk).exists())
+        product = InventoryProduct.objects.get(space=self.space, sku="EZP-INT")
+        product.refresh_from_db()
+        self.assertEqual(product.quantity, 1)

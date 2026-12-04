@@ -59,6 +59,12 @@ CORE_ADMIN_GROUPS = (
             ),
         ),
         (
+            "E-ZPass",
+            (
+                "EZPassTag",
+            ),
+        ),
+        (
             "Motor Club",
             (
                 "MotorclubConfig",
