@@ -48,9 +48,10 @@ jobs:
           git fetch origin main
           rm -f .git/index
           git reset --hard origin/main
+          git clean -fd -- core/migrations
           echo "HEAD is now $(git rev-parse --short HEAD)"
           bash -l /home/Projects/sc.sh || echo "sc.sh failed; the checkout is already updated"
-          bash "$HOME/RegiManager/scripts/install_quote_browser.sh"
+          bash "$HOME/RegiManager/scripts/install_quote_browser.sh" || echo "quote browser install failed; continuing"
           if sudo -n true; then
             sudo -n systemctl restart regimanager.service || true
           fi
