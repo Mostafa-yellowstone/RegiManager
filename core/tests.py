@@ -2723,6 +2723,112 @@ class DocumentsSpaceTests(TestCase):
         self.assertContains(response, 'id="editRecordModal"')
         record.file.delete(save=False)
 
+    def test_folder_record_row_has_rename_icon(self):
+        from core.models import DocumentFolder
+
+        record = self._record_with_file()
+        folder = DocumentFolder.objects.create(
+            space=self.space, organization=self.org, name="DMV Forms", created_by=self.owner,
+        )
+        record.folder = folder
+        record.save(update_fields=["folder"])
+        response = self.client.get(reverse("inventory-detail", args=[self.space.id]), {"folder": folder.id})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, reverse("rename-document-record", args=[record.id]))
+        self.assertContains(response, 'title="Rename document"')
+        self.assertContains(response, 'id="renameRecordModal"')
+        self.assertContains(response, "manifest.pdf")
+        record.file.delete(save=False)
+
+    def test_rename_record_saves_file_under_the_new_name(self):
+        record = self._record_with_file()
+        old_name = record.file.name
+        response = self.client.post(
+            reverse("rename-document-record", args=[record.id]),
+            {"name": "Correct MV-82"},
+        )
+        self.assertEqual(response.status_code, 302)
+        record.refresh_from_db()
+        self.assertEqual(record.label, "Correct MV-82")
+        self.assertTrue(record.file.name.endswith("/Correct MV-82.pdf"), record.file.name)
+        self.assertNotEqual(record.file.name, old_name)
+        with record.file.open("rb") as saved:
+            self.assertTrue(saved.read().startswith(b"%PDF"))
+        self.assertFalse(record.file.storage.exists(old_name))
+        record.file.delete(save=False)
+
+    def test_rename_keeps_real_file_type_when_the_typed_name_has_another(self):
+        record = self._record_with_file()
+        response = self.client.post(
+            reverse("rename-document-record", args=[record.id]),
+            {"name": "Correct MV-82.docx"},
+        )
+        self.assertEqual(response.status_code, 302)
+        record.refresh_from_db()
+        self.assertEqual(record.label, "Correct MV-82.pdf")
+        self.assertTrue(record.file.name.endswith("/Correct MV-82.pdf"), record.file.name)
+        record.file.delete(save=False)
+
+    def test_rename_record_without_a_file_saves_the_label(self):
+        from core.models import SpaceDocumentRecord, SpaceDocumentType
+
+        doc_type = SpaceDocumentType.objects.create(space=self.space, organization=self.org, name="MV-82")
+        record = SpaceDocumentRecord.objects.create(
+            space=self.space, organization=self.org, document_type=doc_type, added_by=self.owner,
+        )
+        response = self.client.post(
+            reverse("rename-document-record", args=[record.id]),
+            {"name": "Desk copy"},
+        )
+        self.assertEqual(response.status_code, 302)
+        record.refresh_from_db()
+        self.assertEqual(record.label, "Desk copy")
+        self.assertFalse(record.file)
+
+    def test_rename_rejects_blank_name_and_non_managers(self):
+        record = self._record_with_file()
+        response = self.client.post(reverse("rename-document-record", args=[record.id]), {"name": "   "})
+        self.assertEqual(response.status_code, 302)
+        record.refresh_from_db()
+        self.assertEqual(record.label, "")
+        self.assertTrue(record.file.name.endswith("manifest.pdf"))
+
+        self.owner_membership.role = "agent"
+        self.owner_membership.can_manage_documents = False
+        self.owner_membership.save()
+        response = self.client.post(
+            reverse("rename-document-record", args=[record.id]),
+            {"name": "Should Not Stick"},
+        )
+        self.assertEqual(response.status_code, 403)
+        record.refresh_from_db()
+        self.assertEqual(record.label, "")
+        record.file.delete(save=False)
+
+    def test_rename_does_not_overwrite_another_file_in_the_folder(self):
+        from django.core.files.base import ContentFile
+        from core.models import SpaceDocumentRecord
+
+        first = self._record_with_file()
+        self.client.post(reverse("rename-document-record", args=[first.id]), {"name": "Shared Name"})
+        first.refresh_from_db()
+        second = SpaceDocumentRecord(
+            space=self.space, organization=self.org, document_type=self.doc_type, added_by=self.owner,
+        )
+        second.file.save("other.pdf", ContentFile(b"%PDF-other"), save=False)
+        second.save()
+        self.client.post(reverse("rename-document-record", args=[second.id]), {"name": "Shared Name"})
+        second.refresh_from_db()
+        self.assertEqual(second.label, "Shared Name 2")
+        self.assertTrue(second.file.name.endswith("/Shared Name 2.pdf"), second.file.name)
+        self.assertNotEqual(second.file.name, first.file.name)
+        with first.file.open("rb") as saved:
+            self.assertTrue(saved.read().startswith(b"%PDF-1.4"))
+        with second.file.open("rb") as saved:
+            self.assertEqual(saved.read(), b"%PDF-other")
+        first.file.delete(save=False)
+        second.file.delete(save=False)
+
 
 class MotorclubTests(TestCase):
     def setUp(self):

@@ -166,7 +166,8 @@ def serialize_document_record(record: SpaceDocumentRecord) -> dict:
     folder = record.folder.name if record.folder_id else ""
     return {
         "id": record.id,
-        "doc_name": record.record_number or record.order_number or f"DOC-{record.id}",
+        "doc_name": record.label or record.record_number or record.order_number or f"DOC-{record.id}",
+        "label": record.label or "",
         "doc_type": doc_type,
         "status": folder or "Filed",
         "file_size": f"{record.quantity} units" if record.quantity else "",

@@ -35,9 +35,12 @@
 }
 .doc-layout {
     display: grid;
-    grid-template-columns: 260px 1fr;
+    grid-template-columns: 260px minmax(0, 1fr);
     gap: 1.25rem;
     align-items: start;
+}
+.doc-main {
+    min-width: 0;
 }
 @media (max-width: 960px) {
     .doc-layout { grid-template-columns: 1fr; }
@@ -113,15 +116,17 @@
     background: var(--portal-surface);
     border: 1px solid var(--portal-border);
     border-radius: 16px;
-    overflow: hidden;
+    overflow-x: auto;
+    max-width: 100%;
 }
 .doc-table {
     width: 100%;
     border-collapse: collapse;
     font-size: 0.86rem;
+    table-layout: fixed;
 }
 .doc-table th {
-    padding: 0.85rem 1rem;
+    padding: 0.7rem 0.45rem;
     background: var(--portal-surface-muted);
     border-bottom: 1px solid var(--portal-border);
     color: var(--portal-text-muted);
@@ -130,13 +135,23 @@
     text-transform: uppercase;
     text-align: left;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 .doc-table td {
-    padding: 0.8rem 1rem;
+    padding: 0.65rem 0.45rem;
     border-bottom: 1px solid var(--portal-border);
     color: var(--portal-text-secondary);
     font-weight: 600;
     vertical-align: middle;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.doc-actions-col {
+    width: 158px;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: nowrap;
 }
 .doc-table tr:hover td { background: var(--portal-surface-muted); }
 .doc-type-chip {
@@ -196,6 +211,38 @@
     flex-shrink: 0;
 }
 .doc-icon-btn:hover { background: rgba(99, 102, 241, 0.22); }
+.doc-rename-btn {
+    border: none;
+    background: rgba(99, 102, 241, 0.12);
+    color: #4f46e5;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    padding: 0;
+}
+.doc-rename-btn:hover { background: rgba(99, 102, 241, 0.22); }
+.doc-file-link {
+    color: #4f46e5;
+    font-weight: 700;
+    text-decoration: none;
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+}
+.doc-row-actions {
+    display: flex;
+    gap: 0.35rem;
+    align-items: center;
+    justify-content: flex-end;
+}
 .doc-folder-actions {
     position: absolute;
     top: 6px;
@@ -286,7 +333,9 @@ html.portal-theme-dark .doc-crumb a { color: #a5b4fc; }
 html.portal-theme-dark .doc-type-chip { background: rgba(99, 102, 241, 0.2); color: #a5b4fc; }
 html.portal-theme-dark .doc-total-bar strong { color: #a5b4fc; }
 html.portal-theme-dark .doc-folder-card:hover { border-color: #818cf8; }
-html.portal-theme-dark .doc-icon-btn { background: rgba(129, 140, 248, 0.2); color: #a5b4fc; }
+html.portal-theme-dark .doc-icon-btn,
+html.portal-theme-dark .doc-rename-btn { background: rgba(129, 140, 248, 0.2); color: #a5b4fc; }
+html.portal-theme-dark .doc-file-link { color: #a5b4fc; }
 </style>
 
 <main class="portal-space-shell">
@@ -351,7 +400,7 @@ html.portal-theme-dark .doc-icon-btn { background: rgba(129, 140, 248, 0.2); col
         </div>
       </aside>
 
-      <section>
+      <section class="doc-main">
         <nav class="doc-crumb" aria-label="Folder path">
           <a href="{% url 'inventory-detail' card.id %}">📂 Root</a>
           {% for crumb in breadcrumbs %}
@@ -403,6 +452,18 @@ html.portal-theme-dark .doc-icon-btn { background: rgba(129, 140, 248, 0.2); col
 
         <div class="doc-table-wrap">
           <table class="doc-table">
+            <colgroup>
+              <col>
+              <col>
+              <col>
+              <col>
+              <col>
+              <col>
+              <col>
+              <col>
+              <col style="width:148px">
+              {% if can_manage_documents %}<col class="doc-actions-col">{% endif %}
+            </colgroup>
             <thead>
               <tr>
                 <th>Record #</th>
@@ -414,7 +475,7 @@ html.portal-theme-dark .doc-icon-btn { background: rgba(129, 140, 248, 0.2); col
                 <th>Agent</th>
                 <th>Created</th>
                 <th>File</th>
-                {% if can_manage_documents %}<th></th>{% endif %}
+                {% if can_manage_documents %}<th class="doc-actions-col"></th>{% endif %}
               </tr>
             </thead>
             <tbody>
@@ -430,12 +491,14 @@ html.portal-theme-dark .doc-icon-btn { background: rgba(129, 140, 248, 0.2); col
                 <td>{{ rec.created_at|date:"M j, Y" }}<br><small style="color:var(--portal-text-muted);">{{ rec.created_at|date:"g:i A" }}</small></td>
                 <td>
                   {% if rec.file %}
-                  <a href="{{ rec.file.url }}" target="_blank" rel="noopener" style="color:#4f46e5;font-weight:700;text-decoration:none;">View</a>
+                  <a href="{{ rec.file.url }}" target="_blank" rel="noopener" class="doc-file-link" title="{{ rec.display_name }}">{{ rec.display_name }}</a>
+                  {% elif rec.label %}
+                  <span class="doc-file-link" title="{{ rec.label }}">{{ rec.label }}</span>
                   {% else %}—{% endif %}
                 </td>
                 {% if can_manage_documents %}
-                <td>
-                  <div style="display:flex;gap:0.35rem;align-items:center;">
+                <td class="doc-actions-col">
+                  <div class="doc-row-actions">
                     <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:0.72rem;"
                       title="Edit record details (the attached file stays the same)"
                       data-url="{% url 'edit-document-record' rec.id %}"
@@ -452,6 +515,18 @@ html.portal-theme-dark .doc-icon-btn { background: rgba(129, 140, 248, 0.2); col
                       {% csrf_token %}
                       <button type="submit" class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:0.72rem;">Delete</button>
                     </form>
+                    <button type="button" class="doc-rename-btn"
+                      title="Rename document"
+                      aria-label="Rename {{ rec.display_name }}"
+                      data-url="{% url 'rename-document-record' rec.id %}"
+                      data-name="{{ rec.display_name }}"
+                      data-file="{% if rec.file %}1{% endif %}"
+                      onclick="openRenameRecordModal(this)">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 20h9"></path>
+                        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path>
+                      </svg>
+                    </button>
                   </div>
                 </td>
                 {% endif %}
@@ -657,6 +732,21 @@ html.portal-theme-dark .doc-icon-btn { background: rgba(129, 140, 248, 0.2); col
     </form>
   </div>
 </div>
+
+<!-- Rename Document Modal -->
+<div id="renameRecordModal" class="modal-overlay" onclick="if(event.target===this)closeModal('renameRecordModal')">
+  <div class="modal-box">
+    <h2 style="margin:0 0 0.35rem;font-weight:900;color:var(--portal-text);">Rename document</h2>
+    <p id="renameRecordNote" style="font-size:0.8rem;color:var(--portal-text-muted);margin:0 0 1.1rem;"></p>
+    <form id="renameRecordForm" method="post" action="">
+      {% csrf_token %}
+      <label class="field-label" for="renameRecordName">Document name</label>
+      <input type="text" name="name" id="renameRecordName" class="field-input" required maxlength="200" placeholder="e.g. MV-82 Smith" autocomplete="off">
+      <p style="font-size:0.8rem;color:var(--portal-text-muted);margin:0.75rem 0 1.25rem;">Saved on this record. An attached PDF or file is stored again under this name.</p>
+      <button type="submit" class="btn-submit">Save name</button>
+    </form>
+  </div>
+</div>
 {% endif %}
 
 <script>
@@ -689,6 +779,20 @@ function openEditRecordModal(btn) {
     ? 'Attached file "' + d.file.split('/').pop() + '" stays as it is — only the details below change.'
     : 'No file attached. Only the details below change.';
   openModal('editRecordModal');
+}
+function openRenameRecordModal(btn) {
+  var form = document.getElementById('renameRecordForm');
+  if (!form) return;
+  var d = btn.dataset;
+  form.action = d.url;
+  var input = document.getElementById('renameRecordName');
+  input.value = d.name || '';
+  document.getElementById('renameRecordNote').textContent = d.file
+    ? 'The attached file is saved again under this name. Its file type stays the same.'
+    : 'This name is saved as the document label on the record.';
+  openModal('renameRecordModal');
+  input.focus();
+  input.select();
 }
 function openEditTypeModal(typeId, typeName) {
   var form = document.getElementById('editTypeForm');

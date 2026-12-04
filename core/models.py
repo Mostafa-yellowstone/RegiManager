@@ -1688,6 +1688,12 @@ class SpaceDocumentRecord(models.Model):
     range_start = models.CharField(max_length=80, blank=True, default="")
     range_end = models.CharField(max_length=80, blank=True, default="")
     quantity = models.PositiveIntegerField(default=0)
+    label = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        help_text="Name shown for this document. Renaming also saves the attached file under this name.",
+    )
     file = models.FileField(upload_to="space_documents/%Y/%m/", blank=True, null=True)
     notes = models.TextField(blank=True, default="")
     added_by = models.ForeignKey(
@@ -1703,7 +1709,17 @@ class SpaceDocumentRecord(models.Model):
         ordering = ["-created_at"]
 
     def __str__(self):
-        return self.record_number or f"DOC-{self.id}"
+        return self.record_number or self.display_name or f"DOC-{self.id}"
+
+    @property
+    def display_name(self):
+        label = (self.label or "").strip()
+        if label:
+            return label
+        stored = getattr(self.file, "name", "") or ""
+        if stored:
+            return stored.rsplit("/", 1)[-1]
+        return self.record_number or ""
 
     def save(self, *args, **kwargs):
         is_new = self.pk is None

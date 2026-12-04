@@ -1,7 +1,11 @@
 """Views for the Documents space — folder-based document records."""
 
+import os
+import re
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.files.base import ContentFile
 from django.core.paginator import Paginator
 from django.db.models import Q, Sum
 from django.shortcuts import get_object_or_404, redirect
@@ -67,6 +71,82 @@ def _can_manage_documents(is_owner, membership):
     return is_owner or (membership and membership.can_manage_documents)
 
 
+_KNOWN_EXTENSIONS = {
+    ".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png", ".gif", ".webp",
+    ".xls", ".xlsx", ".txt", ".csv",
+}
+_INVALID_NAME_RE = re.compile(r'[\x00-\x1f\\/:*?"<>|#%]+')
+
+
+def clean_document_label(raw, file_ext=""):
+    """Human document name. A typed file type that doesn't match the real file is corrected."""
+    name = _INVALID_NAME_RE.sub(" ", raw or "")
+    name = re.sub(r"\s+", " ", name).strip(" .")
+    if not name:
+        return ""
+    ext = (file_ext or "").lower()
+    if ext and not ext.startswith("."):
+        ext = f".{ext}"
+    typed_ext = os.path.splitext(name)[1].lower()
+    if typed_ext in _KNOWN_EXTENSIONS:
+        stem = name[: -len(typed_ext)].strip(" .")
+        if not stem:
+            return ""
+        name = f"{stem}{ext}" if ext else stem
+    return name[:200]
+
+
+def stored_filename_for_label(label, file_ext):
+    ext = file_ext or ""
+    if ext and not ext.startswith("."):
+        ext = f".{ext}"
+    stem = label
+    if ext and stem.lower().endswith(ext.lower()):
+        stem = stem[: -len(ext)]
+    stem = stem.strip(" .") or "document"
+    return f"{stem[:120]}{ext}"
+
+
+def _rename_stored_file(file_field, basename):
+    """Move the attached file to basename in its current folder. Returns the new storage name."""
+    storage = file_field.storage
+    old_name = file_field.name
+    directory = os.path.dirname(old_name).replace("\\", "/")
+    stem, ext = os.path.splitext(basename)
+    candidate = f"{directory}/{basename}" if directory else basename
+
+    n = 2
+    while candidate != old_name and storage.exists(candidate):
+        numbered = f"{stem} {n}{ext}"
+        candidate = f"{directory}/{numbered}" if directory else numbered
+        n += 1
+        if n > 100:
+            raise OSError("Could not find a free file name.")
+    if candidate == old_name:
+        return old_name
+
+    try:
+        old_path = storage.path(old_name)
+        new_path = storage.path(candidate)
+    except (NotImplementedError, AttributeError, ValueError):
+        old_path = new_path = None
+
+    if old_path:
+        os.makedirs(os.path.dirname(new_path), exist_ok=True)
+        os.replace(old_path, new_path)
+        return candidate
+
+    file_field.open("rb")
+    try:
+        payload = file_field.read()
+    finally:
+        file_field.close()
+    saved = storage.save(candidate, ContentFile(payload))
+    if saved != old_name and storage.exists(old_name):
+        storage.delete(old_name)
+    return saved
+
+
 def _parse_quantity(value, default=0):
     try:
         return max(0, int(str(value).strip()))
@@ -118,7 +198,7 @@ def build_documents_space_context(request, card, is_owner, membership):
         records_qs = apply_text_search(
             records_qs,
             search,
-            ["record_number", "order_number", "range_start", "range_end", "document_type__name", "notes"],
+            ["record_number", "label", "order_number", "range_start", "range_end", "document_type__name", "notes"],
         )
     if type_filter.isdigit():
         records_qs = records_qs.filter(document_type_id=int(type_filter))
@@ -344,6 +424,45 @@ def edit_document_record(request, record_id):
         update_fields=["document_type", "order_number", "range_start", "range_end", "quantity", "notes"]
     )
     messages.success(request, f"Record {record.record_number} updated.")
+    return _redirect_documents(card, record.folder_id, request=request)
+
+
+@login_required
+@require_POST
+def rename_document_record(request, record_id):
+    """Save a new document name and store the attached file under that name."""
+    record = get_object_or_404(SpaceDocumentRecord, id=record_id)
+    card, is_owner, membership = _resolve_documents_access(request, card=record.space)
+    if not _can_manage_documents(is_owner, membership):
+        deny_access("You do not have permission to manage documents.")
+
+    file_ext = os.path.splitext(record.file.name)[1] if record.file and record.file.name else ""
+    label = clean_document_label(request.POST.get("name", ""), file_ext)
+    if not label:
+        messages.error(request, "Document name cannot be empty.")
+        return _redirect_documents(card, record.folder_id, request=request)
+
+    update_fields = ["label"]
+    if record.file and record.file.name and record.file.storage.exists(record.file.name):
+        basename = stored_filename_for_label(label, file_ext)
+        try:
+            new_name = _rename_stored_file(record.file, basename)
+        except OSError:
+            messages.error(request, "The file could not be renamed. The document name was not changed.")
+            return _redirect_documents(card, record.folder_id, request=request)
+        record.file.name = new_name
+        saved_basename = os.path.basename(new_name)
+        if saved_basename != basename:
+            numbered_stem, _saved_ext = os.path.splitext(saved_basename)
+            if file_ext and label.lower().endswith(file_ext.lower()):
+                label = f"{numbered_stem}{file_ext}"
+            else:
+                label = numbered_stem
+        update_fields.append("file")
+
+    record.label = label
+    record.save(update_fields=update_fields)
+    messages.success(request, f"Document renamed to “{label}”.")
     return _redirect_documents(card, record.folder_id, request=request)
 
 
