@@ -1,7 +1,7 @@
 """HQ organization foundation.
 
-Departments, human placements, and inactive AI role definitions.
-Work items, model calls, and the virtual office are not part of this module.
+Departments, human placements, inactive AI role definitions,
+and the request an owner saved with one employee.
 """
 
 from __future__ import annotations
@@ -327,3 +327,44 @@ class HqFoundationEvent(models.Model):
 
     def __str__(self):
         return f"{self.event_type} · {self.organization_id}"
+
+
+class HqAgentTurn(models.Model):
+    """One request the owner made to an AI employee, and the answer that was saved."""
+
+    class Status(models.TextChoices):
+        COMPLETED = "completed", "Completed"
+        REFUSED = "refused", "Refused"
+
+    organization = models.ForeignKey(
+        "Organization",
+        on_delete=models.CASCADE,
+        related_name="hq_agent_turns",
+    )
+    member = models.ForeignKey(
+        HqWorkforceMember,
+        on_delete=models.CASCADE,
+        related_name="turns",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="hq_agent_turns",
+    )
+    request_text = models.TextField()
+    response_text = models.TextField()
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.COMPLETED)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["organization", "created_at"], name="hq_agent_turn_org_created"),
+        ]
+        verbose_name = "HQ agent turn"
+        verbose_name_plural = "HQ agent turns"
+
+    def __str__(self):
+        return f"{self.member_id} · {self.status}"

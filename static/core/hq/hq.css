@@ -290,3 +290,97 @@
     padding: 0.1rem 0.35rem;
     width: max-content;
 }
+
+.office-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.7fr) minmax(260px, 0.8fr);
+    gap: 1rem;
+    margin: 1rem 0;
+}
+
+.office-stage-3d {
+    position: relative;
+    min-height: 640px;
+    background: #8ec8f0;
+    border-radius: 28px;
+    overflow: hidden;
+}
+
+#office-canvas {
+    width: 100%;
+    height: 640px;
+    display: block;
+    touch-action: none;
+}
+
+.office-hint,
+.office-fallback {
+    position: absolute;
+    left: 1rem;
+    bottom: 1rem;
+    margin: 0;
+    color: #14324a;
+    font-size: 0.85rem;
+    font-weight: 700;
+}
+
+.office-panel {
+    background: var(--portal-surface);
+    border: 1px solid var(--portal-border);
+    border-radius: var(--portal-radius-md);
+    padding: 1.1rem;
+}
+
+.office-panel h2 {
+    margin: 0.2rem 0 0.4rem;
+    font-size: 1.2rem;
+}
+
+.office-panel label {
+    display: block;
+    margin-top: 0.8rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.office-panel textarea {
+    width: 100%;
+    margin: 0.35rem 0 0.6rem;
+    padding: 0.6rem;
+    border: 1px solid var(--portal-border-strong);
+    border-radius: var(--portal-radius-sm);
+    font: inherit;
+    color: var(--portal-text);
+    background: var(--portal-surface);
+}
+
+.office-answer {
+    white-space: pre-wrap;
+    margin: 0.8rem 0 0;
+    padding: 0.8rem;
+    background: var(--portal-surface-muted);
+    border-radius: var(--portal-radius-sm);
+    font: inherit;
+    line-height: 1.45;
+}
+
+.office-roster {
+    border: 0;
+    background: transparent;
+    color: var(--portal-primary);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 0;
+}
+
+@media (max-width: 860px) {
+    .office-layout {
+        grid-template-columns: 1fr;
+    }
+    #office-canvas,
+    .office-stage-3d {
+        min-height: 420px;
+        height: 420px;
+    }
+}

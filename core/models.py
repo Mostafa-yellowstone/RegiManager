@@ -4118,6 +4118,7 @@ from .expense_models import Expense, ExpenseLabel, ExpenseWatchSettings  # noqa:
 from .organization_backup_models import OrganizationBackupSettings  # noqa: E402,F401
 
 from .hq_models import (  # noqa: E402,F401
+    HqAgentTurn,
     HqDepartment,
     HqDepartmentMembership,
     HqFoundationEvent,

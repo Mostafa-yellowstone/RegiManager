@@ -7,6 +7,7 @@ from django.urls import reverse
 
 from core.hq_catalog import DEPARTMENTS, ROLES
 from core.hq_models import (
+    HqAgentTurn,
     HqDepartment,
     HqDepartmentMembership,
     HqFoundationEvent,
@@ -191,7 +192,7 @@ class HqFoundationTests(TestCase):
         self.assertContains(page, "COO Agent")
         self.assertContains(page, "TLC Intake Clerk")
         self.assertContains(page, "Idle")
-        self.assertContains(page, "AI employees in the database")
+        self.assertContains(page, "Everyone seated")
         member = HqWorkforceMember.objects.get(organization=self.org, display_name="COO Agent")
         self.assertContains(page, f'data-agent-id="{member.id}"')
         self.assertContains(page, "Office")
@@ -203,3 +204,46 @@ class HqFoundationTests(TestCase):
         agent_session.save()
         denied = agent_client.get(reverse("hq-office"))
         self.assertEqual(denied.status_code, 403)
+        self.assertContains(page, "office-canvas")
+        self.assertContains(page, "three.min.js")
+
+    def test_owner_can_ask_an_agent_for_role_work(self):
+        initialize_hq(self.org, self.owner)
+        from core.models import InsuranceQuoteLead
+
+        InsuranceQuoteLead.objects.create(
+            organization=self.org,
+            client_name="Nour Ali",
+            phone="5551112222",
+            stage="new",
+        )
+        sales = HqWorkforceMember.objects.get(organization=self.org, display_name="Lead Qualification Agent")
+        client = Client()
+        client.login(username="hq_owner", password="pass")
+        session = client.session
+        session["active_org_id"] = self.org.id
+        session.save()
+        answer = client.post(reverse("hq-ask-agent", args=[sales.id]), {"message": "How does the quote pipeline look?"})
+        self.assertEqual(answer.status_code, 200)
+        body = answer.json()
+        self.assertEqual(body["status"], "completed")
+        self.assertIn("new 1", body["response"])
+        self.assertIn("Nour Ali", body["response"])
+        self.assertIn("did not email", body["response"])
+        self.assertEqual(HqAgentTurn.objects.filter(member=sales).count(), 1)
+
+        blocked = client.post(
+            reverse("hq-ask-agent", args=[sales.id]),
+            {"message": "Please bind the policy now."},
+        )
+        self.assertEqual(blocked.json()["status"], "refused")
+        self.assertIn("can't bind", blocked.json()["response"])
+
+        outsider = HqWorkforceMember.objects.get(organization=self.org, display_name="COO Agent")
+        other_client = Client()
+        other_client.login(username="hq_out", password="pass")
+        other_session = other_client.session
+        other_session["active_org_id"] = self.other.id
+        other_session.save()
+        hidden = other_client.post(reverse("hq-ask-agent", args=[outsider.id]), {"message": "Report."})
+        self.assertEqual(hidden.status_code, 404)

@@ -4,7 +4,7 @@
 {% block title %}Office · {{ organization.name }} | RegiManager{% endblock %}
 
 {% block portal_head %}
-<link rel="stylesheet" href="{% static 'core/hq/hq.css' %}?v=hq-2">
+<link rel="stylesheet" href="{% static 'core/hq/hq.css' %}?v=hq-3">
 {% endblock %}
 
 {% block portal_content %}
@@ -12,7 +12,7 @@
     <header class="hq-header">
         <p class="hq-kicker">RegiManager HQ</p>
         <h1>Office</h1>
-        <p class="hq-lead">The floor is a view of the AI employees stored for {{ organization.name }}. Each figure is a database row. Idle means no task is running.</p>
+        <p class="hq-lead">Drag to look around. Click a person and ask them to do something in their role. The answer is saved on their record. They do not email anyone or change a policy.</p>
         <p><a class="hq-button hq-button--small" href="{% url 'hq-home' %}">Organization</a></p>
     </header>
 
@@ -27,65 +27,65 @@
     {% if not agents %}
     <section class="hq-card">
         <h2>No AI employees yet</h2>
-        <p>Create the divisions first, then seat one employee for every role. They stay idle.</p>
+        <p>Create the divisions first. That seats one idle employee for every role.</p>
         <form method="post" action="{% url 'hq-initialize' %}">
             {% csrf_token %}
             <button type="submit" class="hq-button">Create divisions and seat employees</button>
         </form>
     </section>
     {% else %}
-    <p class="office-status">{% if ai_paused %}AI execution is paused. Everyone on the floor is idle.{% else %}AI execution is allowed, but this office still only shows stored employees.{% endif %}</p>
-
-    <div class="office-sky" aria-hidden="false">
-        <div class="office-stage">
-            <div class="office-floor">
-                <div class="office-glass">Meeting room</div>
-                <div class="office-kitchen">
-                    <span></span><span></span><span></span>
-                </div>
-                <div class="office-plant office-plant--a"></div>
-                <div class="office-plant office-plant--b"></div>
-                {% for department in departments %}
-                <a class="office-desk" style="left: {{ department.slot_x }}%; top: {{ department.slot_y }}%;" href="#division-{{ department.code }}">
-                    <span class="office-desk__top"></span>
-                    <span class="office-figures">
-                        {% for agent in department.agents|slice:":4" %}
-                        <span class="office-person" title="{{ agent.display_name }}"></span>
-                        {% endfor %}
-                    </span>
-                    <span class="office-desk__label">{{ department.code }} · {{ department.agents|length }}</span>
-                </a>
-                {% endfor %}
-            </div>
+    {{ office_pods|json_script:"office-pods" }}
+    <div class="office-layout">
+        <div class="office-stage-3d">
+            <canvas id="office-canvas" aria-label="Three dimensional office"></canvas>
+            <p id="office-fallback" class="office-fallback" hidden>This browser could not start the 3D view. The people are listed below.</p>
+            <p class="office-hint">Drag to orbit. Scroll to zoom. Click a person.</p>
         </div>
+        <aside class="office-panel" id="office-panel">
+            <p class="hq-kicker">Employee</p>
+            <h2 id="office-agent-name">Select someone on the floor</h2>
+            <p id="office-agent-role" class="hq-muted">Their desk is tied to a database row.</p>
+            <form id="office-ask" hidden>
+                {% csrf_token %}
+                <label for="office-message">Ask them</label>
+                <textarea id="office-message" name="message" rows="4" maxlength="2000" placeholder="Count the open files, or draft an internal note."></textarea>
+                <button type="submit" class="hq-button" id="office-send">Ask</button>
+            </form>
+            <pre id="office-answer" class="office-answer" hidden></pre>
+        </aside>
     </div>
 
     <section class="hq-card">
-        <h2>AI employees in the database</h2>
-        <p class="hq-muted">{{ agents|length }} rows in HQ workforce members. They are not logins and they are not running.</p>
-        {% if user.is_staff %}
-        <p><a href="{% url 'admin:core_hqworkforcemember_changelist' %}">Open these rows in Django admin</a></p>
+        <h2>Recent requests</h2>
+        {% if turns %}
+        <ul class="hq-people">
+            {% for turn in turns %}
+            <li><strong>{{ turn.member.display_name }}</strong> · {{ turn.get_status_display }} · {{ turn.request_text|truncatechars:80 }}</li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="hq-muted">No one has been asked yet.</p>
         {% endif %}
+    </section>
+
+    <section class="hq-card">
+        <h2>Everyone seated</h2>
         {% for department in departments %}
         <h3 id="division-{{ department.code }}">{{ department.code }}. {{ department.name }}</h3>
         <ul class="hq-people">
             {% for agent in department.agents %}
             <li data-agent-id="{{ agent.id }}">
-                <strong>{{ agent.display_name }}</strong>
-                · record {{ agent.id }}
-                · {{ agent.role.autonomy }}
-                · Idle
+                <button type="button" class="office-roster" data-pick="{{ agent.id }}">{{ agent.display_name }}</button>
+                · record {{ agent.id }} · Idle
             </li>
             {% empty %}
-            <li class="hq-muted">No employee seated in this division.</li>
+            <li class="hq-muted">No employee in this division.</li>
             {% endfor %}
         </ul>
         {% endfor %}
-        <form method="post" action="{% url 'hq-seat-agents' %}">
-            {% csrf_token %}
-            <button type="submit" class="hq-button hq-button--small">Seat any missing employees</button>
-        </form>
     </section>
+    <script src="{% static 'core/vendor/three.min.js' %}?v=r160"></script>
+    <script src="{% static 'core/hq/office.js' %}?v=hq-3"></script>
     {% endif %}
 </main>
 {% endblock %}

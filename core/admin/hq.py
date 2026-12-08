@@ -1,6 +1,7 @@
 from django.contrib import admin
 
 from ..hq_models import (
+    HqAgentTurn,
     HqDepartment,
     HqDepartmentMembership,
     HqFoundationEvent,
@@ -48,6 +49,20 @@ class HqWorkforceMemberAdmin(HqValidatedAdmin):
     list_display = ("display_name", "kind", "department", "role", "is_active", "organization", "id")
     list_filter = ("organization", "kind", "is_active", "department")
     search_fields = ("display_name", "role__title", "department__name")
+
+
+@admin.register(HqAgentTurn)
+class HqAgentTurnAdmin(admin.ModelAdmin):
+    list_display = ("member", "status", "actor", "created_at", "organization")
+    list_filter = ("status", "organization")
+    search_fields = ("request_text", "response_text", "member__display_name")
+    readonly_fields = ("organization", "member", "actor", "request_text", "response_text", "status", "created_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(HqFoundationEvent)

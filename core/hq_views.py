@@ -1,4 +1,4 @@
-"""Owner page for the HQ organization. No work queue and no AI execution."""
+"""Owner pages for the HQ organization and the office floor."""
 
 from __future__ import annotations
 
@@ -6,10 +6,19 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db.models import Count
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
 
-from .hq_models import HqDepartment, HqDepartmentMembership, HqOfficeSettings, HqWorkforceMember, HqWorkforceRole
+from .hq_models import (
+    HqAgentTurn,
+    HqDepartment,
+    HqDepartmentMembership,
+    HqWorkforceMember,
+    HqWorkforceRole,
+)
+from .hq_runtime import ask_agent
 from .hq_permissions import hq_organization_for
 from .hq_services import (
     add_department_member,
@@ -173,23 +182,23 @@ def hq_set_active(request, department_id):
     return redirect("hq-home")
 
 
-# Desk positions on the office floor, matching the open-plan layout.
-OFFICE_SLOTS = {
-    "A": (18, 16),
-    "B": (38, 18),
-    "C": (58, 14),
-    "D": (76, 20),
-    "E": (16, 40),
-    "F": (36, 42),
-    "G": (56, 40),
-    "H": (76, 44),
-    "I": (18, 64),
-    "J": (40, 66),
-    "K": (62, 68),
-    "L": (22, 84),
-    "M": (42, 86),
-    "N": (62, 84),
-    "O": (80, 78),
+# World positions for each division pod on the 3D floor.
+OFFICE_PODS = {
+    "A": (-12, -6),
+    "B": (-4, -6),
+    "C": (4, -6),
+    "D": (12, -6),
+    "E": (-12, 1),
+    "F": (-4, 1),
+    "G": (4, 1),
+    "H": (12, 1),
+    "I": (-12, 8),
+    "J": (-4, 8),
+    "K": (4, 8),
+    "L": (12, 8),
+    "M": (-6, 14),
+    "N": (2, 14),
+    "O": (10, 14),
 }
 
 
@@ -206,12 +215,35 @@ def hq_office(request):
     for agent in agents:
         by_department.setdefault(agent.department_id, []).append(agent)
     departments = []
+    pods = []
     for department in HqDepartment.objects.filter(organization=organization).order_by("display_order", "code"):
-        slot = OFFICE_SLOTS.get(department.code, (50, 50))
-        department.slot_x, department.slot_y = slot
-        department.agents = by_department.get(department.id, [])
+        seated = by_department.get(department.id, [])
+        department.agents = seated
         departments.append(department)
-    settings = HqOfficeSettings.objects.filter(organization=organization).first()
+        x, z = OFFICE_PODS.get(department.code, (0, 0))
+        pods.append(
+            {
+                "code": department.code,
+                "name": department.name,
+                "x": x,
+                "z": z,
+                "agents": [
+                    {
+                        "id": agent.id,
+                        "name": agent.display_name,
+                        "role": agent.role.title if agent.role_id else "",
+                        "responsibility": agent.role.responsibility if agent.role_id else "",
+                        "ask_url": reverse("hq-ask-agent", args=[agent.id]),
+                    }
+                    for agent in seated
+                ],
+            }
+        )
+    turns = list(
+        HqAgentTurn.objects.filter(organization=organization)
+        .select_related("member")
+        .order_by("-created_at")[:8]
+    )
     return render(
         request,
         "core/hq/office.html",
@@ -219,6 +251,31 @@ def hq_office(request):
             "organization": organization,
             "departments": departments,
             "agents": agents,
-            "ai_paused": True if settings is None else settings.ai_paused,
+            "turns": turns,
+            "office_pods": pods,
         },
+    )
+
+
+@login_required
+@require_POST
+def hq_ask_agent(request, member_id):
+    organization = _organization_or_deny(request)
+    member = get_object_or_404(
+        HqWorkforceMember.objects.select_related("department", "role"),
+        id=member_id,
+        organization=organization,
+        kind=HqWorkforceMember.Kind.AI,
+    )
+    message = (request.POST.get("message") or "").strip()
+    if not message:
+        return JsonResponse({"error": "Tell this employee what you need."}, status=400)
+    turn = ask_agent(member, request.user, message)
+    return JsonResponse(
+        {
+            "turn_id": turn.id,
+            "status": turn.status,
+            "name": member.display_name,
+            "response": turn.response_text,
+        }
     )
