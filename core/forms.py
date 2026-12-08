@@ -780,12 +780,22 @@ class ClientIntakeForm(forms.ModelForm):
         self.fields["body_type"].widget.choices = [("", "Select body style...")] + list(Vehicle.BODY_TYPES)
         self.fields["fuel_type"].widget.choices = list(Vehicle.FUEL_TYPES)
 
-        always_required = ["vin", "phone_number", "source"]
+        self.document_mode = bool(self.data.get("document_intake") == "1") if self.data else False
+        always_required = ["vin", "source"] if self.document_mode else ["vin", "phone_number", "source"]
         for field_name, field in self.fields.items():
             field.required = False
         for field_name in always_required:
             if field_name in self.fields:
                 self.fields[field_name].required = True
+        if self.document_mode:
+            self.fields["phone_number"].required = False
+            self.fields["dob"].required = True
+            self.fields["driver_license_image"].required = True
+            self.fields["title_image"].required = True
+            self.fields["dob"].error_messages["required"] = "Date of birth must be read from the driver license."
+            self.fields["vin"].error_messages["required"] = "VIN must be read from the title."
+            self.fields["driver_license_image"].error_messages["required"] = "Upload the driver license."
+            self.fields["title_image"].error_messages["required"] = "Upload the title."
         # Personal/business required fields are validated in clean() so hidden inputs
         # never block submit with "not focusable" browser errors.
 
@@ -800,6 +810,8 @@ class ClientIntakeForm(forms.ModelForm):
     def clean_source(self):
         raw = (self.data.get("source") if hasattr(self, "data") else None) or self.cleaned_data.get("source") or ""
         source = norm_source(raw)
+        if not source and self.data.get("document_intake") == "1":
+            return "walk_in"
         if not source:
             raise forms.ValidationError("Please select how you heard about us.")
         valid = {key for key, _ in self.SOURCE_CHOICES}
@@ -871,12 +883,26 @@ class ClientIntakeForm(forms.ModelForm):
             cleaned_data["last_name"] = business_name or "Business"
             cleaned_data["gender"] = None
         else:
+            document_mode = self.data.get("document_intake") == "1"
             if not (cleaned_data.get("first_name") or "").strip():
-                self.add_error("first_name", "First name is required.")
+                self.add_error(
+                    "first_name",
+                    "Name must be read from the driver license." if document_mode else "First name is required.",
+                )
             if not (cleaned_data.get("last_name") or "").strip():
-                self.add_error("last_name", "Last name is required.")
+                self.add_error(
+                    "last_name",
+                    "Name must be read from the driver license." if document_mode else "Last name is required.",
+                )
             if not cleaned_data.get("gender"):
-                self.add_error("gender", "Gender is required.")
+                self.add_error(
+                    "gender",
+                    "Gender must be read from the driver license." if document_mode else "Gender is required.",
+                )
+            if document_mode and not cleaned_data.get("dob"):
+                self.add_error("dob", "Date of birth must be read from the driver license.")
+            if document_mode and not (cleaned_data.get("vin") or "").strip():
+                self.add_error("vin", "VIN must be read from the title.")
             cleaned_data["business_name"] = ""
             cleaned_data["business_ein"] = ""
 
@@ -938,6 +964,36 @@ class ClientIntakeForm(forms.ModelForm):
         if upload.size > max_bytes:
             raise forms.ValidationError("Insurance ID card must be 50 MB or smaller.")
         return upload
+
+    def _clean_identity_photo(self, upload, label):
+        if not upload:
+            return upload
+        name = (upload.name or "").lower()
+        allowed_ext = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif")
+        allowed_types = {
+            "image/jpeg",
+            "image/jpg",
+            "image/png",
+            "image/webp",
+            "image/gif",
+            "image/heic",
+            "image/heif",
+            "image/pjpeg",
+        }
+        if not name.endswith(allowed_ext):
+            raise forms.ValidationError(f"{label} must be a photo (JPG, PNG, or WEBP).")
+        content_type = (getattr(upload, "content_type", "") or "").lower()
+        if content_type and content_type not in allowed_types:
+            raise forms.ValidationError(f"{label} must be a photo (JPG, PNG, or WEBP).")
+        if upload.size > 12 * 1024 * 1024:
+            raise forms.ValidationError(f"{label} must be 12 MB or smaller.")
+        return upload
+
+    def clean_driver_license_image(self):
+        return self._clean_identity_photo(self.cleaned_data.get("driver_license_image"), "Driver license")
+
+    def clean_title_image(self):
+        return self._clean_identity_photo(self.cleaned_data.get("title_image"), "Title")
 
     def apply_partner_and_note_to_instance(self, intake, post_data):
         """Copy non-model-bound partner fields onto the intake record."""

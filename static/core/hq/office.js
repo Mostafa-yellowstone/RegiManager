@@ -1961,19 +1961,17 @@
         speak("Working on it");
         fetch(target.ask_url, {
             method: "POST",
-            headers: { "X-CSRFToken": token, "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({ message: spoken })
+            headers: {
+                "X-CSRFToken": token,
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Offline-Replay": "1"
+            },
+            body: new URLSearchParams({ message: spoken }),
+            cache: "no-store"
         }).then(function (response) {
             return response.json().then(function (body) {
                 if (mine !== askSerial) return;
-                if (body && body.queued) {
-                    answer.textContent = "That question needs a live answer, so it was not saved offline. Ask again.";
-                    askingId = null;
-                    showWork(findPersonGroup(target.id), "");
-                    doneTalking();
-                    return;
-                }
-                var text = body.response || body.error || "No answer was saved.";
+                var text = (body && (body.response || body.error)) || "The office did not answer.";
                 answer.textContent = text;
                 askingId = null;
                 showWork(findPersonGroup(target.id), "");

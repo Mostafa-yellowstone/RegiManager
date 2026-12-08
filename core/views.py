@@ -43,6 +43,7 @@ from .constants import (
     MAX_SERVICE_EXPORT_ROWS,
     REFERRAL_PROFILE_PAGE_SIZE,
 )
+from .intake_documents import apply_license_identity, extract_title_vin
 from .ocr_service import check_ocr_auth as _check_ocr_auth, perform_ocr as _perform_ocr
 from .policies import safe_redirect_target, redirect_back
 from .ratelimit import rate_limit
@@ -5310,6 +5311,8 @@ def ocr_dl_ajax(request):
             if dob_match:
                 parts = dob_match.group(1).split('/')
                 data['dob'] = f"{parts[2]}-{parts[0]}-{parts[1]}"
+
+        data = apply_license_identity(data, text)
         
         if not data:
             data = {"status_msg": "Text extracted but could not be parsed automatically. Please fill manually.", "raw_text": text[:100]}
@@ -5346,11 +5349,8 @@ def ocr_vehicle_title_ajax(request):
         return JsonResponse({"status": "error", "message": "Missing scan data or image."}, status=400)
 
     # 1. VIN (17 chars) - Handle OCR misreading 1 as L
-    vin_match = re.search(r"\b([1A-HJ-NPR-Z0-9]{17}|[L][A-HJ-NPR-Z0-9]{16})\b", raw)
-    if vin_match:
-        vin = vin_match.group(1)
-        if vin.startswith('L'): # Common OCR error for NY titles
-             vin = '1' + vin[1:]
+    vin = extract_title_vin(raw)
+    if vin:
         data["vin"] = vin
 
     # 2. Year (4 digits)

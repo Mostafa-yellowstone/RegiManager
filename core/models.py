@@ -1488,6 +1488,18 @@ class ClientIntake(models.Model):
         null=True,
         help_text="Insurance ID card (PDF only).",
     )
+    driver_license_image = models.FileField(
+        upload_to="intake_docs/license/",
+        blank=True,
+        null=True,
+        help_text="Driver license photo used to read name, date of birth, and gender.",
+    )
+    title_image = models.FileField(
+        upload_to="intake_docs/title/",
+        blank=True,
+        null=True,
+        help_text="Title photo used to read the VIN.",
+    )
 
     requested_services = models.JSONField(default=list, blank=True)
 

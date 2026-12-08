@@ -29,6 +29,21 @@ from .intake_fee_estimates import (
 from .ratelimit import client_ip, consume_rate_limit
 
 
+def _save_intake_file_as_document(intake_file, vehicle, document_type):
+    if not intake_file:
+        return
+    import os
+
+    intake_file.open("rb")
+    try:
+        file_bytes = intake_file.read()
+    finally:
+        intake_file.close()
+    filename = os.path.basename(intake_file.name)
+    document = ServiceDocument(vehicle=vehicle, document_type=document_type)
+    document.file.save(filename, ContentFile(file_bytes), save=True)
+
+
 def _check_intake_post_rate(request):
     import sys
 
@@ -83,6 +98,8 @@ def public_intake_portal(request, portal_token=None):
                         intake = form.save(commit=False)
                         intake.organization = organization
                         intake.requested_services = request.POST.getlist("services")
+                        if request.POST.get("document_intake") == "1" and not intake.requested_services:
+                            intake.requested_services = ["New Registration & Title"]
                         form.apply_partner_and_note_to_instance(intake, request.POST)
                         form.apply_fee_estimates_to_instance(intake)
                         intake.save()
@@ -233,20 +250,9 @@ def approve_intake(request, intake_id):
             defaults=vehicle_defaults_from_intake(intake),
         )
 
-        if intake.insurance_id_card:
-            import os
-
-            intake.insurance_id_card.open("rb")
-            try:
-                file_bytes = intake.insurance_id_card.read()
-            finally:
-                intake.insurance_id_card.close()
-            filename = os.path.basename(intake.insurance_id_card.name)
-            doc = ServiceDocument(
-                vehicle=vehicle,
-                document_type="insurance_id",
-            )
-            doc.file.save(filename, ContentFile(file_bytes), save=True)
+        _save_intake_file_as_document(intake.insurance_id_card, vehicle, "insurance_id")
+        _save_intake_file_as_document(intake.driver_license_image, vehicle, "driver_license")
+        _save_intake_file_as_document(intake.title_image, vehicle, "title")
 
     messages.success(
         request,

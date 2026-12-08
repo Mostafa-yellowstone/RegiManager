@@ -96,31 +96,59 @@ def ask_agent(member, actor, message: str) -> HqAgentTurn:
 
 
 def _recent_dialogue(member, actor, limit: int = 10) -> str:
-    """This employee's own memory of the conversation with this person."""
+    """The topic of this conversation, so a follow-up does not start from scratch."""
     turns = list(
         HqAgentTurn.objects.filter(member=member, actor=actor).order_by("-created_at")[:limit]
     )
-    lines = []
+    questions = []
     for turn in reversed(turns):
         question = " ".join((turn.request_text or "").split())[:400]
-        if not question:
+        if question:
+            questions.append(question)
+    topic = _topic_line(questions)
+    return f"Topic: {topic}" if topic else ""
+
+
+def _topic_line(questions) -> str:
+    """Keep the subject the person is on: side, company, year, and what they asked about."""
+    side = company = year = subject = anchor = ""
+    subjects = (
+        ("net profit", r"net profit"),
+        ("commission statements", r"commission statement"),
+        ("commission", r"commission"),
+        ("premium", r"premium"),
+        ("expenses", r"expenses"),
+        ("payments", r"payments?"),
+    )
+    for question in questions:
+        text = " ".join((question or "").split())
+        low = text.lower()
+        if not low:
             continue
-        lines.append(f"User: {question}")
-        answer = _memory_answer(turn.response_text)
-        if answer:
-            lines.append(f"You: {answer}")
-    return "\n".join(lines)
-
-
-def _memory_answer(response: str) -> str:
-    """Keep the figures and the reply, not the repeated office dump."""
-    text = response or ""
-    for marker in ("From this office", "\nI'm "):
-        at = text.find(marker)
-        if at > 0:
-            text = text[:at]
-    text = " ".join(text.split())
-    return text[:700]
+        year_match = re.search(r"\b(20\d{2})\b", text)
+        if year_match:
+            year = year_match.group(1)
+        if re.search(r"\binsurance\b", low):
+            side = "Insurance"
+        elif re.search(r"\b(dmv|psb)\b", low):
+            side = "DMV"
+        for label, pattern in subjects:
+            if re.search(pattern, low):
+                subject = label
+        named = re.search(r"\b(progressive|national general|nyaip)\b", low)
+        if named:
+            company = named.group(1).title() if named.group(1) != "nyaip" else "NYAIP"
+        words = low.split()
+        follow_up = len(words) < 5 and bool(
+            re.search(r"\b(that|this|same|it|those|again|do|check|what)\b", low)
+        )
+        if not follow_up:
+            anchor = text[:180]
+    parts = [part for part in (side, company, f"calendar year {year}" if year else "", subject) if part]
+    topic = ", ".join(parts)
+    if anchor and anchor.lower() not in topic.lower():
+        topic = f"{topic}. {anchor}" if topic else anchor
+    return topic.strip(" .")
 
 
 def _counts_only(facts: str) -> str:

@@ -81,10 +81,10 @@ def advise(member, message: str, desk_counts: str, office_rows: str = "", histor
     finance = code == "K"
     system = (
         f"You are {title} at a New York insurance office. Job: {responsibility} "
-        "You are already in a conversation with this person. The earlier turns are your memory with them only. "
-        "Carry forward the year, the company, Insurance or DMV, and the figures you already gave. "
-        "Do not ask them to repeat those. Answer the new question as the next turn. "
-        "If they say 'that', 'same', 'last one', or 'what about', it refers to the last turn. "
+        "You are already in a conversation with this person. Your only memory is the topic line. "
+        "When they say that, same, do it, check it, or what about, they mean this topic. "
+        "Do not ask them to repeat the year, the company, or Insurance versus DMV. "
+        "Answer the new question as the next step on that topic. "
         + (
             "If a line starts with Net profit, say that amount exactly and do not add the numbers yourself. "
             if finance
