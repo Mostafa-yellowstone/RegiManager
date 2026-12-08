@@ -1203,22 +1203,24 @@
         }
 
         if (pod.code === "N") {
-            // Center of the Markets glass room: one row of 3, and the three carriers directly behind them.
+            // Same 3-across grid as the other departments, centered in the Markets room.
+            // Three in front, three directly behind, anyone left centered on the next row.
+            var seated = staff.slice(0, 3).concat(carriers, staff.slice(3));
+            var count = seated.length;
+            var cols = Math.min(3, count);
+            var colPitch = 1.72;
+            var rowPitch = 1.95;
             var centerX = 6.4;
-            var pitchX = 2.15;
-            var frontZ = 9.35;
-            var backZ = 12.0;
-            var front = staff.slice(0, 3);
-            front.forEach(function (agent, index) {
-                var sx = centerX + (index - (front.length - 1) / 2) * pitchX;
-                placePerson(agent, sx, frontZ, index);
-            });
-            carriers.forEach(function (agent, index) {
-                var sx = centerX + (index - (Math.max(carriers.length, 1) - 1) / 2) * pitchX;
-                placePerson(agent, sx, backZ, index + front.length);
-            });
-            staff.slice(3).forEach(function (agent, index) {
-                placePerson(agent, centerX - pitchX * 2, frontZ, index + front.length + carriers.length);
+            var centerZ = 10.55;
+            seated.forEach(function (agent, index) {
+                var row = Math.floor(index / cols);
+                var rowStart = row * cols;
+                var inThisRow = Math.min(cols, count - rowStart);
+                var column = index - rowStart;
+                var sx = centerX + (column - (inThisRow - 1) / 2) * colPitch;
+                var rowCount = Math.ceil(count / cols);
+                var sz = centerZ + (row - (rowCount - 1) / 2) * rowPitch;
+                placePerson(agent, sx, sz, index);
             });
             return;
         }

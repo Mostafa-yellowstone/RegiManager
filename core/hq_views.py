@@ -249,7 +249,7 @@ def hq_office(request):
                         "role": agent.role.title if agent.role_id else "",
                         "responsibility": agent.role.responsibility if agent.role_id else "",
                         "rate": getattr(agent, "rate_label", ""),
-                        "carrier": role_code.startswith("carrier_rate_"),
+                        "carrier": bool(agent.role_id and agent.role.code.startswith("carrier_rate_")),
                         "ask_url": reverse("hq-ask-agent", args=[agent.id]),
                     }
                     for agent in seated
