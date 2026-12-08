@@ -18,6 +18,7 @@ from .hq_models import (
     HqWorkforceMember,
     HqWorkforceRole,
 )
+from .hq_desk import newest_quote, refresh_newest_quote
 from .hq_runtime import ask_agent
 from .hq_permissions import hq_organization_for
 from .hq_services import (
@@ -207,6 +208,8 @@ OFFICE_PODS = {
 @require_http_methods(["GET"])
 def hq_office(request):
     organization = _organization_or_deny(request)
+    initialize_hq(organization, request.user)
+    quote = refresh_newest_quote(organization) or newest_quote(organization)
     agents = list(
         HqWorkforceMember.objects.filter(organization=organization, kind=HqWorkforceMember.Kind.AI)
         .select_related("department", "role")
@@ -254,6 +257,8 @@ def hq_office(request):
             "agents": agents,
             "turns": turns,
             "office_pods": pods,
+            "newest_quote": quote["lead"] if quote else None,
+            "newest_quote_job": quote["job"] if quote else None,
         },
     )
 

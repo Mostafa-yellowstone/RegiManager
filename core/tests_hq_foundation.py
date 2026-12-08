@@ -180,6 +180,23 @@ class HqFoundationTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(HqDepartment.objects.count(), 0)
 
+    def test_office_seats_every_role_in_its_division(self):
+        owner_client = Client()
+        owner_client.login(username="hq_owner", password="pass")
+        session = owner_client.session
+        session["active_org_id"] = self.org.id
+        session.save()
+        page = owner_client.get(reverse("hq-office"))
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(
+            HqWorkforceMember.objects.filter(organization=self.org, kind=HqWorkforceMember.Kind.AI).count(),
+            72,
+        )
+        quote_role = HqWorkforceRole.objects.get(organization=self.org, code="personal_auto_quote_preparation_agent")
+        self.assertEqual(quote_role.department.code, "E")
+        self.assertContains(page, "Personal Auto Quote Preparation Agent")
+        self.assertContains(page, "E. Personal Lines")
+
     def test_office_lists_database_agents_and_hides_them_from_agents(self):
         initialize_hq(self.org, self.owner)
         owner_client = Client()

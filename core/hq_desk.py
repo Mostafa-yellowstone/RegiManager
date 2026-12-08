@@ -29,6 +29,48 @@ def _office_counts(organization) -> str:
     return f"{divisions} active divisions. {people} AI employees are seated. No customer list is included in this briefing."
 
 
+def newest_quote(organization):
+    """The most recently added quote lead, plus its latest runner job if one exists."""
+    from .models import InsuranceQuoteLead
+    from .quote_engine_models import QuoteEngineJob
+
+    lead = (
+        InsuranceQuoteLead.objects.filter(organization=organization)
+        .order_by("-created_at", "-id")
+        .first()
+    )
+    if lead is None:
+        return None
+    job = QuoteEngineJob.objects.filter(lead=lead).order_by("-created_at", "-id").first()
+    return {"lead": lead, "job": job}
+
+
+def refresh_newest_quote(organization):
+    """Keep the newest added quote as the working file the office reads."""
+    found = newest_quote(organization)
+    if not found:
+        return None
+    lead = found["lead"]
+    lead.save(update_fields=["updated_at"])
+    return found
+
+
+def _newest_quote_sentence(organization) -> str:
+    found = newest_quote(organization)
+    if not found:
+        return ""
+    lead = found["lead"]
+    line = (
+        f" Newest quote on file: {lead.client_name}, stage {lead.stage}, "
+        f"type {lead.insurance_type or 'unspecified'}."
+    )
+    job = found["job"]
+    if job:
+        carrier = f" on {job.carrier_key}" if job.carrier_key else ""
+        line += f" Latest runner job is {job.status}{carrier}."
+    return line
+
+
 def _sales(organization) -> str:
     from .models import InsuranceQuoteLead
 
@@ -43,12 +85,12 @@ def _sales(organization) -> str:
     parts = [f"{row['stage'] or 'unset'} {row['total']}" for row in rows]
     newest = list(
         InsuranceQuoteLead.objects.filter(organization=organization)
-        .order_by("-id")
+        .order_by("-created_at", "-id")
         .values_list("client_name", "stage")[:5]
     )
     names = ", ".join(f"{name} ({stage})" for name, stage in newest if name)
     extra = f" Newest files: {names}." if names else ""
-    return "Quote pipeline by stage: " + "; ".join(parts) + "." + extra
+    return "Quote pipeline by stage: " + "; ".join(parts) + "." + extra + _newest_quote_sentence(organization)
 
 
 def _marketing(organization) -> str:
@@ -77,6 +119,7 @@ def _policies(organization) -> str:
     return (
         f"Policies stored: {total}. Stage quote {quotes}. Stage bound {bound}. "
         "I can describe the file. I do not change the stage."
+        + _newest_quote_sentence(organization)
     )
 
 
@@ -147,7 +190,11 @@ def _markets(organization) -> str:
 
     companies = _count(InsuranceCompany.objects.filter(organization=organization))
     pending = _count(InsuranceQuoteOption.objects.filter(lead__organization=organization, decision="pending"))
-    return f"Carriers on file: {companies}. Quote options still pending: {pending}. I do not open a carrier login."
+    return (
+        f"Carriers on file: {companies}. Quote options still pending: {pending}. "
+        "I do not open a carrier login."
+        + _newest_quote_sentence(organization)
+    )
 
 
 def _technology(organization) -> str:

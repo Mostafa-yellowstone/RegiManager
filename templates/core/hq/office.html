@@ -18,7 +18,10 @@
                 <span class="office-live-pill"><span class="office-live-dot" aria-hidden="true"></span>{{ agents|length }} seated</span>
                 {% endif %}
             </div>
-            <p class="hq-lead">Drag to orbit, right-drag to pan, scroll to zoom. Click any seated employee to ask them in writing or call them by voice.</p>
+            <p class="hq-lead">Every role sits in its division. Ask one in writing or by voice. Each one reads this office and, when AI is on, public web steps for its job. None of them bind, pay, or send mail.</p>
+            {% if newest_quote %}
+            <p class="hq-lead">Newest quote: <strong>{{ newest_quote.client_name }}</strong> · {{ newest_quote.get_stage_display }}{% if newest_quote_job %} · runner {{ newest_quote_job.get_status_display }}{% endif %} · <a href="{% url 'quote-engine-lead' newest_quote.id %}">Open quote engine</a></p>
+            {% endif %}
         </div>
         <div class="office-header__actions">
             <a class="hq-button hq-button--small" href="{% url 'hq-home' %}">Organization</a>

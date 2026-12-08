@@ -336,6 +336,7 @@ MEDIA_ROOT = BASE_DIR / "media"
 
 LOGIN_URL = "login"
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+HQ_AI_ENABLED = os.getenv("HQ_AI_ENABLED", "True").strip().lower() in {"1", "true", "yes"}
 GEMINI_MODELS = os.getenv("GEMINI_MODELS", "gemini-3.8-flash,gemini-flash-latest")
 GEMINI_GROUNDING = os.getenv("GEMINI_GROUNDING", "False").lower() in {"1", "true", "yes"}
 ASSISTANT_DAILY_LIMIT = int(os.getenv("ASSISTANT_DAILY_LIMIT", "1000"))

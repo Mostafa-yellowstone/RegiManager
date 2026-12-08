@@ -6,6 +6,7 @@ It does not send mail, bind a policy, or move money.
 
 from __future__ import annotations
 
+from .hq_ai import advise
 from .hq_desk import desk_brief
 from .hq_models import HqAgentTurn
 
@@ -51,10 +52,21 @@ def ask_agent(member, actor, message: str) -> HqAgentTurn:
         status = HqAgentTurn.Status.REFUSED
     else:
         facts = desk_brief(member.organization, code)
+        counts = _counts_only(facts)
+        advice = ""
+        try:
+            advice = advise(member, text, counts)
+        except Exception:
+            advice = ""
+        prepared = (
+            f"For your request — {text}\n{advice}\n"
+            if advice
+            else f"For your request — {text}\n"
+        )
         response = (
-            f"I'm {title}. {responsibility}\n\n"
+            f"I'm {title} in {member.department.name}. {responsibility}\n\n"
             f"From this office, right now:\n{facts}\n\n"
-            f"For your request — {text}\n"
+            f"{prepared}"
             "I prepared this as an internal note. I did not email anyone, "
             "change a policy stage, or move money."
         )
@@ -67,6 +79,21 @@ def ask_agent(member, actor, message: str) -> HqAgentTurn:
         response_text=response,
         status=status,
     )
+
+
+def _counts_only(facts: str) -> str:
+    """Drop customer names before a prompt leaves the server."""
+    kept = []
+    for line in (facts or "").splitlines():
+        if "Newest files:" in line or "Newest quote on file:" in line:
+            continue
+        kept.append(line)
+    text = " ".join(kept)
+    if "Newest files:" in text:
+        text = text.split("Newest files:")[0].strip()
+    if "Newest quote on file:" in text:
+        text = text.split("Newest quote on file:")[0].strip()
+    return text or "No office counts."
 
 
 def _blocked_action(text: str) -> str:

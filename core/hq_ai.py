@@ -1,0 +1,105 @@
+"""Role advice for one HQ employee.
+
+Uses the same Gemini models as the public assistant, with Google Search so the
+role can check public process (DMV, TLC, carrier pages) without logging in.
+Office records stay in the local desk brief. This call gets counts and the
+request only — no phone, license, VIN, or password.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+
+import requests
+from django.conf import settings
+
+logger = logging.getLogger(__name__)
+
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+FOCUS = {
+    "A": "executive operations, queue health, and what the owner should look at next",
+    "B": "sales qualification and the next honest step on the newest quote",
+    "C": "marketing drafts and public campaign ideas that a person still has to publish",
+    "D": "intake completeness and which department should take the file",
+    "E": "personal auto, home, and renters file prep using public NY coverage rules",
+    "F": "commercial submission checklists and comparing quote options already stored",
+    "G": "TLC intake, documents, installments, and renewals using public TLC rules",
+    "H": "DMV and PSB service prep using public NY DMV steps",
+    "I": "policy field checks, endorsement type, and certificate drafts",
+    "J": "renewal and retention notes a person will send later",
+    "K": "payment, commission, and expense review without clearing or paying anything",
+    "L": "recruiting, onboarding, and training lists without creating a login",
+    "M": "missing documents and license dates, not a legal opinion",
+    "N": "public carrier information and submission status already on the file",
+    "O": "automation and data-quality checks, not server changes",
+}
+
+
+def hq_ai_enabled() -> bool:
+    if "test" in sys.argv:
+        return False
+    flag = str(getattr(settings, "HQ_AI_ENABLED", True)).strip().lower()
+    if flag in {"0", "false", "no"}:
+        return False
+    return bool(getattr(settings, "GEMINI_API_KEY", ""))
+
+
+def advise(member, message: str, desk_counts: str) -> str:
+    """Return model text, or '' when the model is off or does not answer."""
+    if not hq_ai_enabled():
+        return ""
+    role = member.role
+    title = role.title if role else member.display_name
+    responsibility = role.responsibility if role else ""
+    code = member.department.code if member.department_id else ""
+    department = member.department.name if member.department_id else "Office"
+    focus = FOCUS.get(code, "the work of this role")
+    system = (
+        f"You are {title} in the {department} division of a New York insurance and DMV office. "
+        f"Your job: {responsibility} Focus on {focus}. "
+        "Use Google Search for public steps and official pages. "
+        "Use only the office counts below for this company's files. "
+        "Do not invent a customer, a premium, or a carrier login. "
+        "Do not bind, cancel, issue, pay, refund, or send a message. "
+        "Give the next steps a person in this role should take. Keep it under 180 words."
+    )
+    user = f"Office counts:\n{desk_counts}\n\nRequest:\n{message}"
+    body = {
+        "system_instruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": user[:4000]}]}],
+        "tools": [{"google_search": {}}],
+        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 700},
+    }
+    headers = {"x-goog-api-key": settings.GEMINI_API_KEY, "Content-Type": "application/json"}
+    models = [
+        part.strip()
+        for part in str(getattr(settings, "GEMINI_MODELS", "gemini-flash-latest")).split(",")
+        if part.strip()
+    ]
+    for model in models:
+        try:
+            response = requests.post(
+                GEMINI_URL.format(model=model),
+                headers=headers,
+                data=json.dumps(body),
+                timeout=25,
+            )
+        except requests.RequestException:
+            logger.warning("HQ advice request to %s failed", model)
+            continue
+        if response.status_code != 200:
+            logger.warning("HQ advice model %s returned HTTP %s", model, response.status_code)
+            continue
+        try:
+            payload = response.json()
+        except ValueError:
+            continue
+        for candidate in payload.get("candidates") or []:
+            parts = (candidate.get("content") or {}).get("parts") or []
+            text = "".join(part.get("text", "") for part in parts if not part.get("thought")).strip()
+            if text:
+                return text
+    return ""
