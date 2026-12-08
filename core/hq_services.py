@@ -129,17 +129,43 @@ def seat_division_agents(organization, actor):
     return _seat_roles(organization, actor)
 
 
+# The markets floor starts with these three carriers. Other companies stay in the
+# company list and do not get a seated agent yet.
+STARTER_CARRIERS = (
+    ("progressive", "Progressive"),
+    ("national general", "National General"),
+    ("nyaip", "NYAIP"),
+)
+
+
+def starter_carrier_key(name):
+    folded = " ".join((name or "").casefold().split())
+    for key, _label in STARTER_CARRIERS:
+        if key in folded:
+            return key
+    return ""
+
+
 @transaction.atomic
 def seat_company_rate_agents(organization, actor):
-    """One AI insurance agent per company. They only read a rate already filed on the newest quote."""
+    """Seat Progressive, National General, and NYAIP. Each reads a rate already filed on the newest quote."""
     from .models import InsuranceCompany
 
     department = HqDepartment.objects.filter(organization=organization, code="N").first()
     if department is None:
         return 0
     created = 0
+    chosen = {}
     companies = InsuranceCompany.objects.filter(organization=organization).order_by("name", "id")
-    for index, company in enumerate(companies, start=1):
+    for company in companies:
+        key = starter_carrier_key(company.name)
+        if key and key not in chosen:
+            chosen[key] = company
+    kept_role_ids = []
+    for index, (key, _label) in enumerate(STARTER_CARRIERS, start=1):
+        company = chosen.get(key)
+        if company is None:
+            continue
         code = f"carrier_rate_{company.id}"
         title = f"{company.name} Insurance Agent"
         responsibility = (
@@ -157,18 +183,12 @@ def seat_company_rate_agents(organization, actor):
                 "display_order": 200 + index,
             },
         )
-        role_updates = []
-        if role.department_id != department.id:
-            role.department = department
-            role_updates.append("department")
-        if role.title != title:
-            role.title = title
-            role_updates.append("title")
-        if role.responsibility != responsibility:
-            role.responsibility = responsibility
-            role_updates.append("responsibility")
-        if role_updates:
-            role.save(update_fields=[*role_updates])
+        role.department = department
+        role.title = title
+        role.responsibility = responsibility
+        role.is_active = True
+        role.display_order = 200 + index
+        role.save(update_fields=["department", "title", "responsibility", "is_active", "display_order"])
         member, was_created = HqWorkforceMember.objects.get_or_create(
             organization=organization,
             role=role,
@@ -181,11 +201,22 @@ def seat_company_rate_agents(organization, actor):
         )
         if was_created:
             created += 1
-        elif member.display_name != title or member.department_id != department.id:
+        elif (
+            member.display_name != title
+            or member.department_id != department.id
+            or not member.is_active
+        ):
             member.display_name = title
             member.department = department
             member.is_active = True
             member.save(update_fields=["display_name", "department", "is_active"])
+        kept_role_ids.append(role.id)
+    stale_roles = HqWorkforceRole.objects.filter(
+        organization=organization,
+        code__startswith="carrier_rate_",
+    ).exclude(id__in=kept_role_ids)
+    HqWorkforceMember.objects.filter(organization=organization, role__in=stale_roles).update(is_active=False)
+    stale_roles.update(is_active=False)
     if created:
         _event(organization, actor, "carrier_agents_seated", {"agents_created": created})
     return created

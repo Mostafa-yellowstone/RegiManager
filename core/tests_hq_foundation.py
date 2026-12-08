@@ -306,3 +306,47 @@ class HqFoundationTests(TestCase):
         self.assertIn("6 months", body)
         self.assertIn("Nour Ali", body)
         self.assertIn("do not log into the carrier", body.lower())
+
+    def test_only_three_starter_carriers_stay_seated(self):
+        from core.hq_services import seat_company_rate_agents
+        from core.models import InsuranceCompany
+
+        initialize_hq(self.org, self.owner)
+        InsuranceCompany.objects.create(organization=self.org, name="Progressive")
+        InsuranceCompany.objects.create(organization=self.org, name="National General")
+        InsuranceCompany.objects.create(organization=self.org, name="NYAIP")
+        extra = InsuranceCompany.objects.create(organization=self.org, name="Geico")
+        department = HqDepartment.objects.get(organization=self.org, code="N")
+        stale_role = HqWorkforceRole.objects.create(
+            organization=self.org,
+            department=department,
+            code=f"carrier_rate_{extra.id}",
+            title="Geico Insurance Agent",
+            autonomy=HqWorkforceRole.Autonomy.SUPERVISED,
+            responsibility="Old carrier seat.",
+            is_active=True,
+            display_order=250,
+        )
+        HqWorkforceMember.objects.create(
+            organization=self.org,
+            kind=HqWorkforceMember.Kind.AI,
+            department=department,
+            role=stale_role,
+            display_name="Geico Insurance Agent",
+            is_active=True,
+        )
+        created = seat_company_rate_agents(self.org, self.owner)
+        self.assertEqual(created, 3)
+        active = set(
+            HqWorkforceMember.objects.filter(
+                organization=self.org,
+                role__code__startswith="carrier_rate_",
+                is_active=True,
+            ).values_list("display_name", flat=True)
+        )
+        self.assertEqual(
+            active,
+            {"Progressive Insurance Agent", "National General Insurance Agent", "NYAIP Insurance Agent"},
+        )
+        stale_role.refresh_from_db()
+        self.assertFalse(stale_role.is_active)

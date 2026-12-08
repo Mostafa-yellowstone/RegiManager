@@ -1123,6 +1123,31 @@
         return personRoot;
     }
 
+    function addCarrierPlate(x, z, name) {
+        var label = String(name || "").replace(/\s+insurance agent$/i, "").slice(0, 22);
+        var canvas = document.createElement("canvas");
+        canvas.width = 512;
+        canvas.height = 128;
+        var ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(0, 0, 512, 128);
+        ctx.fillStyle = "#38bdf8";
+        ctx.fillRect(0, 0, 512, 8);
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "700 52px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 256, 70);
+        var tex = new THREE.CanvasTexture(canvas);
+        if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+        var plate = new THREE.Mesh(
+            new THREE.BoxGeometry(0.52, 0.13, 0.02),
+            mat(0xffffff, 0.4, { map: tex })
+        );
+        plate.position.set(x, GROUND + 0.86, z - 0.28);
+        scene.add(plate);
+    }
+
     // ── Pod Signage & Employee Seating ─────────────────────────────
     var podSigns = [];
     pods.forEach(function (pod) {
@@ -1160,7 +1185,36 @@
         scene.add(sprite);
         podSigns.push(sprite);
 
-        pod.agents.forEach(function (agent, index) {
+        var carriers = [];
+        var staff = [];
+        pod.agents.forEach(function (agent) {
+            if (agent.carrier) carriers.push(agent);
+            else staff.push(agent);
+        });
+
+        function placePerson(agent, sx, sz, index) {
+            var seed = index * 7 + pod.code.charCodeAt(0) * 13 + agent.id;
+            agent.podCode = pod.code;
+            agent.podName = pod.name;
+            var person = seatPerson(sx, sz, agent, seed, index === 0);
+            person.userData.podCode = pod.code;
+            person.userData.podName = pod.name;
+            if (agent.carrier) addCarrierPlate(sx, sz, agent.name);
+        }
+
+        if (pod.code === "N") {
+            staff.forEach(function (agent, index) {
+                var sx = pod.x + (index - (staff.length - 1) / 2) * 1.72;
+                placePerson(agent, sx, pod.z - 1.15, index);
+            });
+            carriers.forEach(function (agent, index) {
+                var sx = pod.x + (index - (carriers.length - 1) / 2) * 2.35;
+                placePerson(agent, sx, pod.z + 2.05, index + staff.length);
+            });
+            return;
+        }
+
+        staff.concat(carriers).forEach(function (agent, index) {
             var count = pod.agents.length;
             var cols = Math.min(3, count);
             var column = index % 3;
@@ -1170,12 +1224,7 @@
             var rowCount = Math.ceil(count / 3);
             var sx = pod.x + (column - (cols - 1) / 2) * colPitch;
             var sz = pod.z + (row - (rowCount - 1) / 2) * rowPitch + 0.25;
-            var seed = index * 7 + pod.code.charCodeAt(0) * 13 + agent.id;
-            agent.podCode = pod.code;
-            agent.podName = pod.name;
-            var p = seatPerson(sx, sz, agent, seed, index === 0);
-            p.userData.podCode = pod.code;
-            p.userData.podName = pod.name;
+            placePerson(agent, sx, sz, index);
         });
     });
 
@@ -1439,25 +1488,84 @@
         window.speechSynthesis.addEventListener("voiceschanged", pickEnglishVoice);
     }
 
-    function speak(text, then) {
-        speaking = true;
-        if (recognition && onCall) {
-            try { recognition.stop(); } catch (error) { /* already stopped */ }
+    var speakSerial = 0;
+    var lastSpoken = "";
+    var micHoldUntil = 0;
+    var lastHeard = "";
+    var lastHeardAt = 0;
+    var phase = "idle";
+    var micTimer = null;
+
+    function normalizeSpeech(text) {
+        return String(text || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+    }
+
+    function isEcho(text) {
+        var heard = normalizeSpeech(text);
+        var spoken = normalizeSpeech(lastSpoken);
+        if (!heard || !spoken) return false;
+        if (spoken.indexOf(heard) !== -1 || heard.indexOf(spoken) !== -1) return true;
+        var spokenSet = {};
+        spoken.split(" ").forEach(function (word) { if (word) spokenSet[word] = 1; });
+        var words = heard.split(" ").filter(Boolean);
+        var hits = 0;
+        words.forEach(function (word) { if (spokenSet[word]) hits += 1; });
+        return words.length > 0 && hits / words.length >= 0.6;
+    }
+
+    function mentioned(text, word) {
+        if (word.indexOf(" ") !== -1 || word.indexOf("-") !== -1) return text.indexOf(word) !== -1;
+        return new RegExp("\\b" + word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i").test(text);
+    }
+
+    function stopMic() {
+        if (micTimer) {
+            clearTimeout(micTimer);
+            micTimer = null;
         }
+        if (!recognition) return;
+        try { recognition.stop(); } catch (error) { /* already stopped */ }
+    }
+
+    function armMic() {
+        if (!onCall || phase !== "listen" || !recognition || micTimer) return;
+        var wait = Math.max(0, micHoldUntil - Date.now());
+        micTimer = setTimeout(function () {
+            micTimer = null;
+            if (!onCall || phase !== "listen") return;
+            try { recognition.start(); } catch (error) { /* already listening */ }
+        }, wait + 80);
+    }
+
+    function doneTalking() {
+        speaking = false;
+        micHoldUntil = Date.now() + 1400;
+        phase = onCall ? "listen" : "idle";
+        armMic();
+    }
+
+    function speak(text) {
+        speakSerial += 1;
+        var serial = speakSerial;
+        lastSpoken = String(text || "").replace(/\s+/g, " ").slice(0, 420);
+        speaking = true;
+        phase = "talk";
+        stopMic();
         if (!window.speechSynthesis) {
-            speaking = false;
-            if (then) then();
+            doneTalking();
             return;
         }
         window.speechSynthesis.cancel();
-        var utter = new SpeechSynthesisUtterance(String(text || "").replace(/\s+/g, " ").slice(0, 550));
+        var utter = new SpeechSynthesisUtterance(lastSpoken);
         utter.lang = "en-US";
         if (englishVoice) utter.voice = englishVoice;
         utter.rate = 1;
-        utter.onend = function () {
-            speaking = false;
-            if (then) then();
+        var finish = function () {
+            if (serial !== speakSerial) return;
+            doneTalking();
         };
+        utter.onend = finish;
+        utter.onerror = finish;
         window.speechSynthesis.speak(utter);
     }
 
@@ -1496,19 +1604,36 @@
         { code: "A", words: ["report", "owner", "overview"] }
     ];
 
+    function findCarrier(said) {
+        var hints = [
+            { re: /\bprogressive\b/, name: "progressive" },
+            { re: /\bnational general\b|\bnational\b/, name: "national general" },
+            { re: /\bnyaip\b|\baip\b/, name: "nyaip" }
+        ];
+        var peopleAgents = everyAgent();
+        for (var i = 0; i < hints.length; i++) {
+            if (!hints[i].re.test(said)) continue;
+            for (var j = 0; j < peopleAgents.length; j++) {
+                if (String(peopleAgents[j].name || "").toLowerCase().indexOf(hints[i].name) !== -1) {
+                    return peopleAgents[j];
+                }
+            }
+        }
+        return null;
+    }
+
     function routeAgent(text) {
         var said = String(text || "").toLowerCase();
         var peopleAgents = everyAgent();
+        var carrier = findCarrier(said);
+        if (carrier) return carrier;
         var named = null;
-        var generic = { agent: 1, insurance: 1, clerk: 1, personal: 1, quote: 1, the: 1, and: 1, for: 1 };
+        var generic = { agent: 1, insurance: 1, clerk: 1, personal: 1, quote: 1, the: 1, and: 1, for: 1, general: 1 };
         peopleAgents.forEach(function (agent) {
             var name = String(agent.name || "").toLowerCase();
-            if (name.length > 3 && said.indexOf(name) !== -1) {
-                named = agent;
-                return;
-            }
+            if (name.length > 3 && said.indexOf(name) !== -1) named = agent;
             name.split(/\s+/).forEach(function (part) {
-                if (part.length > 3 && !generic[part] && said.indexOf(part) !== -1) named = agent;
+                if (part.length > 3 && !generic[part] && mentioned(said, part)) named = agent;
             });
         });
         if (named) return named;
@@ -1517,7 +1642,7 @@
         DEPT_WORDS.forEach(function (row) {
             var score = 0;
             row.words.forEach(function (word) {
-                if (said.indexOf(word) !== -1) score += word.length;
+                if (mentioned(said, word)) score += word.length;
             });
             if (score > deptScore) {
                 deptScore = score;
@@ -1543,23 +1668,19 @@
         return best;
     }
 
-    function listenAgain() {
-        if (!onCall || !recognition) return;
-        try { recognition.start(); } catch (error) { /* already listening */ }
-    }
-
     function openVoiceChannel() {
         if (!recognition || onCall) return;
         onCall = true;
+        phase = "listen";
         if (talk) {
             talk.setAttribute("aria-pressed", "true");
             talk.textContent = "End voice channel";
         }
         if (voiceNote) {
             voiceNote.hidden = false;
-            voiceNote.textContent = "Voice channel is open with the CEO. Just speak.";
+            voiceNote.textContent = "Voice channel is open. Speak in English.";
         }
-        listenAgain();
+        armMic();
     }
 
     if (talk && (window.SpeechRecognition || window.webkitSpeechRecognition)) {
@@ -1568,7 +1689,17 @@
         recognition.lang = "en-US";
         recognition.interimResults = false;
         recognition.onresult = function (event) {
-            var said = event.results[0][0].transcript;
+            if (phase !== "listen") return;
+            var result = event.results[event.results.length - 1];
+            if (!result || !result.isFinal) return;
+            var said = String(result[0].transcript || "").trim();
+            if (!said || isEcho(said) || Date.now() < micHoldUntil) return;
+            var now = Date.now();
+            if (said.toLowerCase() === lastHeard && now - lastHeardAt < 8000) return;
+            lastHeard = said.toLowerCase();
+            lastHeardAt = now;
+            phase = "busy";
+            stopMic();
             message.value = said;
             speakReply = true;
             if (voiceNote) {
@@ -1591,14 +1722,20 @@
             }
         };
         recognition.onend = function () {
-            if (onCall && !speakReply) listenAgain();
+            if (phase === "listen") {
+                micHoldUntil = Math.max(micHoldUntil, Date.now() + 400);
+                armMic();
+            }
         };
         talk.addEventListener("click", function () {
             if (onCall) {
                 onCall = false;
+                phase = "idle";
+                speakSerial += 1;
+                speaking = false;
+                stopMic();
                 talk.setAttribute("aria-pressed", "false");
                 talk.textContent = "Voice channel";
-                try { recognition.stop(); } catch (error) { /* already stopped */ }
                 if (window.speechSynthesis) window.speechSynthesis.cancel();
                 if (voiceNote) voiceNote.textContent = "Voice channel closed.";
                 return;
@@ -1630,17 +1767,23 @@
     form.addEventListener("submit", function (event) {
         event.preventDefault();
         var spoken = message.value.trim();
-        if (!spoken || askingId) return;
+        if (!spoken || askingId) {
+            if (!askingId && phase === "busy") {
+                phase = onCall ? "listen" : "idle";
+                armMic();
+            }
+            return;
+        }
         var fromCeo = !selected || selected.ceo;
         var target = routeAgent(spoken);
         var voice = speakReply;
         speakReply = false;
         if (!target || !target.ask_url) {
             answer.hidden = false;
-            answer.textContent = "CEO: Tell me the service. A quote, a rate, TLC, DMV, finance, or the person's name.";
-            showWork(ceoPerson, "Waiting for the service");
-            if (voice) speak("Tell me which service you need.", listenAgain);
-            else listenAgain();
+            answer.textContent = "CEO: Say who you want. Progressive, National General, NYAIP, a quote, TLC, or DMV.";
+            showWork(ceoPerson, "Waiting for a name");
+            phase = onCall ? "listen" : "idle";
+            armMic();
             return;
         }
         var handoff = fromCeo || (selected && selected.id !== target.id);
@@ -1654,7 +1797,6 @@
         askingId = target.id;
         answer.hidden = false;
         answer.textContent = target.name + " is working from the records…";
-        if (voice && handoff) speak("I'll take you to " + target.name + ".");
         fetch(target.ask_url, {
             method: "POST",
             headers: { "X-CSRFToken": token, "Content-Type": "application/x-www-form-urlencoded" },
@@ -1668,15 +1810,15 @@
                 showWork(worker, text.replace(/\s+/g, " ").slice(0, 42));
                 showWork(ceoPerson, "");
                 setTimeout(function () { showWork(worker, ""); }, 9000);
-                if (voice) speak(text, listenAgain);
-                else listenAgain();
+                if (voice) speak(target.name + ". " + text);
+                else doneTalking();
             });
         }).catch(function () {
             answer.textContent = "The request did not reach the office.";
             askingId = null;
             showWork(findPersonGroup(target.id), "");
             showWork(ceoPerson, "");
-            listenAgain();
+            doneTalking();
         });
     });
 

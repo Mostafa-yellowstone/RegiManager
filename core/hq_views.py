@@ -213,7 +213,11 @@ def hq_office(request):
     seat_company_rate_agents(organization, request.user)
     quote = refresh_newest_quote(organization) or newest_quote(organization)
     agents = list(
-        HqWorkforceMember.objects.filter(organization=organization, kind=HqWorkforceMember.Kind.AI)
+        HqWorkforceMember.objects.filter(
+            organization=organization,
+            kind=HqWorkforceMember.Kind.AI,
+            is_active=True,
+        )
         .select_related("department", "role")
         .order_by("department__display_order", "role__display_order", "id")
     )
@@ -245,6 +249,7 @@ def hq_office(request):
                         "role": agent.role.title if agent.role_id else "",
                         "responsibility": agent.role.responsibility if agent.role_id else "",
                         "rate": getattr(agent, "rate_label", ""),
+                        "carrier": role_code.startswith("carrier_rate_"),
                         "ask_url": reverse("hq-ask-agent", args=[agent.id]),
                     }
                     for agent in seated
