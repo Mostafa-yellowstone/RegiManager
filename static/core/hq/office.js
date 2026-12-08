@@ -1616,6 +1616,16 @@
         window.speechSynthesis.speak(utter);
     }
 
+    function spokenAnswer(text) {
+        var chunk = String(text || "");
+        var engineAt = chunk.indexOf("Open-source engine");
+        if (engineAt >= 0) chunk = chunk.slice(engineAt);
+        var tail = chunk.indexOf("I did not email");
+        if (tail > 0) chunk = chunk.slice(0, tail);
+        chunk = chunk.replace(/\s+/g, " ").trim();
+        return chunk.slice(0, 360) || "Working on it";
+    }
+
     function speak(text, onDone) {
         speechQueue.push({ text: text, onDone: onDone || null });
         if (phase !== "talk") phase = "talk";
@@ -1880,14 +1890,22 @@
         selectAgent(target, true);
         if (handoff) {
             walkCeoToward(findPersonGroup(target.id));
-            showWork(ceoPerson, "Taking you to " + target.name);
-            speak("Taking you to " + target.name + ".");
+            showWork(ceoPerson, "");
+            showWork(findPersonGroup(target.id), "Yes boss!");
+            answer.hidden = false;
+            answer.textContent = "Yes boss!";
+            message.value = "";
+            var greetedId = target.id;
+            speak("Yes boss!", function () {
+                showWork(findPersonGroup(greetedId), "");
+            });
+            return;
         }
-        showWork(findPersonGroup(target.id), "Working on your request");
+        showWork(findPersonGroup(target.id), "Working on it");
         var token = form.querySelector("[name=csrfmiddlewaretoken]").value;
         askingId = target.id;
         answer.hidden = false;
-        answer.textContent = target.name + " is working from the records…";
+        answer.textContent = "Working on it";
         fetch(target.ask_url, {
             method: "POST",
             headers: { "X-CSRFToken": token, "Content-Type": "application/x-www-form-urlencoded" },
@@ -1897,11 +1915,8 @@
                 var text = body.response || body.error || "No answer was saved.";
                 answer.textContent = text;
                 askingId = null;
-                var worker = findPersonGroup(target.id);
-                showWork(worker, text.replace(/\s+/g, " ").slice(0, 42));
-                showWork(ceoPerson, "");
-                setTimeout(function () { showWork(worker, ""); }, 9000);
-                speak(target.name + ". " + text);
+                showWork(findPersonGroup(target.id), "");
+                speak(spokenAnswer(text));
             });
         }).catch(function () {
             answer.textContent = "The request did not reach the office.";

@@ -6,9 +6,13 @@ It does not send mail, bind a policy, or move money.
 
 from __future__ import annotations
 
+import logging
+
 from .hq_ai import advise
 from .hq_desk import desk_brief
 from .hq_models import HqAgentTurn
+
+logger = logging.getLogger(__name__)
 
 _BLOCKED = (
     ("bind the", "bind a policy"),
@@ -57,21 +61,22 @@ def ask_agent(member, actor, message: str) -> HqAgentTurn:
         advice = ""
         try:
             advice = advise(member, text, counts)
-        except Exception:
-            advice = ""
+        except Exception as exc:
+            logger.exception("HQ agent %s could not ask the engine", member.id)
+            advice = f"Open-source engine did not answer: {exc.__class__.__name__}."
         spoken, action = _split_action(advice)
         filed = _file_office_task(member, actor, action) if action else None
         prepared = (
-            f"For your request — {text}\n{spoken}\n"
+            f"{spoken}\n"
             if spoken
-            else f"For your request — {text}\n"
+            else "Open-source engine did not answer. The counts below are from the office records.\n"
         )
         action_line = f"I opened office task #{filed.id}: {filed.title}.\n" if filed else ""
         response = (
-            f"I'm {title} in {member.department.name}. {responsibility}\n\n"
-            f"From this office, right now:\n{facts}\n\n"
             f"{prepared}"
             f"{action_line}"
+            f"I'm {title} in {member.department.name}. {responsibility}\n\n"
+            f"From this office, right now:\n{facts}\n\n"
             "I did not email anyone, change a policy stage, or move money."
         )
         status = HqAgentTurn.Status.COMPLETED

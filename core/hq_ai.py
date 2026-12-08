@@ -39,15 +39,21 @@ FOCUS = {
 }
 
 
-# Open-source engines. Clerical desks stay on the fast model. Judgment desks
-# use the larger model and fall back to HQ_OLLAMA_MODEL when it is not pulled.
+# Open-source engines. Every desk uses HQ_OLLAMA_MODEL (qwen2.5:7b).
+# Set HQ_OLLAMA_JUDGMENT_MODEL only if a larger model should answer those desks.
 _JUDGMENT = {"A", "F", "I", "K", "M", "O"}
 
 
 def engine_for(department_code: str) -> str:
+    """Use the fast model unless a judgment model is configured.
+
+    qwen2.5:14b on this server's CPU does not finish before the request gives
+    up, so the office looks like the AI never answered.
+    """
     default = str(getattr(settings, "HQ_OLLAMA_MODEL", "qwen2.5:7b") or "qwen2.5:7b")
-    if department_code in _JUDGMENT and default.endswith(":7b"):
-        return default.replace(":7b", ":14b")
+    judgment = str(getattr(settings, "HQ_OLLAMA_JUDGMENT_MODEL", "") or "").strip()
+    if department_code in _JUDGMENT and judgment:
+        return judgment
     return default
 
 
@@ -64,64 +70,87 @@ def hq_ai_enabled() -> bool:
 
 
 def advise(member, message: str, desk_counts: str) -> str:
-    """Return model text, or '' when the model is off or does not answer."""
+    """Return model text, or a short reason when the model does not answer."""
     if not hq_ai_enabled():
         return ""
     role = member.role
     title = role.title if role else member.display_name
-    responsibility = role.responsibility if role else ""
+    responsibility = (role.responsibility if role else "")[:400]
     code = member.department.code if member.department_id else ""
-    department = member.department.name if member.department_id else "Office"
-    autonomy = role.autonomy if role else "supervised"
-    focus = FOCUS.get(code, "the work of this role")
     model = engine_for(code)
     system = (
-        f"You are {title}, the specialist for this desk in the {department} division "
-        f"of a New York insurance and DMV office. Your job: {responsibility} "
-        f"Focus on {focus}. Autonomy: {autonomy}. "
-        "Use only the office counts below for this company's files. "
-        "Do not invent a customer, a premium, or a login. "
-        "Do the job inside RegiManager. When the request needs a next step, end with one line exactly: "
-        "ACTION: task | short title | what the office should do. "
-        "Do not bind, cancel, issue, pay, refund, send a message, or log into a website. "
-        "Carrier quoting stays on the quote runner. Keep it under 180 words."
+        f"You are {title} at a New York insurance office. Job: {responsibility} "
+        "Use only the counts in the request. Do not invent a customer, a premium, or a login. "
+        "Do not bind, pay, email, or log into a website. "
+        "If the office should take a next step, end with one line exactly: "
+        "ACTION: task | short title | what to do. "
+        "Answer in 3 short sentences."
     )
-    user = f"Office counts:\n{desk_counts}\n\nRequest:\n{message}"
+    user = f"Counts:\n{(desk_counts or 'No office counts.')[:1200]}\n\nRequest:\n{message[:800]}"
     provider = str(getattr(settings, "HQ_AI_PROVIDER", "ollama")).strip().lower()
     if provider != "gemini":
-        text = _ollama(model, system, user)
+        text, err = _ollama(model, system, user)
         if not text and model != settings.HQ_OLLAMA_MODEL:
-            text = _ollama(settings.HQ_OLLAMA_MODEL, system, user)
+            text, err = _ollama(settings.HQ_OLLAMA_MODEL, system, user)
             model = settings.HQ_OLLAMA_MODEL
         if text:
             return f"Open-source engine {model}.\n{text}"
-    return _gemini(system, user)
+        fallback = _gemini(system, user)
+        if fallback:
+            return fallback
+        return f"Open-source engine did not answer: {err or 'no text'}."
+    fallback = _gemini(system, user)
+    return fallback or "Open-source engine did not answer: Gemini returned nothing."
 
 
-def _ollama(model: str, system: str, user: str) -> str:
+def _ollama(model: str, system: str, user: str) -> tuple[str, str]:
     url = f"{settings.HQ_OLLAMA_URL}/api/chat"
     body = {
         "model": model,
         "stream": False,
         "messages": [
             {"role": "system", "content": system},
-            {"role": "user", "content": user[:4000]},
+            {"role": "user", "content": user},
         ],
-        "options": {"temperature": 0.2},
+        "options": {"temperature": 0.2, "num_predict": 80, "num_ctx": 1024},
+        "keep_alive": "30m",
     }
     try:
-        response = requests.post(url, json=body, timeout=(2, 25))
-    except requests.RequestException:
-        logger.warning("HQ open-source engine %s did not answer", model)
-        return ""
+        response = requests.post(
+            url,
+            json=body,
+            timeout=(3, 90),
+            proxies={"http": None, "https": None},
+        )
+    except requests.Timeout:
+        logger.warning("HQ open-source engine %s timed out", model)
+        return "", f"{model} timed out before it finished"
+    except requests.ConnectionError:
+        logger.warning("HQ open-source engine %s is unreachable", model)
+        return "", "Ollama is not reachable at " + str(settings.HQ_OLLAMA_URL)
+    except requests.RequestException as exc:
+        logger.warning("HQ open-source engine %s failed: %s", model, exc)
+        return "", exc.__class__.__name__
     if response.status_code != 200:
         logger.warning("HQ open-source engine %s returned HTTP %s", model, response.status_code)
-        return ""
+        detail = ""
+        try:
+            detail = str((response.json() or {}).get("error") or "")[:180]
+        except ValueError:
+            detail = ""
+        reason = f"HTTP {response.status_code}"
+        if detail:
+            reason = f"{reason} {detail}"
+        return "", reason
     try:
         payload = response.json()
     except ValueError:
-        return ""
-    return str((payload.get("message") or {}).get("content") or "").strip()
+        return "", "Ollama sent a response that was not JSON"
+    message = payload.get("message") or {}
+    text = str(message.get("content") or payload.get("response") or "").strip()
+    if not text:
+        return "", "Ollama returned an empty answer"
+    return text, ""
 
 
 def _gemini(system: str, user: str) -> str:
