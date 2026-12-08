@@ -208,7 +208,8 @@ class HqFoundationTests(TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "COO Agent")
         self.assertContains(page, "TLC Intake Clerk")
-        self.assertContains(page, "Idle")
+        self.assertContains(page, "CEO")
+        self.assertContains(page, "Voice channel")
         self.assertContains(page, "Everyone seated")
         member = HqWorkforceMember.objects.get(organization=self.org, display_name="COO Agent")
         self.assertContains(page, f'data-agent-id="{member.id}"')
@@ -224,7 +225,7 @@ class HqFoundationTests(TestCase):
         self.assertContains(page, "office-canvas")
         self.assertContains(page, "three.min.js")
         self.assertContains(page, "Full screen")
-        self.assertContains(page, "Call by voice")
+        self.assertContains(page, "Voice channel")
 
     def test_owner_can_ask_an_agent_for_role_work(self):
         initialize_hq(self.org, self.owner)

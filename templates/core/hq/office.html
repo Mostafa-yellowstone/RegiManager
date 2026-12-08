@@ -18,7 +18,7 @@
                 <span class="office-live-pill"><span class="office-live-dot" aria-hidden="true"></span>{{ agents|length }} seated</span>
                 {% endif %}
             </div>
-            <p class="hq-lead">Every role sits in its division. Ask one in writing or by voice. Each one reads this office and, when AI is on, public web steps for its job. None of them bind, pay, or send mail.</p>
+            <p class="hq-lead">The CEO stands in the middle. Speak on the open voice channel and they walk you to the person who handles that service. A note above someone means they are working.</p>
             {% if newest_quote %}
             <p class="hq-lead">Newest quote: <strong>{{ newest_quote.client_name }}</strong> · {{ newest_quote.get_stage_display }}{% if newest_quote_job %} · runner {{ newest_quote_job.get_status_display }}{% endif %} · <a href="{% url 'quote-engine-lead' newest_quote.id %}">Open quote engine</a></p>
             {% endif %}
@@ -69,20 +69,20 @@
             </div>
             <canvas id="office-canvas" aria-label="Three dimensional office"></canvas>
             <p id="office-fallback" class="office-fallback" hidden>This browser could not start the 3D view. The people are listed below.</p>
-            <p class="office-hint">Drag to orbit · Right-drag to pan · Scroll to zoom · Click a person</p>
+            <p class="office-hint">Click once to open the voice channel. It stays open. Speak to the CEO.</p>
         </div>
         <aside class="office-panel" id="office-panel">
-            <p class="hq-kicker">Employee</p>
-            <h2 id="office-agent-name">Select someone on the floor</h2>
-            <p id="office-agent-role" class="hq-muted">Click any seated employee in 3D or from the roster below.</p>
+            <p class="hq-kicker">Now speaking with</p>
+            <h2 id="office-agent-name">CEO</h2>
+            <p id="office-agent-role" class="hq-muted">Standing in the middle. Say the service you want and they will take you there.</p>
             <div id="office-agent-meta" class="office-agent-meta" hidden></div>
-            <form id="office-ask" hidden>
+            <form id="office-ask">
                 {% csrf_token %}
                 <label for="office-message">Ask them</label>
-                <textarea id="office-message" name="message" rows="4" maxlength="2000" placeholder="Count the open files, or draft an internal note."></textarea>
+                <textarea id="office-message" name="message" rows="4" maxlength="2000" placeholder="Say the service in English: a quote, a rate, TLC, DMV, or a person's name."></textarea>
                 <div class="office-actions">
                     <button type="submit" class="hq-button" id="office-send">Ask</button>
-                    <button type="button" class="hq-button hq-button--quiet" id="office-talk" aria-pressed="false">Call by voice</button>
+                    <button type="button" class="hq-button hq-button--quiet" id="office-talk" aria-pressed="false">Voice channel</button>
                 </div>
                 <p id="office-voice" class="hq-muted" hidden></p>
             </form>
@@ -114,7 +114,7 @@
                         {% for agent in department.agents %}
                         <li data-agent-id="{{ agent.id }}">
                             <button type="button" class="office-roster" data-pick="{{ agent.id }}">{{ agent.display_name }}</button>
-                            · record {{ agent.id }}{% if agent.rate_label %} · {{ agent.rate_label }}{% else %} · Idle{% endif %}
+                            {% if agent.rate_label %}<span class="office-roster-note">{{ agent.rate_label }}</span>{% endif %}
                         </li>
                         {% empty %}
                         <li class="hq-muted">No employee in this division.</li>
@@ -126,7 +126,7 @@
         </section>
     </div>
     <script src="{% static 'core/vendor/three.min.js' %}?v=r160"></script>
-    <script src="{% static 'core/hq/office.js' %}?v=hq-7"></script>
+    <script src="{% static 'core/hq/office.js' %}?v=hq-9"></script>
     {% endif %}
 </main>
 {% endblock %}

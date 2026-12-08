@@ -733,8 +733,6 @@
     var irisMats = [mat(0x3b2718, 0.2), mat(0x254f7a, 0.2), mat(0x2e5c3e, 0.2)];
     var eyeWhiteMat = mat(0xfafafa, 0.15);
     var pupilMat = mat(0x09090b, 0.1);
-    var badgeMat = mat(0xf8fafc, 0.35);
-    var lanyardMat = mat(0x2563eb, 0.7);
     var watchMat = mat(0xcbd5e1, 0.25, { metalness: 0.85 });
 
     // Procedural face texture (warm skin gradient + shaded eye sockets + brows + lips)
@@ -873,13 +871,45 @@
         }
     }
 
-    function seatPerson(x, z, agent, seed, isLead) {
-        buildWorkstation(x, z, seed, isLead);
+    function workNoteTexture(text) {
+        var label = document.createElement("canvas");
+        label.width = 640;
+        label.height = 140;
+        var ctx = label.getContext("2d");
+        ctx.clearRect(0, 0, 640, 140);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(12, 28, 616, 88, 22);
+        else ctx.rect(12, 28, 616, 88);
+        ctx.fill();
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "600 32px system-ui, sans-serif";
+        ctx.fillText(String(text || "").slice(0, 36), 36, 84);
+        var tex = new THREE.CanvasTexture(label);
+        if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+        return tex;
+    }
+
+    function showWork(person, text) {
+        if (!person || !person.userData.note) return;
+        if (!text) {
+            person.userData.note.visible = false;
+            return;
+        }
+        if (person.userData.noteMat.map) person.userData.noteMat.map.dispose();
+        person.userData.noteMat.map = workNoteTexture(text);
+        person.userData.noteMat.needsUpdate = true;
+        person.userData.note.visible = true;
+    }
+
+    function seatPerson(x, z, agent, seed, isLead, stand) {
+        var standing = !!stand;
+        if (!standing) buildWorkstation(x, z, seed, isLead);
 
         var personRoot = new THREE.Group();
         personRoot.position.set(x, GROUND, z + 0.03);
-        // Facing -Z (directly toward the desk & monitor)
-        personRoot.rotation.y = Math.PI;
+        // Seated people face the desk. The CEO stands facing the room.
+        personRoot.rotation.y = standing ? 0 : Math.PI;
 
         var skinIdx = seed % faceSkinMats.length;
         var hairIdx = (seed * 3) % hairMats.length;
@@ -897,7 +927,6 @@
         var styleIdx = (seed * 5 + 1) % 8;
         var hasGlasses = (seed % 3 === 1);
         var hasBeard = (styleIdx <= 2) && (seed % 4 === 0);
-        var hasLanyard = (seed % 2 === 0);
 
         // Selection ring on floor (hidden unless hovered/selected/busy)
         var haloMat = new THREE.MeshBasicMaterial({
@@ -912,25 +941,28 @@
         personRoot.add(halo);
 
         // ── Pelvis & Seated Legs (pointing +Z in personRoot local space, which is -Z world toward desk!) ──
-        var pelvis = addMesh(personRoot, pelvisGeo, pantsMat, 0, 0.495, -0.02);
+        var pelvis = addMesh(personRoot, pelvisGeo, pantsMat, 0, standing ? 0.86 : 0.495, standing ? 0 : -0.02);
 
         [-0.088, 0.088].forEach(function (hx, sideIdx) {
             var spread = (sideIdx === 0 ? -0.012 : 0.012);
-            // Thigh resting on seat cushion, sloping forward to knee
-            var thigh = addMesh(personRoot, thighGeo, pantsMat, hx + spread, 0.505, 0.16);
-            thigh.rotation.x = Math.PI / 2 - 0.04;
+            var thigh = addMesh(
+                personRoot,
+                thighGeo,
+                pantsMat,
+                hx + spread,
+                standing ? 0.64 : 0.505,
+                standing ? 0.02 : 0.16
+            );
+            thigh.rotation.x = standing ? 0.04 : Math.PI / 2 - 0.04;
             thigh.rotation.z = sideIdx === 0 ? 0.04 : -0.04;
 
-            // Knee joint
-            addMesh(personRoot, kneeGeo, pantsMat, hx + spread * 2, 0.488, 0.34);
+            addMesh(personRoot, kneeGeo, pantsMat, hx + spread * 2, standing ? 0.48 : 0.488, standing ? 0.04 : 0.34);
 
-            // Calf / shin straight down to floor
-            var shin = addMesh(personRoot, shinGeo, pantsMat, hx + spread * 2, 0.285, 0.355);
-            shin.rotation.x = 0.05;
+            var shin = addMesh(personRoot, shinGeo, pantsMat, hx + spread * 2, standing ? 0.28 : 0.285, standing ? 0.05 : 0.355);
+            shin.rotation.x = standing ? 0 : 0.05;
 
-            // Shoe resting flat on floor
             var shoeG = new THREE.Group();
-            shoeG.position.set(hx + spread * 2, 0.032, 0.39);
+            shoeG.position.set(hx + spread * 2, 0.032, standing ? 0.06 : 0.39);
             addMesh(shoeG, shoeSoleGeo, darkMetalMat, 0, -0.025, 0);
             addMesh(shoeG, shoeBodyGeo, shoeMat, 0, 0.0, 0);
             var toe = addMesh(shoeG, shoeToeGeo, shoeMat, 0, -0.002, 0.075);
@@ -940,8 +972,8 @@
 
         // ── Upper Body Pivot (for subtle breathing & leaning forward) ──
         var upperBody = new THREE.Group();
-        upperBody.position.set(0, 0.53, -0.03);
-        upperBody.rotation.x = 0.08; // natural slight forward focus toward monitor
+        upperBody.position.set(0, standing ? 0.90 : 0.53, standing ? 0 : -0.03);
+        upperBody.rotation.x = standing ? 0.02 : 0.08;
         personRoot.add(upperBody);
 
         var torso = addMesh(upperBody, sculptedTorsoGeo, outerMat, 0, 0.24, 0);
@@ -960,10 +992,6 @@
         });
         if (wearsBlazer && styleIdx <= 2) {
             addMesh(upperBody, tieGeo, mat(0x991b1b, 0.45), 0, 0.32, 0.122);
-        }
-        if (hasLanyard) {
-            addMesh(upperBody, new THREE.BoxGeometry(0.012, 0.20, 0.012), lanyardMat, 0.032, 0.34, 0.125);
-            addMesh(upperBody, new THREE.BoxGeometry(0.045, 0.065, 0.008), badgeMat, 0.032, 0.22, 0.132);
         }
 
         // ── Neck & Detailed Head Group ─────────────────────────────
@@ -1026,8 +1054,8 @@
             var shoulderPivot = new THREE.Group();
             shoulderPivot.position.set(side * 0.195, 0.42, 0.0);
             // Upper arm angles slightly forward (+Z) and comfortably down toward armrest height
-            shoulderPivot.rotation.x = -0.26;
-            shoulderPivot.rotation.z = side * 0.10;
+            shoulderPivot.rotation.x = standing ? 0.15 : -0.26;
+            shoulderPivot.rotation.z = side * (standing ? 0.16 : 0.10);
             upperBody.add(shoulderPivot);
 
             addMesh(shoulderPivot, upperArmGeo, outerMat, 0, -0.11, 0);
@@ -1036,8 +1064,8 @@
             var elbowPivot = new THREE.Group();
             elbowPivot.position.set(0, -0.225, 0);
             // Bent forward and pitched slightly upward so forearms clear the desk edge & hover on keyboard/mouse
-            elbowPivot.rotation.x = -1.46;
-            elbowPivot.rotation.z = side > 0 ? -0.26 : 0.05;
+            elbowPivot.rotation.x = standing ? -0.18 : -1.46;
+            elbowPivot.rotation.z = standing ? 0 : (side > 0 ? -0.26 : 0.05);
             shoulderPivot.add(elbowPivot);
 
             var faMat = rolledSleeves ? skinMat : outerMat;
@@ -1054,7 +1082,7 @@
             // Sculpted Hand (palm + fingers) hovering cleanly at keyboard / mouse
             var handGroup = new THREE.Group();
             handGroup.position.set(0, -0.24, 0.01);
-            handGroup.rotation.x = 1.62;
+            handGroup.rotation.x = standing ? 0.3 : 1.62;
             addMesh(handGroup, handPalmGeo, skinMat, 0, 0, 0);
             addMesh(handGroup, fingerClusterGeo, skinMat, 0, -0.004, 0.046);
             elbowPivot.add(handGroup);
@@ -1063,7 +1091,7 @@
         });
 
         // Target camera anchor for zoom-to-person
-        var focusAnchor = new THREE.Vector3(x, GROUND + 1.05, z - 0.15);
+        var focusAnchor = new THREE.Vector3(x, GROUND + (standing ? 1.5 : 1.05), z - 0.15);
 
         personRoot.userData = {
             agent: agent,
@@ -1077,8 +1105,18 @@
             baseColor: baseShirtColor,
             focusAnchor: focusAnchor,
             animPhase: (seed * 1.37) % (Math.PI * 2),
-            typeSpeed: 5.5 + (seed % 5) * 0.9
+            typeSpeed: 5.5 + (seed % 5) * 0.9,
+            standing: standing
         };
+
+        var noteMat = new THREE.SpriteMaterial({ transparent: true, depthTest: false });
+        var note = new THREE.Sprite(noteMat);
+        note.position.set(0, standing ? 2.05 : 1.72, 0);
+        note.scale.set(1.45, 0.32, 1);
+        note.visible = false;
+        personRoot.add(note);
+        personRoot.userData.note = note;
+        personRoot.userData.noteMat = noteMat;
 
         scene.add(personRoot);
         people.push(personRoot);
@@ -1133,11 +1171,23 @@
             var sx = pod.x + (column - (cols - 1) / 2) * colPitch;
             var sz = pod.z + (row - (rowCount - 1) / 2) * rowPitch + 0.25;
             var seed = index * 7 + pod.code.charCodeAt(0) * 13 + agent.id;
+            agent.podCode = pod.code;
+            agent.podName = pod.name;
             var p = seatPerson(sx, sz, agent, seed, index === 0);
             p.userData.podCode = pod.code;
             p.userData.podName = pod.name;
         });
     });
+
+    var ceo = {
+        id: "ceo",
+        ceo: true,
+        name: "CEO",
+        role: "Chief Executive",
+        responsibility: "Stands in the middle, listens, and walks you to the right person.",
+        ask_url: ""
+    };
+    var ceoPerson = seatPerson(0.2, 1.5, ceo, 3, true, true);
 
     // ── Responsive Resize & Damped Camera Controls ─────────────────
     function resize() {
@@ -1287,6 +1337,7 @@
     var fullscreenButton = document.getElementById("office-fullscreen");
     var onCall = false;
     var speakReply = false;
+    var speaking = false;
     var recognition = null;
 
     function findPersonGroup(agentId) {
@@ -1308,7 +1359,7 @@
     function selectAgent(agent, shouldFocus) {
         selected = agent;
         nameNode.textContent = agent.name;
-        roleNode.textContent = (agent.role ? agent.role + " — " : "") + agent.responsibility;
+        roleNode.textContent = [agent.role, agent.responsibility].filter(Boolean).join(". ");
         var grp = findPersonGroup(agent.id);
         if (metaNode) {
             if (agent.rate) {
@@ -1371,17 +1422,125 @@
         });
     });
 
+    var englishVoice = null;
+    function pickEnglishVoice() {
+        if (!window.speechSynthesis) return;
+        var voices = window.speechSynthesis.getVoices() || [];
+        englishVoice = null;
+        for (var i = 0; i < voices.length; i++) {
+            if (/^en(-|_)/i.test(voices[i].lang || "")) {
+                englishVoice = voices[i];
+                if (/en-US/i.test(voices[i].lang || "")) break;
+            }
+        }
+    }
+    if (window.speechSynthesis) {
+        pickEnglishVoice();
+        window.speechSynthesis.addEventListener("voiceschanged", pickEnglishVoice);
+    }
+
     function speak(text, then) {
+        speaking = true;
+        if (recognition && onCall) {
+            try { recognition.stop(); } catch (error) { /* already stopped */ }
+        }
         if (!window.speechSynthesis) {
+            speaking = false;
             if (then) then();
             return;
         }
         window.speechSynthesis.cancel();
         var utter = new SpeechSynthesisUtterance(String(text || "").replace(/\s+/g, " ").slice(0, 550));
-        utter.lang = navigator.language || "en-US";
+        utter.lang = "en-US";
+        if (englishVoice) utter.voice = englishVoice;
         utter.rate = 1;
-        utter.onend = function () { if (then) then(); };
+        utter.onend = function () {
+            speaking = false;
+            if (then) then();
+        };
         window.speechSynthesis.speak(utter);
+    }
+
+    function walkCeoToward(person) {
+        if (!ceoPerson || !person || person === ceoPerson) return;
+        ceoPerson.userData.walkTo = new THREE.Vector3(
+            person.position.x + 0.9,
+            ceoPerson.position.y,
+            person.position.z + 1.05
+        );
+    }
+
+    function everyAgent() {
+        var list = [];
+        pods.forEach(function (pod) {
+            pod.agents.forEach(function (agent) { list.push(agent); });
+        });
+        return list;
+    }
+
+    var DEPT_WORDS = [
+        { code: "G", words: ["tlc", "taxi", "medallion", "for-hire"] },
+        { code: "H", words: ["dmv", "registration", "plate", "title", "mv-82", "mv82"] },
+        { code: "K", words: ["payment", "commission", "expense", "bank", "refund", "money"] },
+        { code: "C", words: ["marketing", "seo", "social", "campaign", "post"] },
+        { code: "L", words: ["hire", "hiring", "training", "attendance", "onboarding"] },
+        { code: "J", words: ["renewal", "claim", "retention"] },
+        { code: "M", words: ["compliance", "license", "audit", "quality"] },
+        { code: "O", words: ["computer", "automation", "system", "server", "bug"] },
+        { code: "D", words: ["customer", "intake", "reception", "caller"] },
+        { code: "F", words: ["commercial", "business", "underwriting"] },
+        { code: "E", words: ["auto", "home", "renters", "condo", "personal"] },
+        { code: "N", words: ["carrier", "rate", "premium", "quote", "insurance"] },
+        { code: "B", words: ["lead", "sale", "sales", "follow"] },
+        { code: "I", words: ["policy", "endorsement", "certificate"] },
+        { code: "A", words: ["report", "owner", "overview"] }
+    ];
+
+    function routeAgent(text) {
+        var said = String(text || "").toLowerCase();
+        var peopleAgents = everyAgent();
+        var named = null;
+        var generic = { agent: 1, insurance: 1, clerk: 1, personal: 1, quote: 1, the: 1, and: 1, for: 1 };
+        peopleAgents.forEach(function (agent) {
+            var name = String(agent.name || "").toLowerCase();
+            if (name.length > 3 && said.indexOf(name) !== -1) {
+                named = agent;
+                return;
+            }
+            name.split(/\s+/).forEach(function (part) {
+                if (part.length > 3 && !generic[part] && said.indexOf(part) !== -1) named = agent;
+            });
+        });
+        if (named) return named;
+        var dept = "";
+        var deptScore = 0;
+        DEPT_WORDS.forEach(function (row) {
+            var score = 0;
+            row.words.forEach(function (word) {
+                if (said.indexOf(word) !== -1) score += word.length;
+            });
+            if (score > deptScore) {
+                deptScore = score;
+                dept = row.code;
+            }
+        });
+        if (!dept && selected && !selected.ceo) return selected;
+        if (!dept) return null;
+        var best = null;
+        var bestScore = -1;
+        peopleAgents.forEach(function (agent) {
+            if (agent.podCode !== dept) return;
+            var hay = (agent.name + " " + agent.role + " " + (agent.responsibility || "")).toLowerCase();
+            var score = 1;
+            said.split(/\s+/).forEach(function (word) {
+                if (word.length > 3 && hay.indexOf(word) !== -1) score += 3;
+            });
+            if (score > bestScore) {
+                best = agent;
+                bestScore = score;
+            }
+        });
+        return best;
     }
 
     function listenAgain() {
@@ -1389,10 +1548,24 @@
         try { recognition.start(); } catch (error) { /* already listening */ }
     }
 
+    function openVoiceChannel() {
+        if (!recognition || onCall) return;
+        onCall = true;
+        if (talk) {
+            talk.setAttribute("aria-pressed", "true");
+            talk.textContent = "End voice channel";
+        }
+        if (voiceNote) {
+            voiceNote.hidden = false;
+            voiceNote.textContent = "Voice channel is open with the CEO. Just speak.";
+        }
+        listenAgain();
+    }
+
     if (talk && (window.SpeechRecognition || window.webkitSpeechRecognition)) {
         var SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         recognition = new SpeechRecognition();
-        recognition.lang = navigator.language || "en-US";
+        recognition.lang = "en-US";
         recognition.interimResults = false;
         recognition.onresult = function (event) {
             var said = event.results[0][0].transcript;
@@ -1410,7 +1583,7 @@
             voiceNote.hidden = false;
             if (event.error === "not-allowed") {
                 onCall = false;
-                talk.textContent = "Call by voice";
+                talk.textContent = "Voice channel";
                 talk.setAttribute("aria-pressed", "false");
                 voiceNote.textContent = "The browser blocked the microphone. Allow it, or type the request.";
             } else if (event.error !== "no-speech" && event.error !== "aborted") {
@@ -1418,31 +1591,22 @@
             }
         };
         recognition.onend = function () {
-            if (onCall && !askingId && !speakReply) listenAgain();
+            if (onCall && !speakReply) listenAgain();
         };
         talk.addEventListener("click", function () {
-            if (!selected) {
-                if (voiceNote) {
-                    voiceNote.hidden = false;
-                    voiceNote.textContent = "Click a person first, then call them.";
-                }
-                return;
-            }
-            onCall = !onCall;
-            talk.setAttribute("aria-pressed", onCall ? "true" : "false");
-            talk.textContent = onCall ? "End call" : "Call by voice";
-            if (!onCall) {
+            if (onCall) {
+                onCall = false;
+                talk.setAttribute("aria-pressed", "false");
+                talk.textContent = "Voice channel";
                 try { recognition.stop(); } catch (error) { /* already stopped */ }
                 if (window.speechSynthesis) window.speechSynthesis.cancel();
-                if (voiceNote) voiceNote.textContent = "Call ended.";
+                if (voiceNote) voiceNote.textContent = "Voice channel closed.";
                 return;
             }
-            if (voiceNote) {
-                voiceNote.hidden = false;
-                voiceNote.textContent = "On a call with " + selected.name + ". Speak when you're ready.";
-            }
-            listenAgain();
+            if (!selected) selectAgent(ceo, true);
+            openVoiceChannel();
         });
+        canvas.addEventListener("pointerdown", openVoiceChannel);
     } else if (talk) {
         talk.addEventListener("click", function () {
             if (voiceNote) {
@@ -1465,29 +1629,53 @@
 
     form.addEventListener("submit", function (event) {
         event.preventDefault();
-        if (!selected || !message.value.trim()) return;
-        var token = form.querySelector("[name=csrfmiddlewaretoken]").value;
+        var spoken = message.value.trim();
+        if (!spoken || askingId) return;
+        var fromCeo = !selected || selected.ceo;
+        var target = routeAgent(spoken);
         var voice = speakReply;
         speakReply = false;
-        askingId = selected.id;
+        if (!target || !target.ask_url) {
+            answer.hidden = false;
+            answer.textContent = "CEO: Tell me the service. A quote, a rate, TLC, DMV, finance, or the person's name.";
+            showWork(ceoPerson, "Waiting for the service");
+            if (voice) speak("Tell me which service you need.", listenAgain);
+            else listenAgain();
+            return;
+        }
+        var handoff = fromCeo || (selected && selected.id !== target.id);
+        selectAgent(target, true);
+        if (handoff) {
+            walkCeoToward(findPersonGroup(target.id));
+            showWork(ceoPerson, "Taking you to " + target.name);
+        }
+        showWork(findPersonGroup(target.id), "Working on your request");
+        var token = form.querySelector("[name=csrfmiddlewaretoken]").value;
+        askingId = target.id;
         answer.hidden = false;
-        answer.textContent = "Working from the records…";
-        if (voice) speak("I'm " + selected.name + ". I'm looking at the records now.");
-        fetch(selected.ask_url, {
+        answer.textContent = target.name + " is working from the records…";
+        if (voice && handoff) speak("I'll take you to " + target.name + ".");
+        fetch(target.ask_url, {
             method: "POST",
             headers: { "X-CSRFToken": token, "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({ message: message.value.trim() })
+            body: new URLSearchParams({ message: spoken })
         }).then(function (response) {
             return response.json().then(function (body) {
                 var text = body.response || body.error || "No answer was saved.";
                 answer.textContent = text;
                 askingId = null;
+                var worker = findPersonGroup(target.id);
+                showWork(worker, text.replace(/\s+/g, " ").slice(0, 42));
+                showWork(ceoPerson, "");
+                setTimeout(function () { showWork(worker, ""); }, 9000);
                 if (voice) speak(text, listenAgain);
                 else listenAgain();
             });
         }).catch(function () {
             answer.textContent = "The request did not reach the office.";
             askingId = null;
+            showWork(findPersonGroup(target.id), "");
+            showWork(ceoPerson, "");
             listenAgain();
         });
     });
@@ -1526,13 +1714,36 @@
 
             // Natural chest breathing & attentive posture
             var breath = Math.sin(t * 1.6 + ud.animPhase);
-            ud.upperBody.rotation.x = (isBusy ? 0.14 : 0.08) + breath * 0.015;
-            ud.upperBody.position.y = 0.53 + breath * 0.003;
-
-            // Realistic typing forearm micro-motion
-            var typeRate = isBusy ? ud.typeSpeed * 1.9 : ud.typeSpeed;
-            ud.forearms[0].rotation.x = -1.46 + Math.sin(t * typeRate + ud.animPhase) * (isBusy ? 0.065 : 0.030);
-            ud.forearms[1].rotation.x = -1.46 + Math.cos(t * typeRate * 0.92 + ud.animPhase) * (isBusy ? 0.055 : 0.024);
+            if (ud.standing) {
+                ud.upperBody.rotation.x = 0.02 + breath * 0.012;
+                ud.upperBody.position.y = 0.90 + breath * 0.004;
+                if (ud.walkTo) {
+                    var dx = ud.walkTo.x - person.position.x;
+                    var dz = ud.walkTo.z - person.position.z;
+                    var dist = Math.sqrt(dx * dx + dz * dz);
+                    if (dist < 0.12) {
+                        ud.walkTo = null;
+                        ud.forearms[0].rotation.x = -0.18;
+                        ud.forearms[1].rotation.x = -0.18;
+                    } else {
+                        var step = Math.min(dist, dt * 3.4);
+                        person.position.x += (dx / dist) * step;
+                        person.position.z += (dz / dist) * step;
+                        person.rotation.y = Math.atan2(dx, dz);
+                        var swing = Math.sin(t * 8) * 0.35;
+                        ud.forearms[0].rotation.x = -0.18 + swing;
+                        ud.forearms[1].rotation.x = -0.18 - swing;
+                    }
+                } else {
+                    person.rotation.y = Math.sin(t * 0.35 + ud.animPhase) * 0.12;
+                }
+            } else {
+                ud.upperBody.rotation.x = (isBusy ? 0.14 : 0.08) + breath * 0.015;
+                ud.upperBody.position.y = 0.53 + breath * 0.003;
+                var typeRate = isBusy ? ud.typeSpeed * 1.9 : ud.typeSpeed;
+                ud.forearms[0].rotation.x = -1.46 + Math.sin(t * typeRate + ud.animPhase) * (isBusy ? 0.065 : 0.030);
+                ud.forearms[1].rotation.x = -1.46 + Math.cos(t * typeRate * 0.92 + ud.animPhase) * (isBusy ? 0.055 : 0.024);
+            }
 
             // Subtle human head glances (checking screen, glancing when selected)
             var lookWave = Math.sin(t * 0.55 + ud.animPhase * 2.0);
@@ -1544,6 +1755,8 @@
         renderer.render(scene, camera);
         requestAnimationFrame(frame);
     }
+
+    selectAgent(ceo, false);
 
     resize();
     if (window.ResizeObserver) {
