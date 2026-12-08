@@ -206,6 +206,8 @@ class HqFoundationTests(TestCase):
         self.assertEqual(denied.status_code, 403)
         self.assertContains(page, "office-canvas")
         self.assertContains(page, "three.min.js")
+        self.assertContains(page, "Full screen")
+        self.assertContains(page, "Call by voice")
 
     def test_owner_can_ask_an_agent_for_role_work(self):
         initialize_hq(self.org, self.owner)

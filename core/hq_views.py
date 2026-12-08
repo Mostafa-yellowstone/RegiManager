@@ -182,23 +182,24 @@ def hq_set_active(request, department_id):
     return redirect("hq-home")
 
 
-# World positions for each division pod on the 3D floor.
+# Where each division sits inside the cutaway office.
+# x is left-to-right, z is back-to-front. Windows are on the left.
 OFFICE_PODS = {
-    "A": (-12, -6),
-    "B": (-4, -6),
-    "C": (4, -6),
-    "D": (12, -6),
-    "E": (-12, 1),
-    "F": (-4, 1),
-    "G": (4, 1),
-    "H": (12, 1),
-    "I": (-12, 8),
-    "J": (-4, 8),
-    "K": (4, 8),
-    "L": (12, 8),
-    "M": (-6, 14),
-    "N": (2, 14),
-    "O": (10, 14),
+    "A": (-13, -10),
+    "F": (-5, -10),
+    "I": (3, -10),
+    "K": (11, -10),
+    "B": (-14, -4),
+    "C": (-14, 0),
+    "E": (-8, -4),
+    "G": (-8, 0),
+    "H": (-8, 4),
+    "D": (-16.5, 3.2),
+    "J": (1.5, 1.5),
+    "L": (15, -6),
+    "M": (15, -1),
+    "O": (15, 4.5),
+    "N": (10, 9),
 }
 
 
