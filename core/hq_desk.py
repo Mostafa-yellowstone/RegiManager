@@ -187,15 +187,23 @@ def _dmv(organization) -> str:
 def _finance(organization) -> str:
     from .models import DailyPaymentTransaction, Expense, InsuranceCommissionStatementLine
 
-    payments = _count(DailyPaymentTransaction.objects.filter(organization=organization))
+    payments = DailyPaymentTransaction.objects.filter(organization=organization)
     expenses = _count(Expense.objects.filter(organization=organization))
     unmatched = _count(
         InsuranceCommissionStatementLine.objects.filter(statement__organization=organization, status="unmatched")
     )
-    return (
-        f"Daily payment rows: {payments}. Expenses: {expenses}. Unmatched commission lines: {unmatched}. "
-        "I do not clear a payment or change a commission amount."
-    )
+    uncleared = payments.filter(is_cleared=False)
+    lines = [
+        f"Daily payment rows: {_count(payments)}. Uncleared payments that need a review: {_count(uncleared)}.",
+        f"Expenses: {expenses}. Unmatched commission lines: {unmatched}.",
+    ]
+    newest = uncleared.select_related("client").order_by("-transaction_date", "-id")[:6]
+    for row in newest:
+        lines.append(
+            f"Review row: {row.transaction_date} ${row.amount} {row.get_payment_method_display()} — {row.client.name}."
+        )
+    lines.append("I do not clear a payment or change a commission amount.")
+    return "\n".join(lines)
 
 
 def _hr(organization) -> str:

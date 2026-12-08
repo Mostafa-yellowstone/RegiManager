@@ -7,6 +7,7 @@ It does not send mail, bind a policy, or move money.
 from __future__ import annotations
 
 import logging
+import re
 
 from .hq_ai import advise
 from .hq_desk import desk_brief
@@ -60,7 +61,7 @@ def ask_agent(member, actor, message: str) -> HqAgentTurn:
         counts = _counts_only(facts)
         advice = ""
         try:
-            advice = advise(member, text, counts)
+            advice = advise(member, text, counts, office_rows=facts)
         except Exception as exc:
             logger.exception("HQ agent %s could not ask the engine", member.id)
             advice = f"Open-source engine did not answer: {exc.__class__.__name__}."
@@ -94,7 +95,7 @@ def _counts_only(facts: str) -> str:
     """Drop customer names before a prompt leaves the server."""
     kept = []
     for line in (facts or "").splitlines():
-        if "Newest files:" in line or "Newest quote on file:" in line:
+        if "Newest files:" in line or "Newest quote on file:" in line or line.startswith("Review row:"):
             continue
         kept.append(line)
     text = " ".join(kept)
@@ -109,13 +110,22 @@ def _split_action(advice: str):
     spoken = []
     action = None
     for line in (advice or "").splitlines():
-        if line.strip().lower().startswith("action:"):
-            parts = [part.strip() for part in line.split("|")]
-            if len(parts) >= 3 and "task" in parts[0].lower():
-                action = (parts[1][:200], parts[2][:2000])
-            continue
-        spoken.append(line)
+        cleaned, found = _take_action(line)
+        if found and action is None:
+            action = found
+        if cleaned.strip():
+            spoken.append(cleaned.strip())
     return "\n".join(spoken).strip(), action
+
+
+def _take_action(line: str):
+    match = re.search(r"ACTION:\s*([^|\n]+)\|([^|\n]+)\|([^\n]+)", line, re.IGNORECASE)
+    if not match:
+        return line, None
+    kind, title, detail = (part.strip() for part in match.groups())
+    action = (title[:200], detail[:2000]) if "task" in kind.lower() else None
+    cleaned = (line[: match.start()] + line[match.end() :]).strip(" .")
+    return cleaned, action
 
 
 def _file_office_task(member, actor, action):

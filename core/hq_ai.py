@@ -69,7 +69,7 @@ def hq_ai_enabled() -> bool:
     return bool(getattr(settings, "HQ_OLLAMA_URL", ""))
 
 
-def advise(member, message: str, desk_counts: str) -> str:
+def advise(member, message: str, desk_counts: str, office_rows: str = "") -> str:
     """Return model text, or a short reason when the model does not answer."""
     if not hq_ai_enabled():
         return ""
@@ -80,26 +80,29 @@ def advise(member, message: str, desk_counts: str) -> str:
     model = engine_for(code)
     system = (
         f"You are {title} at a New York insurance office. Job: {responsibility} "
-        "Use only the counts in the request. Do not invent a customer, a premium, or a login. "
+        "Answer the question from the office records. When review rows are listed, name those payments. "
+        "Do not answer by only repeating the totals. Do not invent a customer, a premium, or a login. "
         "Do not bind, pay, email, or log into a website. "
-        "If the office should take a next step, end with one line exactly: "
-        "ACTION: task | short title | what to do. "
-        "Answer in 3 short sentences."
+        "Speak in 3 short sentences. Do not write an ACTION line."
     )
-    user = f"Counts:\n{(desk_counts or 'No office counts.')[:1200]}\n\nRequest:\n{message[:800]}"
+    local_user = (
+        f"Office records:\n{(office_rows or desk_counts or 'No office records.')[:1800]}\n\n"
+        f"Request:\n{message[:800]}"
+    )
+    public_user = f"Counts:\n{(desk_counts or 'No office counts.')[:1200]}\n\nRequest:\n{message[:800]}"
     provider = str(getattr(settings, "HQ_AI_PROVIDER", "ollama")).strip().lower()
     if provider != "gemini":
-        text, err = _ollama(model, system, user)
+        text, err = _ollama(model, system, local_user)
         if not text and model != settings.HQ_OLLAMA_MODEL:
-            text, err = _ollama(settings.HQ_OLLAMA_MODEL, system, user)
+            text, err = _ollama(settings.HQ_OLLAMA_MODEL, system, local_user)
             model = settings.HQ_OLLAMA_MODEL
         if text:
             return f"Open-source engine {model}.\n{text}"
-        fallback = _gemini(system, user)
+        fallback = _gemini(system, public_user)
         if fallback:
             return fallback
         return f"Open-source engine did not answer: {err or 'no text'}."
-    fallback = _gemini(system, user)
+    fallback = _gemini(system, public_user)
     return fallback or "Open-source engine did not answer: Gemini returned nothing."
 
 
@@ -112,7 +115,7 @@ def _ollama(model: str, system: str, user: str) -> tuple[str, str]:
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
-        "options": {"temperature": 0.2, "num_predict": 80, "num_ctx": 1024},
+        "options": {"temperature": 0.2, "num_predict": 160, "num_ctx": 2048},
         "keep_alive": "30m",
     }
     try:

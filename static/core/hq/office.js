@@ -1617,13 +1617,14 @@
     }
 
     function spokenAnswer(text) {
-        var chunk = String(text || "");
-        var engineAt = chunk.indexOf("Open-source engine");
-        if (engineAt >= 0) chunk = chunk.slice(engineAt);
-        var tail = chunk.indexOf("I did not email");
-        if (tail > 0) chunk = chunk.slice(0, tail);
+        var chunk = String(text || "").replace(/^Open-source engine[^\n]*\n?/i, "");
+        var office = chunk.indexOf("From this office");
+        if (office > 0) chunk = chunk.slice(0, office);
+        var roleAt = chunk.search(/\nI'm /);
+        if (roleAt > 0) chunk = chunk.slice(0, roleAt);
+        chunk = chunk.replace(/ACTION:\s*\S[^\n]*/gi, "");
         chunk = chunk.replace(/\s+/g, " ").trim();
-        return chunk.slice(0, 360) || "Working on it";
+        return chunk.slice(0, 420) || "Working on it";
     }
 
     function speak(text, onDone) {
@@ -1906,6 +1907,7 @@
         askingId = target.id;
         answer.hidden = false;
         answer.textContent = "Working on it";
+        speak("Working on it");
         fetch(target.ask_url, {
             method: "POST",
             headers: { "X-CSRFToken": token, "Content-Type": "application/x-www-form-urlencoded" },
