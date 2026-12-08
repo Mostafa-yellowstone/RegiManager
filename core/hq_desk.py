@@ -40,7 +40,7 @@ def company_rate_line(organization, company_id: int) -> str:
     )
 
 
-def desk_brief(organization, department_code: str, role_code: str = "", message: str = "") -> str:
+def desk_brief(organization, department_code: str, role_code: str = "", message: str = "", context: str = "") -> str:
     if (role_code or "").startswith("carrier_rate_"):
         raw = role_code.rsplit("_", 1)[-1]
         if raw.isdigit():
@@ -53,7 +53,7 @@ def desk_brief(organization, department_code: str, role_code: str = "", message:
         from .hq_finance import finance_audit
 
         try:
-            return finance_audit(organization, message, role_code)
+            return finance_audit(organization, message, role_code, context=context)
         except Exception:
             return "I could not read the finance desk just now. Nothing was changed."
     reader = _READERS.get(code, _office_counts)

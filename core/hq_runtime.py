@@ -57,11 +57,12 @@ def ask_agent(member, actor, message: str) -> HqAgentTurn:
         status = HqAgentTurn.Status.REFUSED
     else:
         role_code = role.code if role else ""
-        facts = desk_brief(member.organization, code, role_code, message=text)
+        history = _recent_dialogue(member, actor)
+        facts = desk_brief(member.organization, code, role_code, message=text, context=history)
         counts = _counts_only(facts)
         advice = ""
         try:
-            advice = advise(member, text, counts, office_rows=facts)
+            advice = advise(member, text, counts, office_rows=facts, history=history)
         except Exception as exc:
             logger.exception("HQ agent %s could not ask the engine", member.id)
             advice = f"Open-source engine did not answer: {exc.__class__.__name__}."
@@ -73,7 +74,10 @@ def ask_agent(member, actor, message: str) -> HqAgentTurn:
             else "Open-source engine did not answer. The counts below are from the office records.\n"
         )
         action_line = f"I opened office task #{filed.id}: {filed.title}.\n" if filed else ""
+        net_line = next((line for line in facts.splitlines() if line.startswith("Net profit")), "")
         response = (
+            f"{net_line}\n" if net_line else ""
+        ) + (
             f"{prepared}"
             f"{action_line}"
             f"I'm {title} in {member.department.name}. {responsibility}\n\n"
@@ -89,6 +93,34 @@ def ask_agent(member, actor, message: str) -> HqAgentTurn:
         response_text=response,
         status=status,
     )
+
+
+def _recent_dialogue(member, actor, limit: int = 10) -> str:
+    """This employee's own memory of the conversation with this person."""
+    turns = list(
+        HqAgentTurn.objects.filter(member=member, actor=actor).order_by("-created_at")[:limit]
+    )
+    lines = []
+    for turn in reversed(turns):
+        question = " ".join((turn.request_text or "").split())[:400]
+        if not question:
+            continue
+        lines.append(f"User: {question}")
+        answer = _memory_answer(turn.response_text)
+        if answer:
+            lines.append(f"You: {answer}")
+    return "\n".join(lines)
+
+
+def _memory_answer(response: str) -> str:
+    """Keep the figures and the reply, not the repeated office dump."""
+    text = response or ""
+    for marker in ("From this office", "\nI'm "):
+        at = text.find(marker)
+        if at > 0:
+            text = text[:at]
+    text = " ".join(text.split())
+    return text[:700]
 
 
 def _counts_only(facts: str) -> str:

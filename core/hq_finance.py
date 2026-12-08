@@ -15,7 +15,7 @@ from django.db.models import Count, Sum
 from django.utils import timezone
 
 from .daily_payments import payment_grand_total
-from .insurance_commissions import company_commission_summary
+from .insurance_commissions import policy_unearned_commission
 from .insurance_space_metrics import filter_policies_by_quote_dates
 from .models import InsurancePolicy
 
@@ -25,12 +25,20 @@ _MONTHS = {
 }
 
 
-def finance_audit(organization, message: str = "", role_code: str = "") -> str:
+def finance_audit(organization, message: str = "", role_code: str = "", context: str = "") -> str:
     today = timezone.localdate()
-    start, end, label = _period(message or "", today)
-    sides = _sides(message or "")
-    topics = _topics(message or "", role_code)
-    company = _named_company(organization, message or "")
+    asked = message or ""
+    period_text = asked if _mentions_period(asked) else f"{context}\n{asked}"
+    start, end, label = _period(period_text, today)
+    asked_sides = _sides(asked)
+    if asked_sides != ("insurance", "dmv"):
+        sides = asked_sides
+    elif context:
+        sides = _sides(f"{context}\n{asked}")
+    else:
+        sides = asked_sides
+    topics = _topics(asked, role_code)
+    company = _named_company(organization, asked) or _named_company(organization, context or "")
     names = role_code != "financial_reporting_assistant"
     lines = [f"Audit window: {label}."]
     if topics == {"expenses"}:
@@ -48,11 +56,17 @@ def finance_audit(organization, message: str = "", role_code: str = "") -> str:
             lines.extend(_insurance_payments(organization, start, end, names))
         if "dmv" in sides:
             lines.extend(_dmv_payments(organization, start, end, names))
-    if "premium" in topics or "commission" in topics:
+    if "commission" in topics or "profit" in topics or "premium" in topics:
+        if "commission" in topics or "profit" in topics:
+            lines.extend(_net_profit(organization, start, end, company))
         lines.extend(_insurance_books(organization, start, end, topics, company))
     if "commission" in topics:
         lines.extend(_commission_statements(organization, start, end, company))
     if "expenses" in topics:
+        lines.append(
+            "Insurance Expenses + Debit Transfer: "
+            f"{_dollars(_insurance_debit_expenses(organization, start, end, company))}."
+        )
         lines.extend(_expenses(organization, start, end))
         lines.append(_dmv_net_line(organization, start, end))
     lines.append("I do not clear a payment, change a commission amount, or save an expense.")
@@ -68,8 +82,10 @@ def _period(message: str, today: date):
         if end < start:
             start, end = end, start
         return start, end, f"{start.isoformat()} through {end.isoformat()}"
-    if "all time" in text or "all-time" in text:
-        return None, None, "all time"
+    year_match = re.search(r"\b(20\d{2})\b", text)
+    if year_match:
+        year = int(year_match.group(1))
+        return date(year, 1, 1), date(year, 12, 31), f"calendar year {year}"
     if "today" in text:
         return today, today, "today"
     if "yesterday" in text:
@@ -96,8 +112,21 @@ def _period(message: str, today: date):
             start = date(year, month, 1)
             last = date(year, month, _month_last_day(year, month))
             return start, min(last, today) if year == today.year and month == today.month else last, name
+    if "all time" in text or "all-time" in text or re.search(r"\b(whole|entire)\b", text):
+        return None, None, "all time"
     start = today.replace(day=1)
     return start, today, "this month"
+
+
+def _mentions_period(text: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(20\d{2}|today|yesterday|week|month|year|all time|all-time|whole|entire|"
+            r"january|february|march|april|may|june|july|august|september|october|november|december)\b",
+            (text or "").lower(),
+        )
+        or re.search(r"\d{4}-\d{2}-\d{2}", text or "")
+    )
 
 
 def _month_last_day(year: int, month: int) -> int:
@@ -125,6 +154,9 @@ def _topics(message: str, role_code: str):
     if re.search(r"\b(premium|premiums|written|company|carrier)\b", text):
         topics.add("premium")
     if re.search(r"\b(commission|statement|statements|unearned|inactive|return|returned|collected|uncollected)\b", text):
+        topics.add("commission")
+    if re.search(r"\b(profit|net)\b", text):
+        topics.add("profit")
         topics.add("commission")
     if re.search(r"\b(expense|expenses)\b", text):
         topics.add("expenses")
@@ -268,75 +300,93 @@ def _insurance_books(organization, start, end, topics, company):
                 shown += 1
         lines.append(f"Insurance premium in this window: {_dollars(total_premium)} on {total_policies} bound policies.")
     if "commission" in topics:
-        lines.extend(_commission_position(scoped, company, organization))
-        lines.extend(_unearned_any_date(organization, company))
+        lines.extend(_commission_by_company(scoped))
     return lines
 
 
-def _commission_position(scoped, company, organization):
-    from .models import InsuranceCompany
-
-    companies = InsuranceCompany.objects.filter(organization=organization).prefetch_related("transactions")
-    if company is not None:
-        companies = companies.filter(id=company.id)
-    by_company: dict[int, list] = {}
-    for policy in scoped.iterator():
-        by_company.setdefault(policy.insurance_company_id, []).append(policy)
-    earned = Decimal("0.00")
-    received = Decimal("0.00")
-    unearned = Decimal("0.00")
-    lines = []
-    for item in companies:
-        summary = company_commission_summary(by_company.get(item.id, []), list(item.transactions.all()))
-        if summary["gross_earned"] == 0 and summary["unearned_commission"] == 0 and summary["received_commission"] == 0:
-            continue
-        earned += _q(summary["gross_earned"])
-        received += _q(summary["received_commission"])
-        unearned += _q(summary["unearned_commission"])
-        still = _q(summary["earned_commission"])
-        lines.append(
-            f"{item.name}: commission earned {_dollars(summary['gross_earned'])}, "
-            f"collected {_dollars(summary['received_commission'])}, "
-            f"still not collected {_dollars(still)}, "
-            f"to return on inactive policies {_dollars(summary['unearned_commission'])}."
-        )
-    lines.append(
-        f"Insurance commission in this window: earned {_dollars(earned)}, "
-        f"collected {_dollars(received)}, still not collected {_dollars(max(earned - received, Decimal('0.00')))}, "
-        f"to return on inactive policies {_dollars(unearned)}."
-    )
-    return lines
-
-
-def _unearned_any_date(organization, company):
-    """Inactive-policy commission is a balance, not a this-month figure."""
-    from .insurance_commissions import policy_unearned_commission
-    from .models import InsuranceCompany
-
-    policies = list(
-        InsurancePolicy.objects.filter(
-            organization=organization,
-            stage__in=InsurancePolicy.BOUND_STAGES,
-            status="inactive",
-        )
+def _net_profit(organization, start, end, company):
+    """commission received + broker fee - inactive-policy return - Expenses + Debit Transfer."""
+    policies = InsurancePolicy.objects.filter(
+        organization=organization,
+        stage__in=InsurancePolicy.BOUND_STAGES,
     )
     if company is not None:
-        policies = [policy for policy in policies if policy.insurance_company_id == company.id]
-    exposure = sum((policy_unearned_commission(policy) for policy in policies), Decimal("0.00"))
-    companies = InsuranceCompany.objects.filter(organization=organization).prefetch_related("transactions")
-    if company is not None:
-        companies = companies.filter(id=company.id)
-    by_company: dict[int, list] = {}
-    for policy in policies:
-        by_company.setdefault(policy.insurance_company_id, []).append(policy)
-    owed = Decimal("0.00")
-    for item in companies:
-        summary = company_commission_summary(by_company.get(item.id, []), list(item.transactions.all()))
-        owed += _q(summary["unearned_commission"])
+        policies = policies.filter(insurance_company=company)
+    scoped = filter_policies_by_quote_dates(policies, start, end)
+    totals = scoped.aggregate(booked=Sum("commission_amount"), broker=Sum("broker_fee"))
+    received = _q(scoped.filter(commission_received=True).aggregate(total=Sum("commission_amount"))["total"])
+    booked = _q(totals["booked"])
+    broker = _q(totals["broker"])
+    inactive = policies.filter(status="inactive")
+    if start is not None:
+        inactive = inactive.filter(inactive_date__gte=start)
+    if end is not None:
+        inactive = inactive.filter(inactive_date__lte=end)
+    returned = Decimal("0.00")
+    for policy in inactive.iterator():
+        returned += policy_unearned_commission(policy)
+    insurance_expenses = _insurance_debit_expenses(organization, start, end, company)
+    net = received + broker - returned - insurance_expenses
+    still = max(booked - received, Decimal("0.00"))
     return [
-        f"Unearned commission on inactive policies, any date: {_dollars(exposure)}.",
-        f"To return now, because that commission was already collected: {_dollars(owed)}.",
+        f"Commission booked: {_dollars(booked)}. Collected: {_dollars(received)}. Still not collected: {_dollars(still)}.",
+        f"Broker fee: {_dollars(broker)}.",
+        f"Returned commission on inactive policies: {_dollars(returned)}.",
+        f"Expenses + Debit Transfer: {_dollars(insurance_expenses)}.",
+        (
+            f"Net profit = commission received {_dollars(received)} + broker fee {_dollars(broker)} "
+            f"- returned commission on inactive policies {_dollars(returned)} "
+            f"- Expenses + Debit Transfer {_dollars(insurance_expenses)} = {_dollars(net)}."
+        ),
     ]
+
+
+def _insurance_debit_expenses(organization, start, end, company) -> Decimal:
+    """Insurance Finance rows labeled Expenses + Debit Transfer."""
+    from .models import BankTransaction
+
+    rows = BankTransaction.objects.filter(
+        bank_account__organization=organization,
+        transaction_type=BankTransaction.TransactionType.EXPENSE_DEBIT_TRANSFER,
+    )
+    if company is not None:
+        rows = rows.filter(insurance_company=company)
+    rows = _between(rows, "date", start, end)
+    return _q(rows.aggregate(total=Sum("amount"))["total"])
+
+
+def _commission_by_company(scoped):
+    rows = (
+        scoped.values("insurance_company__name")
+        .annotate(
+            booked=Sum("commission_amount"),
+            collected=Sum("commission_amount", filter=models_q_received()),
+            broker=Sum("broker_fee"),
+            policies=Count("id"),
+        )
+        .order_by("-booked")
+    )
+    lines = []
+    shown = 0
+    for row in rows:
+        if shown >= 8:
+            break
+        name = row["insurance_company__name"] or "No company"
+        booked = _q(row["booked"])
+        collected = _q(row["collected"])
+        lines.append(
+            f"{name}: commission booked {_dollars(booked)}, collected {_dollars(collected)}, "
+            f"still not collected {_dollars(max(booked - collected, Decimal('0.00')))}, "
+            f"broker fee {_dollars(row['broker'])}."
+        )
+        shown += 1
+    return lines
+
+
+def models_q_received():
+    from django.db.models import Q
+
+    return Q(commission_received=True)
 
 
 def _commission_statements(organization, start, end, company):

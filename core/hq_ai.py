@@ -69,7 +69,7 @@ def hq_ai_enabled() -> bool:
     return bool(getattr(settings, "HQ_OLLAMA_URL", ""))
 
 
-def advise(member, message: str, desk_counts: str, office_rows: str = "") -> str:
+def advise(member, message: str, desk_counts: str, office_rows: str = "", history: str = "") -> str:
     """Return model text, or a short reason when the model does not answer."""
     if not hq_ai_enabled():
         return ""
@@ -81,26 +81,32 @@ def advise(member, message: str, desk_counts: str, office_rows: str = "") -> str
     finance = code == "K"
     system = (
         f"You are {title} at a New York insurance office. Job: {responsibility} "
-        "Answer the question from the office records. "
+        "You are already in a conversation with this person. The earlier turns are your memory with them only. "
+        "Carry forward the year, the company, Insurance or DMV, and the figures you already gave. "
+        "Do not ask them to repeat those. Answer the new question as the next turn. "
+        "If they say 'that', 'same', 'last one', or 'what about', it refers to the last turn. "
         + (
-            "Start with Insurance or DMV. Use the labeled audit. "
-            "For payments, give that side's daily payments. "
-            "For premium, name the company totals. "
-            "For commission, say what was collected, what is still not collected, and what inactive policies must return. "
-            "For expenses, give the categories. "
+            "If a line starts with Net profit, say that amount exactly and do not add the numbers yourself. "
             if finance
-            else "When review rows are listed, name those payments. "
+            else "When review rows are listed, name the ones that answer the question. "
         )
         + "Do not invent a customer, a premium, or a login. "
         "Do not bind, pay, email, or log into a website. "
-        "Speak in a few short sentences. Do not write an ACTION line."
+        "Speak in a few short sentences, then one short question that continues the work. "
+        "Do not write an ACTION line."
     )
-    record_limit = 3600 if finance else 1800
+    record_limit = 1600 if history else (2800 if finance else 1800)
+    earlier = f"Your memory with this person:\n{history[:2200]}\n\n" if history else ""
     local_user = (
+        f"{earlier}"
         f"Office records:\n{(office_rows or desk_counts or 'No office records.')[:record_limit]}\n\n"
-        f"Request:\n{message[:800]}"
+        f"New question:\n{message[:800]}"
     )
-    public_user = f"Counts:\n{(desk_counts or 'No office counts.')[:1200]}\n\nRequest:\n{message[:800]}"
+    public_user = (
+        f"{earlier}"
+        f"Counts:\n{(desk_counts or 'No office counts.')[:1200]}\n\n"
+        f"New question:\n{message[:800]}"
+    )
     provider = str(getattr(settings, "HQ_AI_PROVIDER", "ollama")).strip().lower()
     if provider != "gemini":
         text, err = _ollama(model, system, local_user)

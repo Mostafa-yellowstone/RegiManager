@@ -444,3 +444,92 @@ class HqFoundationTests(TestCase):
         self.assertIn("Side: office expenses.", expenses)
         self.assertIn("Rent", expenses)
         self.assertIn("40.00", expenses)
+
+    def test_finance_year_and_net_profit_use_the_book_formula(self):
+        from datetime import date
+        from decimal import Decimal
+
+        from core.hq_finance import finance_audit
+        from core.models import BankAccount, BankTransaction, Client, InsuranceCompany, InsurancePolicy
+
+        client = Client.objects.create(organization=self.org, first_name="Year", last_name="Client")
+        company = InsuranceCompany.objects.create(organization=self.org, name="Progressive")
+        InsurancePolicy.objects.create(
+            organization=self.org,
+            client=client,
+            insurance_company=company,
+            policy_number="Y-2026",
+            premium=Decimal("2000.00"),
+            commission_amount=Decimal("200.00"),
+            commission_received=True,
+            broker_fee=Decimal("50.00"),
+            stage="bound",
+            status="active",
+            start_date=date(2026, 3, 1),
+            end_date=date(2026, 9, 1),
+            bound_date=date(2026, 3, 1),
+        )
+        InsurancePolicy.objects.create(
+            organization=self.org,
+            client=client,
+            insurance_company=company,
+            policy_number="Y-INACTIVE",
+            premium=Decimal("800.00"),
+            commission_amount=Decimal("40.00"),
+            commission_received=True,
+            broker_fee=Decimal("0.00"),
+            stage="bound",
+            status="inactive",
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 7, 1),
+            bound_date=date(2026, 1, 1),
+            inactive_date=date(2026, 1, 1),
+        )
+        InsurancePolicy.objects.create(
+            organization=self.org,
+            client=client,
+            insurance_company=company,
+            policy_number="Y-2025",
+            premium=Decimal("9000.00"),
+            commission_amount=Decimal("999.00"),
+            commission_received=True,
+            broker_fee=Decimal("10.00"),
+            stage="bound",
+            status="active",
+            start_date=date(2025, 3, 1),
+            end_date=date(2025, 9, 1),
+            bound_date=date(2025, 3, 1),
+        )
+
+        account = BankAccount.objects.create(organization=self.org, account_name="Insurance", balance=Decimal("0.00"))
+        BankTransaction.objects.create(
+            bank_account=account,
+            insurance_company=company,
+            transaction_type=BankTransaction.TransactionType.EXPENSE_DEBIT_TRANSFER,
+            amount=Decimal("25.00"),
+            category="Office",
+            date=date(2026, 4, 1),
+        )
+        BankTransaction.objects.create(
+            bank_account=account,
+            insurance_company=company,
+            transaction_type=BankTransaction.TransactionType.DEBIT_TRANSFER,
+            amount=Decimal("70.00"),
+            category="Transfer",
+            date=date(2026, 4, 2),
+        )
+
+        audit = finance_audit(self.org, "I need the whole commission in 2026")
+        self.assertIn("calendar year 2026", audit)
+        self.assertIn(
+            "Net profit = commission received $280.00 + broker fee $50.00 "
+            "- returned commission on inactive policies $80.00 "
+            "- Expenses + Debit Transfer $25.00 = $225.00.",
+            audit,
+        )
+        self.assertNotIn("70.00", audit)
+        self.assertNotIn("999.00", audit)
+
+        follow = finance_audit(self.org, "what is the net profit", context="User: I need the whole commission in 2026")
+        self.assertIn("calendar year 2026", follow)
+        self.assertIn("$225.00", follow)

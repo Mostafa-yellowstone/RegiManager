@@ -1729,13 +1729,29 @@
     }
 
     function financeTopic(said) {
-        return /\b(finance|financial|accounting|accountant|payment|payments|commission|expense|expenses|premium|premiums|unearned|refund)\b/.test(said);
+        return /\b(finance|financial|accounting|accountant|payment|payments|commission|expense|expenses|premium|premiums|unearned|refund|profit|net)\b/.test(said);
+    }
+
+    function financeLead() {
+        var lead = null;
+        everyAgent().forEach(function (agent) {
+            if (agent.podCode !== "K" || agent.carrier) return;
+            if (String(agent.role || "").toLowerCase().indexOf("financial reporting") !== -1) lead = agent;
+        });
+        return lead;
+    }
+
+    function explicitSwitch(said) {
+        if (/\b(go to|talk to|take me to|connect me|switch to)\b/.test(said)) return true;
+        var trimmed = said.replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+        return /^(the )?(finance|financial|accounting|dmv|psb|tlc|sales|marketing|hr|compliance|markets|market|carrier|carriers)( department| desk| boss)?$/.test(trimmed);
     }
 
     function routeAgent(text) {
         var said = String(text || "").toLowerCase();
+        if (selected && !selected.ceo && !explicitSwitch(said)) return selected;
         if (financeTopic(said)) {
-            var finance = bestInDepartment("K", said);
+            var finance = financeLead() || bestInDepartment("K", said);
             if (finance) return finance;
         }
         var carrier = findCarrier(said);
@@ -1793,7 +1809,7 @@
         }
         if (!greeted) {
             greeted = true;
-            speak("I'm the CEO. Tell me the department or the person. DMV, PSB, finance, TLC, sales, or a carrier.");
+            speak("How can I help you?");
             return;
         }
         phase = "listen";
@@ -1881,7 +1897,7 @@
             }
             if (!greeted) {
                 greeted = true;
-                speak("I'm the CEO. Type the department or the person. DMV, PSB, finance, TLC, sales, or a carrier.");
+                speak("How can I help you?");
             }
         });
     }
@@ -1919,7 +1935,7 @@
             answer.hidden = false;
             answer.textContent = "CEO: Tell me the department or the person. DMV, PSB, finance, TLC, sales, marketing, or a carrier.";
             showWork(ceoPerson, "Which department?");
-            speak("Tell me the department. DMV, PSB, finance, TLC, sales, or a carrier name.");
+            speak("How can I help you?");
             return;
         }
         var handoff = fromCeo || (selected && selected.id !== target.id);
