@@ -533,3 +533,45 @@ class HqFoundationTests(TestCase):
         follow = finance_audit(self.org, "what is the net profit", context="User: I need the whole commission in 2026")
         self.assertIn("calendar year 2026", follow)
         self.assertIn("$225.00", follow)
+
+    def test_inactive_premium_stays_on_premium_and_offers_a_nearby_figure(self):
+        from datetime import date
+        from decimal import Decimal
+
+        from core.hq_finance import finance_audit
+        from core.models import Client, InsuranceCompany, InsurancePolicy
+
+        client = Client.objects.create(organization=self.org, first_name="Inactive", last_name="Premium")
+        company = InsuranceCompany.objects.create(organization=self.org, name="Progressive")
+        InsurancePolicy.objects.create(
+            organization=self.org,
+            client=client,
+            insurance_company=company,
+            policy_number="INACT-800",
+            premium=Decimal("800.00"),
+            stage="bound",
+            status="inactive",
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 7, 1),
+            bound_date=date(2026, 1, 1),
+            inactive_date=date(2026, 2, 1),
+        )
+        InsurancePolicy.objects.create(
+            organization=self.org,
+            client=client,
+            insurance_company=company,
+            policy_number="ACTIVE-2000",
+            premium=Decimal("2000.00"),
+            stage="bound",
+            status="active",
+            start_date=date(2026, 3, 1),
+            end_date=date(2026, 9, 1),
+            bound_date=date(2026, 3, 1),
+        )
+
+        audit = finance_audit(self.org, "I want the inactive policies premium all over the year 2026")
+        self.assertIn("calendar year 2026", audit)
+        self.assertIn("Answer: Inactive policy premium in this window is $800.00 on 1 policy.", audit)
+        self.assertIn("Nearby:", audit)
+        self.assertIn("Active policy premium", audit)
+        self.assertNotIn("Insurance daily payments", audit)

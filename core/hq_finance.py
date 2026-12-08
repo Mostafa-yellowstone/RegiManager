@@ -38,6 +38,7 @@ def finance_audit(organization, message: str = "", role_code: str = "", context:
     else:
         sides = asked_sides
     topics = _topics(asked, role_code)
+    focus = _focus(asked)
     company = _named_company(organization, asked) or _named_company(organization, context or "")
     names = role_code != "financial_reporting_assistant"
     lines = [f"Audit window: {label}."]
@@ -51,6 +52,10 @@ def finance_audit(organization, message: str = "", role_code: str = "", context:
         lines.append("Side: Insurance and DMV. Each block is labeled.")
     if company is not None:
         lines.append(f"Company filter: {company.name}.")
+    if focus == "inactive_premium":
+        lines.extend(_inactive_premium(organization, start, end, company))
+        lines.append("I do not clear a payment, change a commission amount, or save an expense.")
+        return "\n".join(lines)
     if "payments" in topics:
         if "insurance" in sides:
             lines.extend(_insurance_payments(organization, start, end, names))
@@ -153,7 +158,7 @@ def _topics(message: str, role_code: str):
         topics.add("payments")
     if re.search(r"\b(premium|premiums|written|company|carrier)\b", text):
         topics.add("premium")
-    if re.search(r"\b(commission|statement|statements|unearned|inactive|return|returned|collected|uncollected)\b", text):
+    if re.search(r"\b(commission|statement|statements|unearned|returned|collected|uncollected)\b", text):
         topics.add("commission")
     if re.search(r"\b(profit|net)\b", text):
         topics.add("profit")
@@ -170,6 +175,76 @@ def _topics(message: str, role_code: str):
             return {"payments"}
         return {"payments", "premium", "commission", "expenses"}
     return topics
+
+
+def _focus(message: str) -> str:
+    """The one subject of the question. A premium question must not become a payment report."""
+    text = (message or "").lower()
+    inactive = bool(re.search(r"\binactive\b", text))
+    premium = bool(re.search(r"\bpremiums?\b", text))
+    payment = bool(re.search(r"\b(payments?|daily|uncleared|cleared|cash|zelle|checks?)\b", text))
+    commission = bool(re.search(r"\b(commission|statements?|unearned|returned|collected|uncollected)\b", text))
+    profit = bool(re.search(r"\b(profit|net)\b", text))
+    expense = bool(re.search(r"\bexpenses?\b", text))
+    if inactive and premium:
+        return "inactive_premium"
+    if inactive and not commission and not payment and not profit and not expense:
+        return "inactive_premium"
+    return ""
+
+
+def _inactive_premium(organization, start, end, company):
+    """Premium on policies that went inactive in the window, plus the nearest related figures."""
+    inactive = InsurancePolicy.objects.filter(
+        organization=organization,
+        stage__in=InsurancePolicy.BOUND_STAGES,
+        status="inactive",
+    )
+    if company is not None:
+        inactive = inactive.filter(insurance_company=company)
+    if start is not None:
+        inactive = inactive.filter(inactive_date__gte=start)
+    if end is not None:
+        inactive = inactive.filter(inactive_date__lte=end)
+    total = _q(inactive.aggregate(total=Sum("premium"))["total"])
+    count = inactive.count()
+    policy_word = "policy" if count == 1 else "policies"
+    lines = [
+        f"Answer: Inactive policy premium in this window is {_dollars(total)} on {count} {policy_word}.",
+    ]
+    rows = (
+        inactive.values("insurance_company__name")
+        .annotate(policies=Count("id"), premium=Sum("premium"))
+        .order_by("-premium")
+    )
+    shown = 0
+    for row in rows:
+        if shown >= 8:
+            break
+        name = row["insurance_company__name"] or "No company"
+        lines.append(
+            f"{name}: inactive premium {_dollars(row['premium'])} on {row['policies']} policies."
+        )
+        shown += 1
+    returned = Decimal("0.00")
+    for policy in inactive.iterator():
+        returned += policy_unearned_commission(policy)
+    active = InsurancePolicy.objects.filter(
+        organization=organization,
+        stage__in=InsurancePolicy.BOUND_STAGES,
+        status="active",
+    )
+    if company is not None:
+        active = active.filter(insurance_company=company)
+    active = filter_policies_by_quote_dates(active, start, end)
+    active_premium = _q(active.aggregate(total=Sum("premium"))["total"])
+    lines.append(
+        "Nearby: returned commission on these inactive policies is "
+        f"{_dollars(returned)}. Active policy premium in this window is {_dollars(active_premium)}. "
+        "Ask for that returned commission or the active premium next. "
+        "This is not a monthly payment and not a daily payment."
+    )
+    return lines
 
 
 def _named_company(organization, message: str):

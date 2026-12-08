@@ -135,6 +135,8 @@ def _topic_line(questions) -> str:
         for label, pattern in subjects:
             if re.search(pattern, low):
                 subject = label
+        if re.search(r"\binactive\b", low) and re.search(r"\bpremiums?\b", low):
+            subject = "inactive premium"
         named = re.search(r"\b(progressive|national general|nyaip)\b", low)
         if named:
             company = named.group(1).title() if named.group(1) != "nyaip" else "NYAIP"

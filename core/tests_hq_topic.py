@@ -24,3 +24,9 @@ class TopicMemoryTests(SimpleTestCase):
         self.assertIn("National General", topic)
         self.assertIn("payments", topic)
         self.assertIn("Show DMV payments for National General", topic)
+
+    def test_inactive_premium_is_its_own_topic(self):
+        topic = _topic_line(["I want the inactive policies premium all over 2026"])
+        self.assertIn("inactive premium", topic)
+        self.assertIn("2026", topic)
+        self.assertNotIn("payments", topic)

@@ -86,6 +86,8 @@ def advise(member, message: str, desk_counts: str, office_rows: str = "", histor
         "Do not ask them to repeat the year, the company, or Insurance versus DMV. "
         "Answer the new question as the next step on that topic. "
         + (
+            "If a line starts with Answer, say that figure first and do not replace it with a monthly payment, a daily payment, or another report. "
+            "If a line starts with Nearby, offer only that as the next check. "
             "If a line starts with Net profit, say that amount exactly and do not add the numbers yourself. "
             if finance
             else "When review rows are listed, name the ones that answer the question. "

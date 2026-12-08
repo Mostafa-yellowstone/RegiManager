@@ -1502,7 +1502,6 @@
     var speakSerial = 0;
     var askSerial = 0;
     var lastSpoken = "";
-    var micHoldUntil = 0;
     var lastHeard = "";
     var lastHeardAt = 0;
     var phase = "idle";
@@ -1516,14 +1515,19 @@
         var heard = normalizeSpeech(text);
         var spoken = normalizeSpeech(lastSpoken);
         if (!heard || !spoken) return false;
-        if (heard === spoken || spoken.indexOf(heard) !== -1 || heard.indexOf(spoken) !== -1) return true;
+        if (heard === spoken || spoken.indexOf(heard) !== -1) return true;
+        if (heard.indexOf(spoken) !== -1 && heard.length < spoken.length + 8) return true;
         var spokenSet = {};
         spoken.split(" ").forEach(function (word) { if (word.length > 2) spokenSet[word] = 1; });
         var words = heard.split(" ").filter(function (word) { return word.length > 2; });
         if (words.length < 2) return false;
         var hits = 0;
-        words.forEach(function (word) { if (spokenSet[word]) hits += 1; });
-        return hits / words.length >= 0.6;
+        var extra = 0;
+        words.forEach(function (word) {
+            if (spokenSet[word]) hits += 1;
+            else extra += 1;
+        });
+        return hits / words.length >= 0.8 && extra <= 1;
     }
 
     function cutSpeech() {
@@ -1551,18 +1555,21 @@
     }
 
     function armMic() {
-        if (!onCall || (phase !== "listen" && phase !== "talk") || !recognition || micTimer) return;
-        var wait = Math.max(0, micHoldUntil - Date.now());
-        micTimer = setTimeout(function () {
-            micTimer = null;
-            if (!onCall || phase !== "listen") return;
-            try { recognition.start(); } catch (error) { /* already listening */ }
-        }, wait + 80);
+        if (!onCall || phase === "idle" || !recognition) return;
+        if (micTimer) return;
+        try {
+            recognition.start();
+        } catch (error) {
+            micTimer = setTimeout(function () {
+                micTimer = null;
+                if (!onCall || phase === "idle" || !recognition) return;
+                try { recognition.start(); } catch (again) { /* already listening */ }
+            }, 60);
+        }
     }
 
     function doneTalking() {
         speaking = false;
-        micHoldUntil = Date.now() + 1400;
         phase = onCall ? "listen" : "idle";
         armMic();
     }
@@ -1599,7 +1606,6 @@
         speechPlaying = true;
         speaking = true;
         phase = "talk";
-        stopMic();
         lastSpoken = line;
         speakSerial += 1;
         var serial = speakSerial;
@@ -1643,7 +1649,6 @@
     function speak(text, onDone) {
         speechQueue.push({ text: text, onDone: onDone || null });
         if (phase !== "talk") phase = "talk";
-        stopMic();
         pumpSpeech();
     }
 
@@ -1805,29 +1810,42 @@
         }
         if (voiceNote) {
             voiceNote.hidden = false;
-            voiceNote.textContent = "CEO is on the line. Say a department or a person's name.";
-        }
-        if (!greeted) {
-            greeted = true;
-            speak("How can I help you?");
-            return;
+            voiceNote.textContent = "Listening. Say it once.";
         }
         phase = "listen";
         armMic();
+        if (!greeted) {
+            greeted = true;
+            speak("How can I help you?");
+        }
     }
 
     if (talk && (window.SpeechRecognition || window.webkitSpeechRecognition)) {
         var SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         recognition = new SpeechRecognition();
         recognition.lang = "en-US";
-        recognition.interimResults = false;
+        recognition.continuous = true;
+        recognition.interimResults = true;
         recognition.onresult = function (event) {
-            if (phase !== "listen" && phase !== "talk") return;
+            if (!onCall || phase === "idle") return;
             var result = event.results[event.results.length - 1];
-            if (!result || !result.isFinal) return;
+            if (!result) return;
             var said = String(result[0].transcript || "").trim();
             if (!said || isEcho(said)) return;
-            if (phase !== "talk" && Date.now() < micHoldUntil) return;
+            if (!result.isFinal) {
+                if (voiceNote) {
+                    voiceNote.hidden = false;
+                    voiceNote.textContent = "Hearing: " + said;
+                }
+                return;
+            }
+            if (speechPlaying) {
+                var extra = normalizeSpeech(said).split(" ").filter(function (word) {
+                    return word.length > 2 && normalizeSpeech(lastSpoken).indexOf(word) === -1;
+                });
+                var command = /^(stop|wait|wrong|again|hold on|finance|dmv|psb|tlc)$/.test(normalizeSpeech(said));
+                if (!command && extra.length < 2) return;
+            }
             if (/^(stop|wait|wrong|again|hold on)$/.test(normalizeSpeech(said))) {
                 cutSpeech();
                 askSerial += 1;
@@ -1838,11 +1856,11 @@
                 return;
             }
             var now = Date.now();
-            if (said.toLowerCase() === lastHeard && now - lastHeardAt < 8000) return;
-            lastHeard = said.toLowerCase();
+            var heardKey = said.toLowerCase();
+            if (now - lastHeardAt < 2000 && (heardKey === lastHeard || heardKey.indexOf(lastHeard) === 0 || lastHeard.indexOf(heardKey) === 0)) return;
+            lastHeard = heardKey;
             lastHeardAt = now;
             phase = "busy";
-            stopMic();
             message.value = said;
             speakReply = true;
             if (voiceNote) {
@@ -1865,10 +1883,11 @@
             }
         };
         recognition.onend = function () {
-            if (phase === "listen" || phase === "talk") {
-                micHoldUntil = Math.max(micHoldUntil, Date.now() + 400);
+            if (!onCall || phase === "idle") return;
+            setTimeout(function () {
+                if (!onCall || phase === "idle") return;
                 armMic();
-            }
+            }, 40);
         };
         talk.addEventListener("click", function () {
             if (onCall) {
