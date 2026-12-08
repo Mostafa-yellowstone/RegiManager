@@ -1500,6 +1500,7 @@
     }
 
     var speakSerial = 0;
+    var askSerial = 0;
     var lastSpoken = "";
     var micHoldUntil = 0;
     var lastHeard = "";
@@ -1514,14 +1515,25 @@
     function isEcho(text) {
         var heard = normalizeSpeech(text);
         var spoken = normalizeSpeech(lastSpoken);
-        if (!heard || !spoken || heard === spoken) return heard === spoken && !!heard;
+        if (!heard || !spoken) return false;
+        if (heard === spoken || spoken.indexOf(heard) !== -1 || heard.indexOf(spoken) !== -1) return true;
         var spokenSet = {};
         spoken.split(" ").forEach(function (word) { if (word.length > 2) spokenSet[word] = 1; });
         var words = heard.split(" ").filter(function (word) { return word.length > 2; });
-        if (words.length < 5) return false;
+        if (words.length < 2) return false;
         var hits = 0;
         words.forEach(function (word) { if (spokenSet[word]) hits += 1; });
-        return hits / words.length >= 0.75;
+        return hits / words.length >= 0.6;
+    }
+
+    function cutSpeech() {
+        speakSerial += 1;
+        speechQueue = [];
+        speechPlaying = false;
+        speaking = false;
+        if (window.speechSynthesis) {
+            try { window.speechSynthesis.cancel(); } catch (error) { /* already quiet */ }
+        }
     }
 
     function mentioned(text, word) {
@@ -1539,7 +1551,7 @@
     }
 
     function armMic() {
-        if (!onCall || phase !== "listen" || !recognition || micTimer) return;
+        if (!onCall || (phase !== "listen" && phase !== "talk") || !recognition || micTimer) return;
         var wait = Math.max(0, micHoldUntil - Date.now());
         micTimer = setTimeout(function () {
             micTimer = null;
@@ -1614,6 +1626,7 @@
         utter.onerror = finish;
         window.speechSynthesis.resume();
         window.speechSynthesis.speak(utter);
+        if (onCall) armMic();
     }
 
     function spokenAnswer(text) {
@@ -1663,7 +1676,7 @@
         { code: "D", words: ["customer", "intake", "reception", "caller", "support"] },
         { code: "F", words: ["commercial", "underwriting"] },
         { code: "E", words: ["auto", "car", "vehicle", "home", "renters", "condo", "personal"] },
-        { code: "N", words: ["market", "markets", "carrier", "rate", "premium", "quote", "insurance"] },
+        { code: "N", words: ["market", "markets", "carrier", "quote"] },
         { code: "B", words: ["sale", "sales", "lead", "follow"] },
         { code: "I", words: ["policy", "endorsement", "certificate"] },
         { code: "A", words: ["executive", "coo", "report", "owner", "overview"] }
@@ -1715,8 +1728,16 @@
         return fallback;
     }
 
+    function financeTopic(said) {
+        return /\b(finance|financial|accounting|accountant|payment|payments|commission|expense|expenses|premium|premiums|unearned|refund)\b/.test(said);
+    }
+
     function routeAgent(text) {
         var said = String(text || "").toLowerCase();
+        if (financeTopic(said)) {
+            var finance = bestInDepartment("K", said);
+            if (finance) return finance;
+        }
         var carrier = findCarrier(said);
         if (carrier) return carrier;
         var dept = "";
@@ -1785,11 +1806,21 @@
         recognition.lang = "en-US";
         recognition.interimResults = false;
         recognition.onresult = function (event) {
-            if (phase !== "listen") return;
+            if (phase !== "listen" && phase !== "talk") return;
             var result = event.results[event.results.length - 1];
             if (!result || !result.isFinal) return;
             var said = String(result[0].transcript || "").trim();
-            if (!said || isEcho(said) || Date.now() < micHoldUntil) return;
+            if (!said || isEcho(said)) return;
+            if (phase !== "talk" && Date.now() < micHoldUntil) return;
+            if (/^(stop|wait|wrong|again|hold on)$/.test(normalizeSpeech(said))) {
+                cutSpeech();
+                askSerial += 1;
+                askingId = null;
+                phase = "listen";
+                armMic();
+                if (voiceNote) voiceNote.textContent = "Stopped. Ask again.";
+                return;
+            }
             var now = Date.now();
             if (said.toLowerCase() === lastHeard && now - lastHeardAt < 8000) return;
             lastHeard = said.toLowerCase();
@@ -1818,7 +1849,7 @@
             }
         };
         recognition.onend = function () {
-            if (phase === "listen") {
+            if (phase === "listen" || phase === "talk") {
                 micHoldUntil = Math.max(micHoldUntil, Date.now() + 400);
                 armMic();
             }
@@ -1869,13 +1900,17 @@
     form.addEventListener("submit", function (event) {
         event.preventDefault();
         var spoken = message.value.trim();
-        if (!spoken || askingId) {
+        if (!spoken) {
             if (!askingId && phase === "busy") {
                 phase = onCall ? "listen" : "idle";
                 armMic();
             }
             return;
         }
+        message.value = "";
+        cutSpeech();
+        askSerial += 1;
+        var mine = askSerial;
         var fromCeo = !selected || selected.ceo;
         var target = routeAgent(spoken);
         var voice = speakReply;
@@ -1914,6 +1949,7 @@
             body: new URLSearchParams({ message: spoken })
         }).then(function (response) {
             return response.json().then(function (body) {
+                if (mine !== askSerial) return;
                 var text = body.response || body.error || "No answer was saved.";
                 answer.textContent = text;
                 askingId = null;
@@ -1921,6 +1957,7 @@
                 speak(spokenAnswer(text));
             });
         }).catch(function () {
+            if (mine !== askSerial) return;
             answer.textContent = "The request did not reach the office.";
             askingId = null;
             showWork(findPersonGroup(target.id), "");
