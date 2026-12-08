@@ -852,7 +852,9 @@ urlpatterns = [
     
     # HQ organization. Owner only. Work queues and AI execution are later milestones.
     path("hq/", hq_views.hq_home, name="hq-home"),
+    path("hq/office/", hq_views.hq_office, name="hq-office"),
     path("hq/setup/", hq_views.hq_initialize, name="hq-initialize"),
+    path("hq/agents/seat/", hq_views.hq_seat_agents, name="hq-seat-agents"),
     path("hq/departments/<int:department_id>/manager/", hq_views.hq_assign_manager, name="hq-assign-manager"),
     path("hq/members/add/", hq_views.hq_add_member, name="hq-add-member"),
     path("hq/departments/<int:department_id>/active/", hq_views.hq_set_active, name="hq-set-active"),

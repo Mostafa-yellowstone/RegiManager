@@ -13,7 +13,7 @@ from core.hq_models import (
     HqWorkforceMember,
     HqWorkforceRole,
 )
-from core.hq_services import add_department_member, assign_department_manager, initialize_hq
+from core.hq_services import add_department_member, assign_department_manager, initialize_hq, seat_division_agents
 from core.models import AgentTask, Organization, OrganizationMembership, StaffEmployee
 
 User = get_user_model()
@@ -60,7 +60,10 @@ class HqFoundationTests(TestCase):
         self.assertEqual(second["roles_created"], 0)
         self.assertEqual(HqDepartment.objects.filter(organization=self.org).count(), 15)
         self.assertEqual(HqWorkforceRole.objects.filter(organization=self.org, is_active=True).count(), 0)
-        self.assertEqual(HqWorkforceMember.objects.filter(kind=HqWorkforceMember.Kind.AI).count(), 0)
+        self.assertEqual(HqWorkforceMember.objects.filter(organization=self.org, kind=HqWorkforceMember.Kind.AI).count(), 72)
+        self.assertEqual(second["agents_created"], 0)
+        again = seat_division_agents(self.org, self.owner)
+        self.assertEqual(again, 0)
         personal = HqDepartment.objects.get(organization=self.org, code="E")
         self.assertEqual(personal.name, "Personal Lines")
         self.assertFalse(HqDepartment.objects.filter(organization=self.other).exists())
@@ -175,3 +178,28 @@ class HqFoundationTests(TestCase):
         response = client.post(reverse("hq-initialize"))
         self.assertEqual(response.status_code, 403)
         self.assertEqual(HqDepartment.objects.count(), 0)
+
+    def test_office_lists_database_agents_and_hides_them_from_agents(self):
+        initialize_hq(self.org, self.owner)
+        owner_client = Client()
+        owner_client.login(username="hq_owner", password="pass")
+        session = owner_client.session
+        session["active_org_id"] = self.org.id
+        session.save()
+        page = owner_client.get(reverse("hq-office"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "COO Agent")
+        self.assertContains(page, "TLC Intake Clerk")
+        self.assertContains(page, "Idle")
+        self.assertContains(page, "AI employees in the database")
+        member = HqWorkforceMember.objects.get(organization=self.org, display_name="COO Agent")
+        self.assertContains(page, f'data-agent-id="{member.id}"')
+        self.assertContains(page, "Office")
+
+        agent_client = Client()
+        agent_client.login(username="hq_agent", password="pass")
+        agent_session = agent_client.session
+        agent_session["active_org_id"] = self.org.id
+        agent_session.save()
+        denied = agent_client.get(reverse("hq-office"))
+        self.assertEqual(denied.status_code, 403)

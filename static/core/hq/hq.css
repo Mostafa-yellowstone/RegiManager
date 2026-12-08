@@ -161,3 +161,132 @@
 .hq-people li {
     margin: 0.35rem 0;
 }
+
+.office-status {
+    margin: 1rem 0;
+    font-weight: 650;
+}
+
+.office-sky {
+    background: #8ec8f0;
+    border-radius: 28px;
+    padding: 1.5rem 1rem 2rem;
+    margin-bottom: 1rem;
+}
+
+.office-stage {
+    height: 640px;
+    perspective: 1400px;
+    perspective-origin: 50% 40%;
+}
+
+.office-floor {
+    position: relative;
+    height: 520px;
+    margin: 70px 8% 0;
+    background: #e7edf2;
+    border-radius: 18px;
+    transform: rotateX(58deg) rotateZ(-28deg);
+    transform-style: preserve-3d;
+    box-shadow: 0 30px 0 #d5dde4, 0 46px 0 #c5ced6;
+}
+
+.office-glass,
+.office-kitchen,
+.office-plant,
+.office-desk {
+    position: absolute;
+}
+
+.office-glass {
+    left: 8%;
+    top: 6%;
+    width: 28%;
+    height: 22%;
+    background: rgba(255, 255, 255, 0.45);
+    border: 3px solid #8aa0b0;
+    border-radius: 6px;
+    color: #345066;
+    font-size: 0.75rem;
+    font-weight: 700;
+    display: flex;
+    align-items: flex-end;
+    padding: 0.4rem;
+}
+
+.office-kitchen {
+    right: 6%;
+    top: 8%;
+    width: 18%;
+    height: 16%;
+    background: #f7f8f6;
+    border-radius: 8px;
+    box-shadow: inset 0 -10px 0 #2f3540;
+}
+
+.office-kitchen span {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin: 8px 4px 0;
+    border-radius: 50%;
+    background: #6f8f72;
+}
+
+.office-plant {
+    width: 28px;
+    height: 28px;
+    border-radius: 50% 50% 45% 45%;
+    background: #3f8f55;
+    box-shadow: 0 16px 0 -6px #c5cdd4;
+}
+
+.office-plant--a { left: 4%; bottom: 10%; }
+.office-plant--b { right: 8%; bottom: 18%; }
+
+.office-desk {
+    width: 92px;
+    height: 64px;
+    text-decoration: none;
+    color: #142033;
+}
+
+.office-desk__top {
+    display: block;
+    height: 34px;
+    background: #f4e7cf;
+    border: 2px solid #d7c4a4;
+    border-radius: 4px;
+    box-shadow: 0 10px 0 #4d5966;
+}
+
+.office-figures {
+    position: absolute;
+    left: 8px;
+    top: -18px;
+    display: flex;
+    gap: 4px;
+}
+
+.office-person {
+    width: 14px;
+    height: 22px;
+    border-radius: 8px 8px 4px 4px;
+    background: #2457c5;
+    box-shadow: 0 -8px 0 2px #f3d2b3;
+}
+
+.office-desk:nth-child(4n) .office-person { background: #0f6e56; }
+.office-desk:nth-child(4n+1) .office-person { background: #b45309; }
+.office-desk:nth-child(4n+2) .office-person { background: #7c3aed; }
+
+.office-desk__label {
+    display: block;
+    margin-top: 12px;
+    font-size: 0.72rem;
+    font-weight: 800;
+    background: white;
+    border-radius: 999px;
+    padding: 0.1rem 0.35rem;
+    width: max-content;
+}

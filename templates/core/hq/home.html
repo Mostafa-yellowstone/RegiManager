@@ -12,7 +12,8 @@
     <header class="hq-header">
         <p class="hq-kicker">RegiManager HQ</p>
         <h1>Organization</h1>
-        <p class="hq-lead">Fifteen divisions for {{ organization.name }}. People keep their existing logins. No AI employee is running.</p>
+        <p class="hq-lead">Fifteen divisions for {{ organization.name }}. AI employees are real database rows and stand idle on the office floor. They do not run tasks.</p>
+        {% if hq_ready %}<p><a class="hq-button hq-button--small" href="{% url 'hq-office' %}">Open the office</a></p>{% endif %}
     </header>
 
     {% if messages %}
@@ -26,7 +27,7 @@
     {% if not hq_ready %}
     <section class="hq-card">
         <h2>Create the company structure</h2>
-        <p>This adds the fifteen divisions and 72 inactive role titles. It does not assign work, send messages, or start an AI employee. Running it again does not create duplicates.</p>
+        <p>This adds the fifteen divisions, 72 role titles, and one idle AI employee for each role. It does not assign work or send messages. Running it again does not create duplicates.</p>
         <form method="post" action="{% url 'hq-initialize' %}">
             {% csrf_token %}
             <button type="submit" class="hq-button">Create the fifteen divisions</button>
@@ -35,7 +36,8 @@
     {% else %}
     <section class="hq-stats">
         <p><strong>{{ departments|length }}</strong> divisions</p>
-        <p><strong>{{ role_count }}</strong> roles, <strong>{{ active_role_count }}</strong> active</p>
+        <p><strong>{{ role_count }}</strong> roles, <strong>{{ active_role_count }}</strong> running</p>
+        <p><strong>{{ ai_count }}</strong> AI employees in the database</p>
     </section>
 
     <section class="hq-card">

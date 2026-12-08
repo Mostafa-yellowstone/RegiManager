@@ -9,9 +9,15 @@ from django.db.models import Count
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
 
-from .hq_models import HqDepartment, HqDepartmentMembership, HqWorkforceRole
+from .hq_models import HqDepartment, HqDepartmentMembership, HqOfficeSettings, HqWorkforceMember, HqWorkforceRole
 from .hq_permissions import hq_organization_for
-from .hq_services import add_department_member, assign_department_manager, initialize_hq, set_department_active
+from .hq_services import (
+    add_department_member,
+    assign_department_manager,
+    initialize_hq,
+    seat_division_agents,
+    set_department_active,
+)
 from .http import deny_access
 from .models import OrganizationMembership
 
@@ -59,6 +65,9 @@ def hq_home(request):
             "placements": placements,
             "role_count": HqWorkforceRole.objects.filter(organization=organization).count(),
             "active_role_count": HqWorkforceRole.objects.filter(organization=organization, is_active=True).count(),
+            "ai_count": HqWorkforceMember.objects.filter(
+                organization=organization, kind=HqWorkforceMember.Kind.AI
+            ).count(),
             "hq_ready": bool(departments),
         },
     )
@@ -69,14 +78,31 @@ def hq_home(request):
 def hq_initialize(request):
     organization = _organization_or_deny(request)
     result = initialize_hq(organization, request.user)
-    if result["departments_created"] or result["roles_created"]:
+    if result["departments_created"] or result["roles_created"] or result["agents_created"]:
         messages.success(
             request,
-            f"Created {result['departments_created']} divisions and {result['roles_created']} inactive roles.",
+            f"Created {result['departments_created']} divisions, {result['roles_created']} roles, "
+            f"and {result['agents_created']} idle AI employees.",
         )
     else:
-        messages.info(request, "The fifteen divisions are already in place.")
+        messages.info(request, "The fifteen divisions and their AI employees are already in place.")
     return redirect("hq-home")
+
+
+@login_required
+@require_POST
+def hq_seat_agents(request):
+    organization = _organization_or_deny(request)
+    try:
+        created = seat_division_agents(organization, request.user)
+    except ValidationError as exc:
+        messages.error(request, _error_text(exc))
+    else:
+        if created:
+            messages.success(request, f"Seated {created} AI employees. They are idle until a later runtime is turned on.")
+        else:
+            messages.info(request, "Every role already has an AI employee.")
+    return redirect("hq-office")
 
 
 @login_required
@@ -145,3 +171,54 @@ def hq_set_active(request, department_id):
     state = "active" if department.is_active else "inactive"
     messages.success(request, f"{department.name} is {state}.")
     return redirect("hq-home")
+
+
+# Desk positions on the office floor, matching the open-plan layout.
+OFFICE_SLOTS = {
+    "A": (18, 16),
+    "B": (38, 18),
+    "C": (58, 14),
+    "D": (76, 20),
+    "E": (16, 40),
+    "F": (36, 42),
+    "G": (56, 40),
+    "H": (76, 44),
+    "I": (18, 64),
+    "J": (40, 66),
+    "K": (62, 68),
+    "L": (22, 84),
+    "M": (42, 86),
+    "N": (62, 84),
+    "O": (80, 78),
+}
+
+
+@login_required
+@require_http_methods(["GET"])
+def hq_office(request):
+    organization = _organization_or_deny(request)
+    agents = list(
+        HqWorkforceMember.objects.filter(organization=organization, kind=HqWorkforceMember.Kind.AI)
+        .select_related("department", "role")
+        .order_by("department__display_order", "role__display_order", "id")
+    )
+    by_department = {}
+    for agent in agents:
+        by_department.setdefault(agent.department_id, []).append(agent)
+    departments = []
+    for department in HqDepartment.objects.filter(organization=organization).order_by("display_order", "code"):
+        slot = OFFICE_SLOTS.get(department.code, (50, 50))
+        department.slot_x, department.slot_y = slot
+        department.agents = by_department.get(department.id, [])
+        departments.append(department)
+    settings = HqOfficeSettings.objects.filter(organization=organization).first()
+    return render(
+        request,
+        "core/hq/office.html",
+        {
+            "organization": organization,
+            "departments": departments,
+            "agents": agents,
+            "ai_paused": True if settings is None else settings.ai_paused,
+        },
+    )

@@ -68,7 +68,8 @@ def initialize_hq(organization, actor):
         )
         if created:
             roles_created += 1
-    if settings_created or departments_created or roles_created:
+    agents_created = _seat_roles(organization, actor, departments_ready=True)
+    if settings_created or departments_created or roles_created or agents_created:
         _event(
             organization,
             actor,
@@ -77,15 +78,55 @@ def initialize_hq(organization, actor):
                 "departments_created": departments_created,
                 "roles_created": roles_created,
                 "settings_created": settings_created,
+                "agents_created": agents_created,
             },
         )
     return {
         "settings": settings,
         "departments_created": departments_created,
         "roles_created": roles_created,
+        "agents_created": agents_created,
         "department_count": HqDepartment.objects.filter(organization=organization).count(),
         "role_count": HqWorkforceRole.objects.filter(organization=organization).count(),
     }
+
+
+def _seat_roles(organization, actor, departments_ready=False):
+    """One AI employee per role. They are records only: idle, with no runtime."""
+    created = 0
+    roles = HqWorkforceRole.objects.filter(organization=organization).select_related("department")
+    if not roles.exists():
+        if departments_ready:
+            return 0
+        raise ValidationError("Create the fifteen divisions first.")
+    for role in roles:
+        member, was_created = HqWorkforceMember.objects.get_or_create(
+            organization=organization,
+            role=role,
+            defaults={
+                "kind": HqWorkforceMember.Kind.AI,
+                "department": role.department,
+                "display_name": role.title,
+                "is_active": True,
+            },
+        )
+        if not was_created:
+            continue
+        member.full_clean()
+        created += 1
+    if created:
+        _event(
+            organization,
+            actor,
+            "agents_seated",
+            {"agents_created": created},
+        )
+    return created
+
+
+@transaction.atomic
+def seat_division_agents(organization, actor):
+    return _seat_roles(organization, actor)
 
 
 @transaction.atomic
