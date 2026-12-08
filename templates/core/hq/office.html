@@ -4,16 +4,25 @@
 {% block title %}Office · {{ organization.name }} | RegiManager{% endblock %}
 
 {% block portal_head %}
-<link rel="stylesheet" href="{% static 'core/hq/hq.css' %}?v=hq-4">
+<link rel="stylesheet" href="{% static 'core/hq/hq.css' %}?v=hq-6">
 {% endblock %}
 
 {% block portal_content %}
 <main class="hq-page office-page">
-    <header class="hq-header">
-        <p class="hq-kicker">RegiManager HQ</p>
-        <h1>Office</h1>
-        <p class="hq-lead">Drag to look around the floor. Click a person, then ask in writing or call them by voice. They answer out loud and work from this office’s records. They do not email anyone or change a policy.</p>
-        <p><a class="hq-button hq-button--small" href="{% url 'hq-home' %}">Organization</a></p>
+    <header class="hq-header office-header">
+        <div class="office-header__main">
+            <p class="hq-kicker">RegiManager HQ</p>
+            <div class="office-header__title-row">
+                <h1>Office</h1>
+                {% if agents %}
+                <span class="office-live-pill"><span class="office-live-dot" aria-hidden="true"></span>{{ agents|length }} seated</span>
+                {% endif %}
+            </div>
+            <p class="hq-lead">Drag to orbit, right-drag to pan, scroll to zoom. Click any seated employee to ask them in writing or call them by voice.</p>
+        </div>
+        <div class="office-header__actions">
+            <a class="hq-button hq-button--small" href="{% url 'hq-home' %}">Organization</a>
+        </div>
     </header>
 
     {% if messages %}
@@ -36,16 +45,34 @@
     {% else %}
     {{ office_pods|json_script:"office-pods" }}
     <div class="office-layout" id="office-floor">
-        <div class="office-stage-3d">
-            <button type="button" class="hq-button hq-button--small office-fs" id="office-fullscreen">Full screen</button>
+        <div class="office-stage-3d" id="office-stage">
+            <div class="office-hud-top">
+                <div class="office-cam-bar" role="group" aria-label="Camera views">
+                    <button type="button" class="office-cam-btn is-active" data-cam-preset="overview">Overview</button>
+                    <button type="button" class="office-cam-btn" data-cam-preset="front">Front view</button>
+                    <button type="button" class="office-cam-btn" data-cam-preset="executive">Executive wing</button>
+                    <button type="button" class="office-cam-btn" data-cam-preset="operations">Floor desks</button>
+                    <button type="button" class="office-cam-btn" data-cam-preset="boardroom">Boardroom</button>
+                    <button type="button" class="office-cam-btn" data-cam-preset="top">Top plan</button>
+                </div>
+                <div class="office-hud-right">
+                    <button type="button" class="hq-button hq-button--small office-focus-btn" id="office-focus" hidden>Zoom to person</button>
+                    <button type="button" class="hq-button hq-button--small office-fs" id="office-fullscreen">Full screen</button>
+                </div>
+            </div>
+            <div id="office-hover-tip" class="office-hover-tip" hidden>
+                <strong id="office-hover-name"></strong>
+                <span id="office-hover-role"></span>
+            </div>
             <canvas id="office-canvas" aria-label="Three dimensional office"></canvas>
             <p id="office-fallback" class="office-fallback" hidden>This browser could not start the 3D view. The people are listed below.</p>
-            <p class="office-hint">Drag to orbit. Scroll to zoom. Click a person.</p>
+            <p class="office-hint">Drag to orbit · Right-drag to pan · Scroll to zoom · Click a person</p>
         </div>
         <aside class="office-panel" id="office-panel">
             <p class="hq-kicker">Employee</p>
             <h2 id="office-agent-name">Select someone on the floor</h2>
-            <p id="office-agent-role" class="hq-muted">Their desk is tied to a database row.</p>
+            <p id="office-agent-role" class="hq-muted">Click any seated employee in 3D or from the roster below.</p>
+            <div id="office-agent-meta" class="office-agent-meta" hidden></div>
             <form id="office-ask" hidden>
                 {% csrf_token %}
                 <label for="office-message">Ask them</label>
@@ -60,37 +87,43 @@
         </aside>
     </div>
 
-    <section class="hq-card">
-        <h2>Recent requests</h2>
-        {% if turns %}
-        <ul class="hq-people">
-            {% for turn in turns %}
-            <li><strong>{{ turn.member.display_name }}</strong> · {{ turn.get_status_display }} · {{ turn.request_text|truncatechars:80 }}</li>
-            {% endfor %}
-        </ul>
-        {% else %}
-        <p class="hq-muted">No one has been asked yet.</p>
-        {% endif %}
-    </section>
+    <div class="office-below-grid">
+        <section class="hq-card">
+            <h2>Recent requests</h2>
+            {% if turns %}
+            <ul class="hq-people">
+                {% for turn in turns %}
+                <li><strong>{{ turn.member.display_name }}</strong> · {{ turn.get_status_display }} · {{ turn.request_text|truncatechars:80 }}</li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="hq-muted">No one has been asked yet.</p>
+            {% endif %}
+        </section>
 
-    <section class="hq-card">
-        <h2>Everyone seated</h2>
-        {% for department in departments %}
-        <h3 id="division-{{ department.code }}">{{ department.code }}. {{ department.name }}</h3>
-        <ul class="hq-people">
-            {% for agent in department.agents %}
-            <li data-agent-id="{{ agent.id }}">
-                <button type="button" class="office-roster" data-pick="{{ agent.id }}">{{ agent.display_name }}</button>
-                · record {{ agent.id }} · Idle
-            </li>
-            {% empty %}
-            <li class="hq-muted">No employee in this division.</li>
-            {% endfor %}
-        </ul>
-        {% endfor %}
-    </section>
+        <section class="hq-card office-roster-card">
+            <h2>Everyone seated</h2>
+            <div class="office-roster-grid">
+                {% for department in departments %}
+                <div class="office-roster-dept">
+                    <h3 id="division-{{ department.code }}">{{ department.code }}. {{ department.name }}</h3>
+                    <ul class="hq-people">
+                        {% for agent in department.agents %}
+                        <li data-agent-id="{{ agent.id }}">
+                            <button type="button" class="office-roster" data-pick="{{ agent.id }}">{{ agent.display_name }}</button>
+                            · record {{ agent.id }} · Idle
+                        </li>
+                        {% empty %}
+                        <li class="hq-muted">No employee in this division.</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endfor %}
+            </div>
+        </section>
+    </div>
     <script src="{% static 'core/vendor/three.min.js' %}?v=r160"></script>
-    <script src="{% static 'core/hq/office.js' %}?v=hq-4"></script>
+    <script src="{% static 'core/hq/office.js' %}?v=hq-6"></script>
     {% endif %}
 </main>
 {% endblock %}
