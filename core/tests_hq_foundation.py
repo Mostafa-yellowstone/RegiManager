@@ -266,3 +266,42 @@ class HqFoundationTests(TestCase):
         other_session.save()
         hidden = other_client.post(reverse("hq-ask-agent", args=[outsider.id]), {"message": "Report."})
         self.assertEqual(hidden.status_code, 404)
+
+    def test_company_agent_reads_rate_from_the_newest_quote(self):
+        from decimal import Decimal
+
+        from core.hq_services import seat_company_rate_agents
+        from core.insurance_desk_models import InsuranceQuoteOption
+        from core.models import InsuranceCompany, InsuranceQuoteLead
+
+        initialize_hq(self.org, self.owner)
+        company = InsuranceCompany.objects.create(organization=self.org, name="Progressive")
+        lead = InsuranceQuoteLead.objects.create(
+            organization=self.org,
+            client_name="Nour Ali",
+            phone="5551112222",
+            stage="quoted",
+        )
+        InsuranceQuoteOption.objects.create(
+            lead=lead,
+            company=company,
+            carrier_name="Progressive",
+            term_premium=Decimal("1500.00"),
+            term_months=6,
+        )
+        created = seat_company_rate_agents(self.org, self.owner)
+        self.assertEqual(created, 1)
+        agent = HqWorkforceMember.objects.get(organization=self.org, display_name="Progressive Insurance Agent")
+        self.assertEqual(agent.department.code, "N")
+        client = Client()
+        client.login(username="hq_owner", password="pass")
+        session = client.session
+        session["active_org_id"] = self.org.id
+        session.save()
+        answer = client.post(reverse("hq-ask-agent", args=[agent.id]), {"message": "What is the rate?"})
+        self.assertEqual(answer.status_code, 200)
+        body = answer.json()["response"]
+        self.assertIn("1500.00", body)
+        self.assertIn("6 months", body)
+        self.assertIn("Nour Ali", body)
+        self.assertIn("do not log into the carrier", body.lower())

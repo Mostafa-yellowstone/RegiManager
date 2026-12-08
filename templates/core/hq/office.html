@@ -114,7 +114,7 @@
                         {% for agent in department.agents %}
                         <li data-agent-id="{{ agent.id }}">
                             <button type="button" class="office-roster" data-pick="{{ agent.id }}">{{ agent.display_name }}</button>
-                            · record {{ agent.id }} · Idle
+                            · record {{ agent.id }}{% if agent.rate_label %} · {{ agent.rate_label }}{% else %} · Idle{% endif %}
                         </li>
                         {% empty %}
                         <li class="hq-muted">No employee in this division.</li>
@@ -126,7 +126,7 @@
         </section>
     </div>
     <script src="{% static 'core/vendor/three.min.js' %}?v=r160"></script>
-    <script src="{% static 'core/hq/office.js' %}?v=hq-6"></script>
+    <script src="{% static 'core/hq/office.js' %}?v=hq-7"></script>
     {% endif %}
 </main>
 {% endblock %}

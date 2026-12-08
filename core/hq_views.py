@@ -18,13 +18,14 @@ from .hq_models import (
     HqWorkforceMember,
     HqWorkforceRole,
 )
-from .hq_desk import newest_quote, refresh_newest_quote
+from .hq_desk import company_rate_line, newest_quote, refresh_newest_quote
 from .hq_runtime import ask_agent
 from .hq_permissions import hq_organization_for
 from .hq_services import (
     add_department_member,
     assign_department_manager,
     initialize_hq,
+    seat_company_rate_agents,
     seat_division_agents,
     set_department_active,
 )
@@ -209,6 +210,7 @@ OFFICE_PODS = {
 def hq_office(request):
     organization = _organization_or_deny(request)
     initialize_hq(organization, request.user)
+    seat_company_rate_agents(organization, request.user)
     quote = refresh_newest_quote(organization) or newest_quote(organization)
     agents = list(
         HqWorkforceMember.objects.filter(organization=organization, kind=HqWorkforceMember.Kind.AI)
@@ -222,6 +224,11 @@ def hq_office(request):
     pods = []
     for department in HqDepartment.objects.filter(organization=organization).order_by("display_order", "code"):
         seated = by_department.get(department.id, [])
+        for agent in seated:
+            agent.rate_label = ""
+            role_code = agent.role.code if agent.role_id else ""
+            if role_code.startswith("carrier_rate_"):
+                agent.rate_label = company_rate_line(organization, int(role_code.rsplit("_", 1)[-1]))
         department.agents = seated
         departments.append(department)
         x, z = OFFICE_PODS.get(department.code, (0, 0))
@@ -237,6 +244,7 @@ def hq_office(request):
                         "name": agent.display_name,
                         "role": agent.role.title if agent.role_id else "",
                         "responsibility": agent.role.responsibility if agent.role_id else "",
+                        "rate": getattr(agent, "rate_label", ""),
                         "ask_url": reverse("hq-ask-agent", args=[agent.id]),
                     }
                     for agent in seated

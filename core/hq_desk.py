@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from django.db import models
 from django.db.models import Count
 from django.utils import timezone
 
@@ -10,7 +11,43 @@ def _count(qs):
     return qs.count()
 
 
-def desk_brief(organization, department_code: str) -> str:
+def company_rate_line(organization, company_id: int) -> str:
+    """The rate already filed on the newest quote for one insurance company."""
+    from .insurance_desk_models import InsuranceQuoteOption
+    from .models import InsuranceCompany
+
+    company = InsuranceCompany.objects.filter(organization=organization, id=company_id).first()
+    if company is None:
+        return "This company is not on file for this office."
+    found = newest_quote(organization)
+    if not found:
+        return f"No quote is on file yet, so I have no {company.name} rate. I do not log into the carrier."
+    lead = found["lead"]
+    option = (
+        InsuranceQuoteOption.objects.filter(lead=lead)
+        .filter(models.Q(company=company) | models.Q(carrier_name__iexact=company.name))
+        .order_by("-id")
+        .first()
+    )
+    if option is None or not option.term_premium:
+        return (
+            f"No {company.name} rate is filed on the newest quote ({lead.client_name}, stage {lead.stage}). "
+            "Run that company in the quote engine, then ask me again. I do not log into the carrier."
+        )
+    return (
+        f"{company.name} rate on the newest quote ({lead.client_name}): "
+        f"${option.term_premium} for {option.term_months} months. Decision {option.decision}."
+    )
+
+
+def desk_brief(organization, department_code: str, role_code: str = "") -> str:
+    if (role_code or "").startswith("carrier_rate_"):
+        raw = role_code.rsplit("_", 1)[-1]
+        if raw.isdigit():
+            try:
+                return company_rate_line(organization, int(raw))
+            except Exception:
+                return "I could not read that company's rate just now. Nothing was changed."
     code = (department_code or "").upper()
     reader = _READERS.get(code, _office_counts)
     try:

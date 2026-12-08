@@ -51,7 +51,8 @@ def ask_agent(member, actor, message: str) -> HqAgentTurn:
         )
         status = HqAgentTurn.Status.REFUSED
     else:
-        facts = desk_brief(member.organization, code)
+        role_code = role.code if role else ""
+        facts = desk_brief(member.organization, code, role_code)
         counts = _counts_only(facts)
         advice = ""
         try:

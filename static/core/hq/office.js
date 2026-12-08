@@ -1311,7 +1311,10 @@
         roleNode.textContent = (agent.role ? agent.role + " — " : "") + agent.responsibility;
         var grp = findPersonGroup(agent.id);
         if (metaNode) {
-            if (grp && grp.userData.podCode) {
+            if (agent.rate) {
+                metaNode.textContent = agent.rate;
+                metaNode.hidden = false;
+            } else if (grp && grp.userData.podCode) {
                 metaNode.textContent = grp.userData.podCode + " · " + grp.userData.podName;
                 metaNode.hidden = false;
             } else {

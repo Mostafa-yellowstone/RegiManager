@@ -130,6 +130,68 @@ def seat_division_agents(organization, actor):
 
 
 @transaction.atomic
+def seat_company_rate_agents(organization, actor):
+    """One AI insurance agent per company. They only read a rate already filed on the newest quote."""
+    from .models import InsuranceCompany
+
+    department = HqDepartment.objects.filter(organization=organization, code="N").first()
+    if department is None:
+        return 0
+    created = 0
+    companies = InsuranceCompany.objects.filter(organization=organization).order_by("name", "id")
+    for index, company in enumerate(companies, start=1):
+        code = f"carrier_rate_{company.id}"
+        title = f"{company.name} Insurance Agent"
+        responsibility = (
+            f"Read the {company.name} rate already filed on the newest quote. Do not log into the carrier."
+        )
+        role, _made = HqWorkforceRole.objects.get_or_create(
+            organization=organization,
+            code=code,
+            defaults={
+                "department": department,
+                "title": title,
+                "autonomy": HqWorkforceRole.Autonomy.SUPERVISED,
+                "responsibility": responsibility,
+                "is_active": True,
+                "display_order": 200 + index,
+            },
+        )
+        role_updates = []
+        if role.department_id != department.id:
+            role.department = department
+            role_updates.append("department")
+        if role.title != title:
+            role.title = title
+            role_updates.append("title")
+        if role.responsibility != responsibility:
+            role.responsibility = responsibility
+            role_updates.append("responsibility")
+        if role_updates:
+            role.save(update_fields=[*role_updates])
+        member, was_created = HqWorkforceMember.objects.get_or_create(
+            organization=organization,
+            role=role,
+            defaults={
+                "kind": HqWorkforceMember.Kind.AI,
+                "department": department,
+                "display_name": title,
+                "is_active": True,
+            },
+        )
+        if was_created:
+            created += 1
+        elif member.display_name != title or member.department_id != department.id:
+            member.display_name = title
+            member.department = department
+            member.is_active = True
+            member.save(update_fields=["display_name", "department", "is_active"])
+    if created:
+        _event(organization, actor, "carrier_agents_seated", {"agents_created": created})
+    return created
+
+
+@transaction.atomic
 def assign_department_manager(department, membership, actor):
     if membership.organization_id != department.organization_id:
         raise ValidationError("The manager must belong to this organization.")
