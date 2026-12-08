@@ -259,6 +259,29 @@ class HqFoundationTests(TestCase):
         self.assertEqual(blocked.json()["status"], "refused")
         self.assertIn("can't bind", blocked.json()["response"])
 
+    def test_agent_files_an_office_task_from_its_engine(self):
+        from unittest.mock import patch
+
+        from core.agent_portal_models import AgentTask
+
+        initialize_hq(self.org, self.owner)
+        sales = HqWorkforceMember.objects.get(organization=self.org, display_name="Lead Qualification Agent")
+        client = Client()
+        client.login(username="hq_owner", password="pass")
+        session = client.session
+        session["active_org_id"] = self.org.id
+        session.save()
+        advice = "The lead still needs a driver.\nACTION: task | Confirm the driver | Ask for the missing driver before the quote."
+        with patch("core.hq_runtime.advise", return_value=advice):
+            answer = client.post(reverse("hq-ask-agent", args=[sales.id]), {"message": "What should I do next?"})
+        self.assertEqual(answer.status_code, 200)
+        body = answer.json()["response"]
+        self.assertIn("office task", body)
+        self.assertNotIn("ACTION:", body)
+        self.assertIn("did not email", body)
+        task = AgentTask.objects.get(organization=self.org, title="Confirm the driver")
+        self.assertEqual(task.assigned_to_id, self.owner_membership.id)
+
         outsider = HqWorkforceMember.objects.get(organization=self.org, display_name="COO Agent")
         other_client = Client()
         other_client.login(username="hq_out", password="pass")

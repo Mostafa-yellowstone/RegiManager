@@ -59,17 +59,20 @@ def ask_agent(member, actor, message: str) -> HqAgentTurn:
             advice = advise(member, text, counts)
         except Exception:
             advice = ""
+        spoken, action = _split_action(advice)
+        filed = _file_office_task(member, actor, action) if action else None
         prepared = (
-            f"For your request — {text}\n{advice}\n"
-            if advice
+            f"For your request — {text}\n{spoken}\n"
+            if spoken
             else f"For your request — {text}\n"
         )
+        action_line = f"I opened office task #{filed.id}: {filed.title}.\n" if filed else ""
         response = (
             f"I'm {title} in {member.department.name}. {responsibility}\n\n"
             f"From this office, right now:\n{facts}\n\n"
             f"{prepared}"
-            "I prepared this as an internal note. I did not email anyone, "
-            "change a policy stage, or move money."
+            f"{action_line}"
+            "I did not email anyone, change a policy stage, or move money."
         )
         status = HqAgentTurn.Status.COMPLETED
     return HqAgentTurn.objects.create(
@@ -95,6 +98,43 @@ def _counts_only(facts: str) -> str:
     if "Newest quote on file:" in text:
         text = text.split("Newest quote on file:")[0].strip()
     return text or "No office counts."
+
+
+def _split_action(advice: str):
+    spoken = []
+    action = None
+    for line in (advice or "").splitlines():
+        if line.strip().lower().startswith("action:"):
+            parts = [part.strip() for part in line.split("|")]
+            if len(parts) >= 3 and "task" in parts[0].lower():
+                action = (parts[1][:200], parts[2][:2000])
+            continue
+        spoken.append(line)
+    return "\n".join(spoken).strip(), action
+
+
+def _file_office_task(member, actor, action):
+    from core.agent_portal_models import AgentTask
+    from core.models import OrganizationMembership
+
+    title, description = action
+    if not title:
+        return None
+    membership = OrganizationMembership.objects.filter(
+        organization=member.organization,
+        user=actor,
+        is_active=True,
+    ).first()
+    if membership is None:
+        return None
+    return AgentTask.objects.create(
+        organization=member.organization,
+        assigned_to=membership,
+        created_by=actor,
+        title=title,
+        description=f"{member.display_name}: {description}",
+        status=AgentTask.Status.TODO,
+    )
 
 
 def _blocked_action(text: str) -> str:

@@ -1,9 +1,10 @@
 """Role advice for one HQ employee.
 
-Uses the same Gemini models as the public assistant, with Google Search so the
-role can check public process (DMV, TLC, carrier pages) without logging in.
-Office records stay in the local desk brief. This call gets counts and the
-request only — no phone, license, VIN, or password.
+The office brain is an open-source model on this machine (Ollama). Each
+department uses the model that fits that desk. Gemini is only a fallback when
+a key is set and the local model does not answer. Office records stay in the
+local desk brief. This call gets counts and the request only — no phone,
+license, VIN, or password.
 """
 
 from __future__ import annotations
@@ -38,13 +39,28 @@ FOCUS = {
 }
 
 
+# Open-source engines. Clerical desks stay on the fast model. Judgment desks
+# use the larger model and fall back to HQ_OLLAMA_MODEL when it is not pulled.
+_JUDGMENT = {"A", "F", "I", "K", "M", "O"}
+
+
+def engine_for(department_code: str) -> str:
+    default = str(getattr(settings, "HQ_OLLAMA_MODEL", "qwen2.5:7b") or "qwen2.5:7b")
+    if department_code in _JUDGMENT and default.endswith(":7b"):
+        return default.replace(":7b", ":14b")
+    return default
+
+
 def hq_ai_enabled() -> bool:
     if "test" in sys.argv:
         return False
     flag = str(getattr(settings, "HQ_AI_ENABLED", True)).strip().lower()
     if flag in {"0", "false", "no"}:
         return False
-    return bool(getattr(settings, "GEMINI_API_KEY", ""))
+    provider = str(getattr(settings, "HQ_AI_PROVIDER", "ollama")).strip().lower()
+    if provider == "gemini":
+        return bool(getattr(settings, "GEMINI_API_KEY", ""))
+    return bool(getattr(settings, "HQ_OLLAMA_URL", ""))
 
 
 def advise(member, message: str, desk_counts: str) -> str:
@@ -56,17 +72,61 @@ def advise(member, message: str, desk_counts: str) -> str:
     responsibility = role.responsibility if role else ""
     code = member.department.code if member.department_id else ""
     department = member.department.name if member.department_id else "Office"
+    autonomy = role.autonomy if role else "supervised"
     focus = FOCUS.get(code, "the work of this role")
+    model = engine_for(code)
     system = (
-        f"You are {title} in the {department} division of a New York insurance and DMV office. "
-        f"Your job: {responsibility} Focus on {focus}. "
-        "Use Google Search for public steps and official pages. "
+        f"You are {title}, the specialist for this desk in the {department} division "
+        f"of a New York insurance and DMV office. Your job: {responsibility} "
+        f"Focus on {focus}. Autonomy: {autonomy}. "
         "Use only the office counts below for this company's files. "
-        "Do not invent a customer, a premium, or a carrier login. "
-        "Do not bind, cancel, issue, pay, refund, or send a message. "
-        "Give the next steps a person in this role should take. Keep it under 180 words."
+        "Do not invent a customer, a premium, or a login. "
+        "Do the job inside RegiManager. When the request needs a next step, end with one line exactly: "
+        "ACTION: task | short title | what the office should do. "
+        "Do not bind, cancel, issue, pay, refund, send a message, or log into a website. "
+        "Carrier quoting stays on the quote runner. Keep it under 180 words."
     )
     user = f"Office counts:\n{desk_counts}\n\nRequest:\n{message}"
+    provider = str(getattr(settings, "HQ_AI_PROVIDER", "ollama")).strip().lower()
+    if provider != "gemini":
+        text = _ollama(model, system, user)
+        if not text and model != settings.HQ_OLLAMA_MODEL:
+            text = _ollama(settings.HQ_OLLAMA_MODEL, system, user)
+            model = settings.HQ_OLLAMA_MODEL
+        if text:
+            return f"Open-source engine {model}.\n{text}"
+    return _gemini(system, user)
+
+
+def _ollama(model: str, system: str, user: str) -> str:
+    url = f"{settings.HQ_OLLAMA_URL}/api/chat"
+    body = {
+        "model": model,
+        "stream": False,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user[:4000]},
+        ],
+        "options": {"temperature": 0.2},
+    }
+    try:
+        response = requests.post(url, json=body, timeout=(2, 25))
+    except requests.RequestException:
+        logger.warning("HQ open-source engine %s did not answer", model)
+        return ""
+    if response.status_code != 200:
+        logger.warning("HQ open-source engine %s returned HTTP %s", model, response.status_code)
+        return ""
+    try:
+        payload = response.json()
+    except ValueError:
+        return ""
+    return str((payload.get("message") or {}).get("content") or "").strip()
+
+
+def _gemini(system: str, user: str) -> str:
+    if not getattr(settings, "GEMINI_API_KEY", ""):
+        return ""
     body = {
         "system_instruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [{"text": user[:4000]}]}],
@@ -101,5 +161,5 @@ def advise(member, message: str, desk_counts: str) -> str:
             parts = (candidate.get("content") or {}).get("parts") or []
             text = "".join(part.get("text", "") for part in parts if not part.get("thought")).strip()
             if text:
-                return text
+                return f"Gemini fallback {model}.\n{text}"
     return ""
