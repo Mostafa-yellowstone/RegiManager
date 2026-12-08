@@ -83,23 +83,25 @@
     }
 
     function replay() {
-        if (replaying || navigator.onLine === false) return refreshBadge();
-        return DB.listItems(userId).then(function (items) {
-            var due = items.filter(function (i) { return i.status === 'pending' || i.status === 'auth'; });
-            if (!due.length) return refreshBadge();
-            replaying = true;
-            refreshBadge();
-            return DB.replayAll({ userId: userId, csrfToken: csrfToken(), source: pageId }).then(function (summary) {
+        return dropLiveAsks().then(function () {
+            if (replaying || navigator.onLine === false) return refreshBadge();
+            return DB.listItems(userId).then(function (items) {
+                var due = items.filter(function (i) { return i.status === 'pending' || i.status === 'auth'; });
+                if (!due.length) return refreshBadge();
+                replaying = true;
+                refreshBadge();
+                return DB.replayAll({ userId: userId, csrfToken: csrfToken(), source: pageId }).then(function (summary) {
+                    replaying = false;
+                    if (!summary) return refreshBadge();
+                    if (summary.synced) notifySynced(summary);
+                    if (summary.waitMs) scheduleRetry(summary.waitMs);
+                    return refreshBadge();
+                });
+            }).catch(function () {
                 replaying = false;
-                if (!summary) return refreshBadge();
-                if (summary.synced) notifySynced(summary);
-                if (summary.waitMs) scheduleRetry(summary.waitMs);
+                scheduleRetry(30000);
                 return refreshBadge();
             });
-        }).catch(function () {
-            replaying = false;
-            scheduleRetry(30000);
-            return refreshBadge();
         });
     }
 
@@ -191,7 +193,17 @@
         updatedAt: Date.now(),
     }).catch(function () {});
 
+    function dropLiveAsks() {
+        return DB.listItems(userId).then(function (items) {
+            var stuck = items.filter(function (item) {
+                return /\/hq\/agents\/\d+\/ask\/?/.test(item.url || '');
+            });
+            return Promise.all(stuck.map(function (item) { return DB.deleteItem(item.key); }));
+        }).then(function () { return refreshBadge(); }).catch(function () {});
+    }
+
     navigator.serviceWorker.register(swUrl, { scope: '/' }).catch(function () {});
+    dropLiveAsks();
 
     try {
         var channel = new BroadcastChannel(DB.CHANNEL);

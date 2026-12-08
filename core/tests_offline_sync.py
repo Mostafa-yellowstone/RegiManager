@@ -273,5 +273,5 @@ class ServiceWorkerEndpointTests(TestCase):
 
         with open(finders.find("core/js/offline-queue-db.js"), encoding="utf-8") as handle:
             source = handle.read()
-        for word in ("auth", "admin", "api", "password", "login", "logout", "ocr", "search", "esign", "pdf"):
+        for word in ("auth", "admin", "api", "password", "login", "logout", "ocr", "search", "esign", "pdf", "hq/agents"):
             self.assertIn(word, source)

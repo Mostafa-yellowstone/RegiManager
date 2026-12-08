@@ -1,6 +1,6 @@
-{% load static %}/* RegiManager service worker: offline-queue-v2 */
+{% load static %}/* RegiManager service worker: offline-queue-v3 */
 {% if offline_queue_enabled %}
-importScripts('{% static "core/js/offline-queue-db.js" %}?v=oq-2');
+importScripts('{% static "core/js/offline-queue-db.js" %}?v=oq-3');
 
 var DB = self.RMOfflineDB;
 var SERVER_DOWN = { 502: 1, 503: 1, 504: 1 };

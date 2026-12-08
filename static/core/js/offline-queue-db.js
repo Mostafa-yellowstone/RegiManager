@@ -16,9 +16,10 @@
     var UNSAFE = { POST: 1, PUT: 1, PATCH: 1, DELETE: 1 };
     var RETRY_STATUSES = { 409: 1, 502: 1, 503: 1, 504: 1 };
 
-    // Writes that need a live answer (searches, OCR, previews, downloads) or carry credentials are never queued.
+    // Writes that need a live answer (searches, OCR, previews, downloads, office asks) or carry credentials are never queued.
     var SKIP_PREFIX = /^\/(auth|admin|api|sign|static|media|i18n|assistant)\//i;
     var SKIP_SEGMENT = /(^|\/)([^\/]*(ocr|search|preview|lookup|import|export|backup|restore|heartbeat|logout|login|password|esign|signature)[^\/]*|wait|pdf|print)(\/|$)|\.pdf$/i;
+    var SKIP_LIVE = /\/hq\/agents\/\d+\/ask\/?$/i;
 
     var dbPromise = null;
 
@@ -95,6 +96,7 @@
         if (!UNSAFE[String(method || '').toUpperCase()]) return false;
         var parsed = new URL(url, root.location.href);
         if (parsed.origin !== root.location.origin) return false;
+        if (SKIP_LIVE.test(parsed.pathname)) return false;
         return !SKIP_PREFIX.test(parsed.pathname) && !SKIP_SEGMENT.test(parsed.pathname);
     }
 

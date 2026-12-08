@@ -1966,6 +1966,13 @@
         }).then(function (response) {
             return response.json().then(function (body) {
                 if (mine !== askSerial) return;
+                if (body && body.queued) {
+                    answer.textContent = "That question needs a live answer, so it was not saved offline. Ask again.";
+                    askingId = null;
+                    showWork(findPersonGroup(target.id), "");
+                    doneTalking();
+                    return;
+                }
                 var text = body.response || body.error || "No answer was saved.";
                 answer.textContent = text;
                 askingId = null;
