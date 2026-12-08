@@ -4116,3 +4116,12 @@ class ContactMessage(models.Model):
 
 from .expense_models import Expense, ExpenseLabel, ExpenseWatchSettings  # noqa: E402,F401
 from .organization_backup_models import OrganizationBackupSettings  # noqa: E402,F401
+
+from .hq_models import (  # noqa: E402,F401
+    HqDepartment,
+    HqDepartmentMembership,
+    HqFoundationEvent,
+    HqOfficeSettings,
+    HqWorkforceMember,
+    HqWorkforceRole,
+)

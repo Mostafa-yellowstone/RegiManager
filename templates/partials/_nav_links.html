@@ -43,6 +43,9 @@
 <a href="{% url 'spaces-home' %}" class="nav-link {% if 'spaces' in request.path or 'inventory' in request.path %}active{% endif %}" role="menuitem">Spaces</a>
 {% endif %}
 {% endif %}
+{% if user_nav_role == "PSB Owner" %}
+<a href="{% url 'hq-home' %}" class="nav-link {% if request.path|slice:':4' == '/hq/' %}active{% endif %}" role="menuitem">HQ</a>
+{% endif %}
 {% if can_manage_email_marketing %}
 <a href="{% url 'email-marketing-home' %}" class="nav-link {% if 'email-marketing' in request.path %}active{% endif %}" role="menuitem">
     <span class="nav-label nav-label--full">Email Marketing</span>

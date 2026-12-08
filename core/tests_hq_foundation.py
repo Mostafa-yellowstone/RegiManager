@@ -1,0 +1,177 @@
+"""HQ organization foundation: fifteen divisions, human placements, inactive roles."""
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.test import Client, TestCase
+from django.urls import reverse
+
+from core.hq_catalog import DEPARTMENTS, ROLES
+from core.hq_models import (
+    HqDepartment,
+    HqDepartmentMembership,
+    HqFoundationEvent,
+    HqWorkforceMember,
+    HqWorkforceRole,
+)
+from core.hq_services import add_department_member, assign_department_manager, initialize_hq
+from core.models import AgentTask, Organization, OrganizationMembership, StaffEmployee
+
+User = get_user_model()
+
+
+class HqFoundationTests(TestCase):
+    def setUp(self):
+        self.org = Organization.objects.create(name="HQ Org", city="Brooklyn", state="NY")
+        self.other = Organization.objects.create(name="Other Org", city="Queens", state="NY")
+        self.owner = User.objects.create_user(username="hq_owner", password="pass", first_name="Amina", last_name="Owner")
+        self.agent = User.objects.create_user(username="hq_agent", password="pass", first_name="Sam", last_name="Agent")
+        self.outsider = User.objects.create_user(username="hq_out", password="pass")
+        self.owner_membership = OrganizationMembership.objects.create(
+            user=self.owner,
+            organization=self.org,
+            role=OrganizationMembership.Role.OWNER,
+            is_active=True,
+        )
+        self.agent_membership = OrganizationMembership.objects.create(
+            user=self.agent,
+            organization=self.org,
+            role=OrganizationMembership.Role.AGENT,
+            is_active=True,
+        )
+        self.outsider_membership = OrganizationMembership.objects.create(
+            user=self.outsider,
+            organization=self.other,
+            role=OrganizationMembership.Role.OWNER,
+            is_active=True,
+        )
+
+    def test_catalog_has_fifteen_divisions_and_seventy_two_roles(self):
+        self.assertEqual(len(DEPARTMENTS), 15)
+        self.assertEqual(len(ROLES), 72)
+        self.assertEqual([row[0] for row in DEPARTMENTS], list("ABCDEFGHIJKLMNO"))
+        self.assertEqual(len({row[1] for row in ROLES}), 72)
+
+    def test_initialize_is_idempotent_and_leaves_roles_inactive(self):
+        first = initialize_hq(self.org, self.owner)
+        second = initialize_hq(self.org, self.owner)
+        self.assertEqual(first["departments_created"], 15)
+        self.assertEqual(first["roles_created"], 72)
+        self.assertEqual(second["departments_created"], 0)
+        self.assertEqual(second["roles_created"], 0)
+        self.assertEqual(HqDepartment.objects.filter(organization=self.org).count(), 15)
+        self.assertEqual(HqWorkforceRole.objects.filter(organization=self.org, is_active=True).count(), 0)
+        self.assertEqual(HqWorkforceMember.objects.filter(kind=HqWorkforceMember.Kind.AI).count(), 0)
+        personal = HqDepartment.objects.get(organization=self.org, code="E")
+        self.assertEqual(personal.name, "Personal Lines")
+        self.assertFalse(HqDepartment.objects.filter(organization=self.other).exists())
+
+    def test_manager_must_share_the_organization(self):
+        initialize_hq(self.org, self.owner)
+        department = HqDepartment.objects.get(organization=self.org, code="A")
+        with self.assertRaises(ValidationError):
+            assign_department_manager(department, self.outsider_membership, self.owner)
+        department.refresh_from_db()
+        self.assertIsNone(department.manager_membership_id)
+        assign_department_manager(department, self.agent_membership, self.owner)
+        department.refresh_from_db()
+        self.assertEqual(department.manager_membership_id, self.agent_membership.id)
+
+    def test_one_person_can_sit_in_two_divisions(self):
+        initialize_hq(self.org, self.owner)
+        sales = HqDepartment.objects.get(organization=self.org, code="B")
+        personal = HqDepartment.objects.get(organization=self.org, code="E")
+        add_department_member(sales, self.agent_membership, "Producer desk", self.owner)
+        add_department_member(personal, self.agent_membership, "Auto clerk", self.owner)
+        self.assertEqual(
+            HqDepartmentMembership.objects.filter(organization_membership=self.agent_membership).count(),
+            2,
+        )
+        self.assertEqual(HqWorkforceMember.objects.filter(kind=HqWorkforceMember.Kind.HUMAN).count(), 2)
+
+    def test_inactive_department_rejects_a_new_person(self):
+        initialize_hq(self.org, self.owner)
+        marketing = HqDepartment.objects.get(organization=self.org, code="C")
+        marketing.is_active = False
+        marketing.save(update_fields=["is_active"])
+        with self.assertRaises(ValidationError):
+            add_department_member(marketing, self.agent_membership, "Writer", self.owner)
+        self.assertFalse(HqDepartmentMembership.objects.filter(department=marketing).exists())
+
+    def test_cross_organization_person_is_rejected(self):
+        initialize_hq(self.org, self.owner)
+        finance = HqDepartment.objects.get(organization=self.org, code="K")
+        with self.assertRaises(ValidationError):
+            add_department_member(finance, self.outsider_membership, "Bookkeeper", self.owner)
+
+    def test_events_are_appended(self):
+        initialize_hq(self.org, self.owner)
+        created = HqFoundationEvent.objects.filter(organization=self.org, event_type="department_created").count()
+        self.assertEqual(created, 15)
+        self.assertTrue(
+            HqFoundationEvent.objects.filter(organization=self.org, event_type="foundation_initialized").exists()
+        )
+
+    def test_existing_staff_records_are_untouched(self):
+        initialize_hq(self.org, self.owner)
+        self.assertEqual(AgentTask.objects.count(), 0)
+        self.assertEqual(StaffEmployee.objects.count(), 0)
+
+    def test_owner_page_creates_the_structure_and_hides_it_from_agents(self):
+        owner_client = Client()
+        owner_client.login(username="hq_owner", password="pass")
+        session = owner_client.session
+        session["active_org_id"] = self.org.id
+        session.save()
+        home = owner_client.get(reverse("hq-home"))
+        self.assertEqual(home.status_code, 200)
+        self.assertContains(home, "Create the fifteen divisions")
+        self.assertContains(home, ">HQ<")
+        posted = owner_client.post(reverse("hq-initialize"))
+        self.assertRedirects(posted, reverse("hq-home"))
+        self.assertEqual(HqDepartment.objects.filter(organization=self.org).count(), 15)
+        again = owner_client.get(reverse("hq-home"))
+        self.assertContains(again, "Executive Management")
+        self.assertContains(again, "Technology &amp; Data")
+
+        agent_client = Client()
+        agent_client.login(username="hq_agent", password="pass")
+        agent_session = agent_client.session
+        agent_session["active_org_id"] = self.org.id
+        agent_session.save()
+        denied = agent_client.get(reverse("hq-home"))
+        self.assertEqual(denied.status_code, 403)
+        denied_post = agent_client.post(reverse("hq-initialize"))
+        self.assertEqual(denied_post.status_code, 403)
+
+    def test_owner_can_assign_a_manager_from_the_page(self):
+        initialize_hq(self.org, self.owner)
+        department = HqDepartment.objects.get(organization=self.org, code="G")
+        client = Client()
+        client.login(username="hq_owner", password="pass")
+        session = client.session
+        session["active_org_id"] = self.org.id
+        session.save()
+        response = client.post(
+            reverse("hq-assign-manager", args=[department.id]),
+            {"membership_id": self.agent_membership.id},
+        )
+        self.assertRedirects(response, reverse("hq-home"))
+        department.refresh_from_db()
+        self.assertEqual(department.manager_membership_id, self.agent_membership.id)
+        missing = client.post(
+            reverse("hq-assign-manager", args=[department.id]),
+            {"membership_id": self.outsider_membership.id},
+        )
+        self.assertEqual(missing.status_code, 404)
+        department.refresh_from_db()
+        self.assertEqual(department.manager_membership_id, self.agent_membership.id)
+
+    def test_setup_post_without_csrf_is_rejected(self):
+        client = Client(enforce_csrf_checks=True)
+        client.login(username="hq_owner", password="pass")
+        session = client.session
+        session["active_org_id"] = self.org.id
+        session.save()
+        response = client.post(reverse("hq-initialize"))
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(HqDepartment.objects.count(), 0)

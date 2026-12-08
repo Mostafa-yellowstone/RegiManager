@@ -106,6 +106,7 @@ from core.insurance_producer_views import (
     settle_insurance_producer,
 )
 from core.batch_card import batch_number_card
+from core import hq_views
 from core import insurance_area_views
 from core import insurance_renewal_views
 from core import insurance_client_views
@@ -849,6 +850,13 @@ urlpatterns = [
     path("dashboard/inventory/", inventory_list, name="inventory-list"),
     path("dashboard/inventory/<int:inventory_id>/", inventory_detail, name="inventory-detail"),
     
+    # HQ organization. Owner only. Work queues and AI execution are later milestones.
+    path("hq/", hq_views.hq_home, name="hq-home"),
+    path("hq/setup/", hq_views.hq_initialize, name="hq-initialize"),
+    path("hq/departments/<int:department_id>/manager/", hq_views.hq_assign_manager, name="hq-assign-manager"),
+    path("hq/members/add/", hq_views.hq_add_member, name="hq-add-member"),
+    path("hq/departments/<int:department_id>/active/", hq_views.hq_set_active, name="hq-set-active"),
+
     # Insurance area
     path("insurance/", insurance_area_views.insurance_home, name="insurance-home"),
     path("insurance/pipeline/", insurance_area_views.insurance_pipeline, name="insurance-pipeline"),

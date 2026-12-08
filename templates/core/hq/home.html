@@ -1,0 +1,156 @@
+{% extends "base_portal.html" %}
+{% load static %}
+
+{% block title %}HQ · {{ organization.name }} | RegiManager{% endblock %}
+
+{% block portal_head %}
+<link rel="stylesheet" href="{% static 'core/hq/hq.css' %}?v=hq-1">
+{% endblock %}
+
+{% block portal_content %}
+<main class="hq-page">
+    <header class="hq-header">
+        <p class="hq-kicker">RegiManager HQ</p>
+        <h1>Organization</h1>
+        <p class="hq-lead">Fifteen divisions for {{ organization.name }}. People keep their existing logins. No AI employee is running.</p>
+    </header>
+
+    {% if messages %}
+    <div class="hq-messages">
+        {% for message in messages %}
+        <p class="hq-message hq-message--{{ message.tags }}">{{ message }}</p>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if not hq_ready %}
+    <section class="hq-card">
+        <h2>Create the company structure</h2>
+        <p>This adds the fifteen divisions and 72 inactive role titles. It does not assign work, send messages, or start an AI employee. Running it again does not create duplicates.</p>
+        <form method="post" action="{% url 'hq-initialize' %}">
+            {% csrf_token %}
+            <button type="submit" class="hq-button">Create the fifteen divisions</button>
+        </form>
+    </section>
+    {% else %}
+    <section class="hq-stats">
+        <p><strong>{{ departments|length }}</strong> divisions</p>
+        <p><strong>{{ role_count }}</strong> roles, <strong>{{ active_role_count }}</strong> active</p>
+    </section>
+
+    <section class="hq-card">
+        <h2>Divisions</h2>
+        <div class="hq-table-wrap">
+            <table class="hq-table">
+                <thead>
+                    <tr>
+                        <th>Code</th>
+                        <th>Division</th>
+                        <th>Manager</th>
+                        <th>People</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for department in departments %}
+                    <tr>
+                        <td>{{ department.code }}</td>
+                        <td>
+                            <strong>{{ department.name }}</strong>
+                            <span class="hq-muted">{{ department.description }}</span>
+                        </td>
+                        <td>
+                            <form method="post" action="{% url 'hq-assign-manager' department.id %}" class="hq-inline">
+                                {% csrf_token %}
+                                <select name="membership_id" required>
+                                    <option value="">Choose a person</option>
+                                    {% for person in people %}
+                                    <option value="{{ person.id }}" {% if department.manager_membership_id == person.id %}selected{% endif %}>
+                                        {{ person.user.get_full_name|default:person.user.username }} · {{ person.get_role_display }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                                <button type="submit" class="hq-button hq-button--small">Save</button>
+                            </form>
+                        </td>
+                        <td>{{ department.member_count }}</td>
+                        <td>
+                            <form method="post" action="{% url 'hq-set-active' department.id %}">
+                                {% csrf_token %}
+                                {% if department.is_active %}
+                                <input type="hidden" name="is_active" value="0">
+                                <button type="submit" class="hq-button hq-button--quiet">Deactivate</button>
+                                {% else %}
+                                <input type="hidden" name="is_active" value="1">
+                                <span class="hq-muted">Inactive</span>
+                                <button type="submit" class="hq-button hq-button--small">Activate</button>
+                                {% endif %}
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="hq-card">
+        <h2>Add a person to a division</h2>
+        <p class="hq-muted">The same person can sit in more than one division. An inactive division will not take a new person.</p>
+        <form method="post" action="{% url 'hq-add-member' %}" class="hq-form">
+            {% csrf_token %}
+            <label>Division
+                <select name="department_id" required>
+                    {% for department in departments %}
+                    <option value="{{ department.id }}">{{ department.code }}. {{ department.name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>Person
+                <select name="membership_id" required>
+                    {% for person in people %}
+                    <option value="{{ person.id }}">{{ person.user.get_full_name|default:person.user.username }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>Job title
+                <input type="text" name="job_title" maxlength="120" required placeholder="Personal lines manager">
+            </label>
+            <label>Reports to
+                <select name="reporting_manager_id">
+                    <option value="">No one yet</option>
+                    {% for placement in placements %}
+                    <option value="{{ placement.id }}">{{ placement.organization_membership.user.get_username }} · {{ placement.department.code }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>Status
+                <select name="employment_status">
+                    <option value="active">Active</option>
+                    <option value="on_leave">On leave</option>
+                </select>
+            </label>
+            <button type="submit" class="hq-button">Add to division</button>
+        </form>
+    </section>
+
+    {% if placements %}
+    <section class="hq-card">
+        <h2>People</h2>
+        <ul class="hq-people">
+            {% for placement in placements %}
+            <li>
+                <strong>{{ placement.organization_membership.user.get_full_name|default:placement.organization_membership.user.username }}</strong>
+                · {{ placement.job_title }}
+                · {{ placement.department.code }}. {{ placement.department.name }}
+                {% if placement.reporting_manager %}
+                <span class="hq-muted">reports to {{ placement.reporting_manager.organization_membership.user.get_username }}</span>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+    {% endif %}
+</main>
+{% endblock %}

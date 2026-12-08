@@ -1,0 +1,177 @@
+"""Owner actions that create the HQ organization. Idempotent and organization-scoped."""
+
+from __future__ import annotations
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+
+from .hq_catalog import DEPARTMENTS, ROLES
+from .hq_models import (
+    HqDepartment,
+    HqDepartmentMembership,
+    HqFoundationEvent,
+    HqOfficeSettings,
+    HqWorkforceMember,
+    HqWorkforceRole,
+)
+
+
+def _event(organization, actor, event_type, payload):
+    HqFoundationEvent.objects.create(
+        organization=organization,
+        actor=actor,
+        event_type=event_type,
+        payload=payload,
+    )
+
+
+@transaction.atomic
+def initialize_hq(organization, actor):
+    """Create the fifteen divisions and the inactive role catalog. A second call adds nothing."""
+    settings, settings_created = HqOfficeSettings.objects.get_or_create(organization=organization)
+    departments_created = 0
+    roles_created = 0
+    departments = {}
+    for code, name, description, order in DEPARTMENTS:
+        department, created = HqDepartment.objects.get_or_create(
+            organization=organization,
+            code=code,
+            defaults={
+                "name": name,
+                "description": description,
+                "department_type": "operations",
+                "display_order": order,
+                "is_active": True,
+            },
+        )
+        departments[code] = department
+        if created:
+            departments_created += 1
+            _event(
+                organization,
+                actor,
+                "department_created",
+                {"code": code, "name": name, "department_id": department.id},
+            )
+    for index, (department_code, role_code, title, autonomy, responsibility) in enumerate(ROLES, start=1):
+        role, created = HqWorkforceRole.objects.get_or_create(
+            organization=organization,
+            code=role_code,
+            defaults={
+                "department": departments[department_code],
+                "title": title,
+                "autonomy": autonomy,
+                "responsibility": responsibility,
+                "is_active": False,
+                "display_order": index,
+            },
+        )
+        if created:
+            roles_created += 1
+    if settings_created or departments_created or roles_created:
+        _event(
+            organization,
+            actor,
+            "foundation_initialized",
+            {
+                "departments_created": departments_created,
+                "roles_created": roles_created,
+                "settings_created": settings_created,
+            },
+        )
+    return {
+        "settings": settings,
+        "departments_created": departments_created,
+        "roles_created": roles_created,
+        "department_count": HqDepartment.objects.filter(organization=organization).count(),
+        "role_count": HqWorkforceRole.objects.filter(organization=organization).count(),
+    }
+
+
+@transaction.atomic
+def assign_department_manager(department, membership, actor):
+    if membership.organization_id != department.organization_id:
+        raise ValidationError("The manager must belong to this organization.")
+    if not membership.is_active:
+        raise ValidationError("The manager's membership is inactive.")
+    department.manager_membership = membership
+    department.full_clean()
+    department.save(update_fields=["manager_membership", "updated_at"])
+    _event(
+        department.organization,
+        actor,
+        "manager_assigned",
+        {
+            "department_id": department.id,
+            "code": department.code,
+            "membership_id": membership.id,
+        },
+    )
+    return department
+
+
+@transaction.atomic
+def add_department_member(department, membership, job_title, actor, reporting_manager=None, employment_status="active"):
+    title = (job_title or "").strip()
+    if not title:
+        raise ValidationError("A job title is required.")
+    if not department.is_active:
+        raise ValidationError("This department is inactive.")
+    if membership.organization_id != department.organization_id:
+        raise ValidationError("That person belongs to another organization.")
+    if not membership.is_active:
+        raise ValidationError("That person's membership is inactive.")
+    if reporting_manager is not None and reporting_manager.organization_id != department.organization_id:
+        raise ValidationError("The reporting manager belongs to another organization.")
+    placement, created = HqDepartmentMembership.objects.get_or_create(
+        department=department,
+        organization_membership=membership,
+        defaults={
+            "organization": department.organization,
+            "job_title": title,
+            "reporting_manager": reporting_manager,
+            "employment_status": employment_status,
+            "is_active": True,
+        },
+    )
+    if not created:
+        raise ValidationError("That person is already in this department.")
+    placement.full_clean()
+    user = membership.user
+    name = (user.get_full_name() or "").strip() or user.get_username()
+    member = HqWorkforceMember(
+        organization=department.organization,
+        kind=HqWorkforceMember.Kind.HUMAN,
+        department=department,
+        department_membership=placement,
+        display_name=name,
+        is_active=True,
+    )
+    member.full_clean()
+    member.save()
+    _event(
+        department.organization,
+        actor,
+        "member_added",
+        {
+            "department_id": department.id,
+            "code": department.code,
+            "membership_id": membership.id,
+            "placement_id": placement.id,
+            "job_title": title,
+        },
+    )
+    return placement
+
+
+@transaction.atomic
+def set_department_active(department, is_active, actor):
+    department.is_active = bool(is_active)
+    department.save(update_fields=["is_active", "updated_at"])
+    _event(
+        department.organization,
+        actor,
+        "department_activated" if department.is_active else "department_deactivated",
+        {"department_id": department.id, "code": department.code},
+    )
+    return department

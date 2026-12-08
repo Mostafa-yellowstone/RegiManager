@@ -1,0 +1,107 @@
+"""The fifteen HQ divisions and the 72 inactive role titles.
+
+Names are the approved job titles. This module only describes them.
+Creating rows is an owner action, not a migration.
+"""
+
+from __future__ import annotations
+
+# code, name, description, display order
+DEPARTMENTS = (
+    ("A", "Executive Management", "Company-wide monitoring, reporting, and escalation.", 1),
+    ("B", "Sales & Business Development", "Lead research, qualification, follow-up, and pipeline visibility.", 2),
+    ("C", "Marketing", "Strategy, content, social, SEO, and campaign reporting.", 3),
+    ("D", "Customer Relations", "Reception, intake, routing, and support preparation.", 4),
+    ("E", "Personal Lines", "Personal auto, home, renters, condo, and personal renewals.", 5),
+    ("F", "Commercial Lines", "Commercial intake, submission files, and quote comparison.", 6),
+    ("G", "TLC Operations", "TLC intake, documents, installments, renewals, and service routing.", 7),
+    ("H", "DMV / PSB Operations", "Registration, MV-82, and other PSB service preparation.", 8),
+    ("I", "Policy Operations", "Policy checks, endorsement classification, and certificate drafts.", 9),
+    ("J", "Service & Retention", "Cases, claims intake, renewals, and retention review.", 10),
+    ("K", "Finance & Accounting", "Payment, commission, and expense review. No execution.", 11),
+    ("L", "HR & Administration", "Recruiting, onboarding, training, and attendance follow-up.", 12),
+    ("M", "Compliance & QA", "Document checks, license dates, and quality review.", 13),
+    ("N", "Markets & Carrier Relations", "Carrier information and submission status. No carrier logins.", 14),
+    ("O", "Technology & Data", "Support requests, automation logs, and data checks.", 15),
+)
+
+# department code, role code, exact title, autonomy, one-line responsibility
+# Autonomy is a label for later runtime work. Every role is created inactive.
+ROLES = (
+    ("A", "coo_agent", "COO Agent", "assisted", "Brief the owner from queue counts, without customer or finance rows."),
+    ("A", "executive_assistant_agent", "Executive Assistant Agent", "supervised", "Draft an internal note on work the supervisor already opened."),
+    ("A", "operations_reporting_agent", "Operations Reporting Agent", "autonomous", "Write an internal report of queue counts."),
+    ("A", "exception_monitoring_agent", "Exception Monitoring Agent", "autonomous", "Open an internal item when work is unassigned or overdue."),
+    ("B", "lead_research_agent", "Lead Research Agent", "supervised", "Keep manual research notes. Do not invent a lead."),
+    ("B", "lead_qualification_agent", "Lead Qualification Agent", "hybrid", "Read a quote lead and propose a department."),
+    ("B", "sales_followup_agent", "Sales Follow-up Agent", "supervised", "Draft a follow-up note. Do not send it."),
+    ("B", "appointment_coordination_agent", "Appointment Coordination Agent", "supervised", "Track appointment tasks on a manual work item."),
+    ("B", "sales_reporting_agent", "Sales Reporting Agent", "autonomous", "Count quote-lead work by status."),
+    ("C", "marketing_strategist_agent", "Marketing Strategist Agent", "supervised", "Draft a marketing plan on a manual item."),
+    ("C", "content_creator_agent", "Content Creator Agent", "supervised", "Draft content. Do not publish it."),
+    ("C", "social_media_agent", "Social Media Agent", "supervised", "Draft a social post. Do not post it."),
+    ("C", "seo_agent", "SEO Agent", "supervised", "Draft SEO notes on a manual item."),
+    ("C", "campaign_analyst_agent", "Campaign Analyst Agent", "autonomous", "Report email campaign status."),
+    ("C", "creative_design_agent", "Creative Design Agent", "assisted", "Write a design brief. Do not generate artwork."),
+    ("D", "reception_agent", "Reception Agent", "hybrid", "Propose a department for a new inquiry."),
+    ("D", "customer_intake_agent", "Customer Intake Agent", "supervised", "Check an intake record for missing fields."),
+    ("D", "customer_routing_agent", "Customer Routing Agent", "hybrid", "Propose a handoff. A person accepts it."),
+    ("D", "customer_support_agent", "Customer Support Agent", "supervised", "Draft a reply. Do not claim coverage is active."),
+    ("E", "personal_auto_intake_agent", "Personal Auto Intake Agent", "supervised", "Prepare a personal-auto intake checklist."),
+    ("E", "personal_auto_data_collection_agent", "Personal Auto Data Collection Agent", "hybrid", "List missing drivers, vehicles, and documents."),
+    ("E", "personal_auto_document_checker", "Personal Auto Document Checker", "autonomous", "Mark which personal-auto documents are missing."),
+    ("E", "personal_auto_quote_preparation_agent", "Personal Auto Quote Preparation Agent", "supervised", "Organize an existing quote file. Do not log into a carrier."),
+    ("E", "home_insurance_file_clerk", "Home Insurance File Clerk", "supervised", "Organize a home, renters, or condo file."),
+    ("E", "personal_lines_renewal_clerk", "Personal Lines Renewal Clerk", "supervised", "Draft a renewal reminder. Do not send it."),
+    ("F", "commercial_intake_agent", "Commercial Intake Agent", "supervised", "Prepare a commercial intake checklist."),
+    ("F", "business_information_collector", "Business Information Collector", "supervised", "List missing business details."),
+    ("F", "risk_information_collector", "Risk Information Collector", "supervised", "List missing risk details. Do not classify a risk."),
+    ("F", "commercial_submission_preparation_agent", "Commercial Submission Preparation Agent", "supervised", "Assemble a submission file from records that exist."),
+    ("F", "underwriting_followup_agent", "Underwriting Follow-up Agent", "supervised", "Draft an underwriting follow-up note."),
+    ("F", "commercial_quote_comparison_assistant", "Commercial Quote Comparison Assistant", "supervised", "Compare quote options already on the lead."),
+    ("G", "tlc_intake_clerk", "TLC Intake Clerk", "supervised", "Prepare a TLC intake checklist."),
+    ("G", "tlc_document_checker", "TLC Document Checker", "autonomous", "Mark which TLC documents are missing."),
+    ("G", "tlc_installment_reconciliation_assistant", "TLC Installment Reconciliation Assistant", "supervised", "List unpaid TLC installments. Do not mark them paid."),
+    ("G", "tlc_renewal_clerk", "TLC Renewal Clerk", "supervised", "Draft a TLC renewal note. Do not send it."),
+    ("G", "tlc_service_router", "TLC Service Router", "hybrid", "Propose a TLC handoff. A person accepts it."),
+    ("H", "dmv_intake_agent", "DMV Intake Agent", "supervised", "Prepare a DMV intake checklist from a service record."),
+    ("H", "document_checklist_agent", "Document Checklist Agent", "autonomous", "Mark which service documents are missing."),
+    ("H", "registration_processing_assistant", "Registration Processing Assistant", "supervised", "Prepare a registration file. Do not create a new service type."),
+    ("H", "psb_service_coordinator", "PSB Service Coordinator", "supervised", "Route a PSB service note to the right person."),
+    ("H", "dmv_followup_agent", "DMV Follow-up Agent", "supervised", "Draft a DMV follow-up note. Do not send it."),
+    ("I", "policy_data_verification_agent", "Policy Data Verification Agent", "autonomous", "List missing policy fields."),
+    ("I", "endorsement_request_classifier", "Endorsement Request Classifier", "hybrid", "Propose an endorsement type. Do not write the transaction."),
+    ("I", "policy_processing_assistant", "Policy Processing Assistant", "supervised", "Prepare a processing checklist. Do not bind."),
+    ("I", "certificate_preparation_agent", "Certificate Preparation Agent", "supervised", "Draft a certificate. Do not mark it issued."),
+    ("I", "policy_quality_checker", "Policy Quality Checker", "autonomous", "List quality gaps on a policy file."),
+    ("J", "customer_case_router", "Customer Case Router", "hybrid", "Propose a department for a customer case."),
+    ("J", "claims_intake_assistant", "Claims Intake Assistant", "supervised", "Organize a claim intake. Do not decide coverage."),
+    ("J", "renewal_reminder_agent", "Renewal Reminder Agent", "supervised", "Draft a renewal reminder. Do not send it."),
+    ("J", "renewal_document_collector", "Renewal Document Collector", "supervised", "List documents missing for a renewal."),
+    ("J", "customer_retention_analyst", "Customer Retention Analyst", "assisted", "Draft a retention note when a person opens the file."),
+    ("K", "payment_reconciliation_assistant", "Payment Reconciliation Assistant", "supervised", "Suggest a payment match. Do not clear it."),
+    ("K", "commission_statement_matcher", "Commission Statement Matcher", "supervised", "Suggest a statement match. Do not change commission math."),
+    ("K", "expense_categorization_assistant", "Expense Categorization Assistant", "supervised", "Suggest an expense category. Do not save it."),
+    ("K", "financial_reporting_assistant", "Financial Reporting Assistant", "autonomous", "Write totals only. No customer names or account numbers."),
+    ("L", "recruitment_coordinator", "Recruitment Coordinator", "supervised", "Track a recruiting task. Do not create a login."),
+    ("L", "onboarding_assistant", "Onboarding Assistant", "supervised", "Draft an onboarding list. Do not grant access."),
+    ("L", "training_coordinator", "Training Coordinator", "supervised", "Track a training task."),
+    ("L", "attendance_monitoring_assistant", "Attendance Monitoring Assistant", "autonomous", "Open a follow-up from attendance records."),
+    ("L", "performance_reporting_assistant", "Performance Reporting Assistant", "autonomous", "Count completed, overdue, and returned work."),
+    ("M", "document_compliance_checker", "Document Compliance Checker", "autonomous", "List missing documents on an assigned file."),
+    ("M", "license_expiration_monitor", "License Expiration Monitor", "autonomous", "Open an item from a license date. Do not judge legal status."),
+    ("M", "workflow_audit_assistant", "Workflow Audit Assistant", "assisted", "Summarize audit events when a person asks."),
+    ("M", "quality_control_assistant", "Quality Control Assistant", "supervised", "List quality exceptions for a person to review."),
+    ("N", "carrier_information_assistant", "Carrier Information Assistant", "supervised", "Read carrier name and license dates. Never credentials."),
+    ("N", "appointment_expiration_monitor", "Appointment Expiration Monitor", "supervised", "Watch carrier license dates. There is no appointment record."),
+    ("N", "market_research_assistant", "Market Research Assistant", "supervised", "Keep market research on a manual item."),
+    ("N", "carrier_submission_status_tracker", "Carrier Submission Status Tracker", "supervised", "Read quote-option status. Do not log into a carrier."),
+    ("O", "it_support_assistant", "IT Support Assistant", "supervised", "Track an internal support request."),
+    ("O", "automation_monitoring_agent", "Automation Monitoring Agent", "autonomous", "Report automation log failures."),
+    ("O", "data_quality_assistant", "Data Quality Assistant", "autonomous", "List leads missing a phone, driver, or vehicle."),
+    ("O", "system_health_monitoring_agent", "System Health Monitoring Agent", "autonomous", "Report when Redis or the job broker does not answer."),
+)
+
+
+def department_by_code():
+    return {code: (name, description, order) for code, name, description, order in DEPARTMENTS}
