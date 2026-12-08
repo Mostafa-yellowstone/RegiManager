@@ -74,12 +74,12 @@
         <aside class="office-panel" id="office-panel">
             <p class="hq-kicker">Now speaking with</p>
             <h2 id="office-agent-name">CEO</h2>
-            <p id="office-agent-role" class="hq-muted">Standing in the middle. Say the service you want and they will take you there.</p>
+            <p id="office-agent-role" class="hq-muted">Standing in the middle. Say a department or a person and they will take you there.</p>
             <div id="office-agent-meta" class="office-agent-meta" hidden></div>
             <form id="office-ask">
                 {% csrf_token %}
                 <label for="office-message">Ask them</label>
-                <textarea id="office-message" name="message" rows="4" maxlength="2000" placeholder="Say the service in English: a quote, a rate, TLC, DMV, or a person's name."></textarea>
+                <textarea id="office-message" name="message" rows="4" maxlength="2000" placeholder="Say a department or a person: DMV, PSB, finance, TLC, sales, or Progressive."></textarea>
                 <div class="office-actions">
                     <button type="submit" class="hq-button" id="office-send">Ask</button>
                     <button type="button" class="hq-button hq-button--quiet" id="office-talk" aria-pressed="false">Voice channel</button>
@@ -126,7 +126,7 @@
         </section>
     </div>
     <script src="{% static 'core/vendor/three.min.js' %}?v=r160"></script>
-    <script src="{% static 'core/hq/office.js' %}?v=hq-11"></script>
+    <script src="{% static 'core/hq/office.js' %}?v=hq-12"></script>
     {% endif %}
 </main>
 {% endblock %}

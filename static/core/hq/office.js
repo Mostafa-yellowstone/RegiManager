@@ -1180,7 +1180,7 @@
         var tex = new THREE.CanvasTexture(label);
         if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
         var sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true }));
-        sprite.position.set(pod.x, 3.25, pod.z);
+        sprite.position.set(pod.code === "N" ? 6.4 : pod.x, pod.code === "N" ? 3.45 : 3.25, pod.code === "N" ? 8.05 : pod.z);
         sprite.scale.set(3.4, 0.62, 1);
         scene.add(sprite);
         podSigns.push(sprite);
@@ -1203,13 +1203,22 @@
         }
 
         if (pod.code === "N") {
-            staff.forEach(function (agent, index) {
-                var sx = pod.x + (index - (staff.length - 1) / 2) * 1.72;
-                placePerson(agent, sx, pod.z - 1.15, index);
+            // Center of the Markets glass room: one row of 3, and the three carriers directly behind them.
+            var centerX = 6.4;
+            var pitchX = 2.15;
+            var frontZ = 9.35;
+            var backZ = 12.0;
+            var front = staff.slice(0, 3);
+            front.forEach(function (agent, index) {
+                var sx = centerX + (index - (front.length - 1) / 2) * pitchX;
+                placePerson(agent, sx, frontZ, index);
             });
             carriers.forEach(function (agent, index) {
-                var sx = pod.x + (index - (carriers.length - 1) / 2) * 2.35;
-                placePerson(agent, sx, pod.z + 2.05, index + staff.length);
+                var sx = centerX + (index - (Math.max(carriers.length, 1) - 1) / 2) * pitchX;
+                placePerson(agent, sx, backZ, index + front.length);
+            });
+            staff.slice(3).forEach(function (agent, index) {
+                placePerson(agent, centerX - pitchX * 2, frontZ, index + front.length + carriers.length);
             });
             return;
         }
@@ -1503,14 +1512,14 @@
     function isEcho(text) {
         var heard = normalizeSpeech(text);
         var spoken = normalizeSpeech(lastSpoken);
-        if (!heard || !spoken) return false;
-        if (spoken.indexOf(heard) !== -1 || heard.indexOf(spoken) !== -1) return true;
+        if (!heard || !spoken || heard === spoken) return heard === spoken && !!heard;
         var spokenSet = {};
-        spoken.split(" ").forEach(function (word) { if (word) spokenSet[word] = 1; });
-        var words = heard.split(" ").filter(Boolean);
+        spoken.split(" ").forEach(function (word) { if (word.length > 2) spokenSet[word] = 1; });
+        var words = heard.split(" ").filter(function (word) { return word.length > 2; });
+        if (words.length < 5) return false;
         var hits = 0;
         words.forEach(function (word) { if (spokenSet[word]) hits += 1; });
-        return words.length > 0 && hits / words.length >= 0.6;
+        return hits / words.length >= 0.75;
     }
 
     function mentioned(text, word) {
@@ -1544,29 +1553,72 @@
         armMic();
     }
 
-    function speak(text) {
-        speakSerial += 1;
-        var serial = speakSerial;
-        lastSpoken = String(text || "").replace(/\s+/g, " ").slice(0, 420);
+    var speechQueue = [];
+    var speechPlaying = false;
+
+    function speechIdle() {
+        speechPlaying = false;
+        speaking = false;
+        if (speechQueue.length) {
+            pumpSpeech();
+            return;
+        }
+        if (askingId) {
+            phase = "busy";
+            return;
+        }
+        doneTalking();
+    }
+
+    function pumpSpeech() {
+        if (speechPlaying || !speechQueue.length) {
+            if (!speechPlaying && !speechQueue.length) speechIdle();
+            return;
+        }
+        var item = speechQueue.shift();
+        var line = String(item.text || "").replace(/\s+/g, " ").trim().slice(0, 420);
+        if (!line) {
+            if (item.onDone) item.onDone();
+            pumpSpeech();
+            return;
+        }
+        speechPlaying = true;
         speaking = true;
         phase = "talk";
         stopMic();
+        lastSpoken = line;
+        speakSerial += 1;
+        var serial = speakSerial;
         if (!window.speechSynthesis) {
-            doneTalking();
+            speechPlaying = false;
+            speaking = false;
+            if (item.onDone) item.onDone();
+            pumpSpeech();
             return;
         }
-        window.speechSynthesis.cancel();
-        var utter = new SpeechSynthesisUtterance(lastSpoken);
+        var utter = new SpeechSynthesisUtterance(line);
         utter.lang = "en-US";
-        if (englishVoice) utter.voice = englishVoice;
         utter.rate = 1;
+        utter.volume = 1;
+        if (englishVoice) utter.voice = englishVoice;
+        var finished = false;
         var finish = function () {
-            if (serial !== speakSerial) return;
-            doneTalking();
+            if (finished || serial !== speakSerial) return;
+            finished = true;
+            if (item.onDone) item.onDone();
+            speechIdle();
         };
         utter.onend = finish;
         utter.onerror = finish;
+        window.speechSynthesis.resume();
         window.speechSynthesis.speak(utter);
+    }
+
+    function speak(text, onDone) {
+        speechQueue.push({ text: text, onDone: onDone || null });
+        if (phase !== "talk") phase = "talk";
+        stopMic();
+        pumpSpeech();
     }
 
     function walkCeoToward(person) {
@@ -1588,20 +1640,20 @@
 
     var DEPT_WORDS = [
         { code: "G", words: ["tlc", "taxi", "medallion", "for-hire"] },
-        { code: "H", words: ["dmv", "registration", "plate", "title", "mv-82", "mv82"] },
-        { code: "K", words: ["payment", "commission", "expense", "bank", "refund", "money"] },
-        { code: "C", words: ["marketing", "seo", "social", "campaign", "post"] },
-        { code: "L", words: ["hire", "hiring", "training", "attendance", "onboarding"] },
-        { code: "J", words: ["renewal", "claim", "retention"] },
+        { code: "H", words: ["dmv", "psb", "registration", "plate", "title", "mv-82", "mv82"] },
+        { code: "K", words: ["finance", "financial", "accounting", "accountant", "payment", "commission", "expense", "bank", "refund", "money"] },
+        { code: "C", words: ["marketing", "seo", "social", "campaign", "content"] },
+        { code: "L", words: ["hr", "human", "hire", "hiring", "recruiting", "training", "attendance", "onboarding"] },
+        { code: "J", words: ["renewal", "claim", "claims", "retention"] },
         { code: "M", words: ["compliance", "license", "audit", "quality"] },
-        { code: "O", words: ["computer", "automation", "system", "server", "bug"] },
-        { code: "D", words: ["customer", "intake", "reception", "caller"] },
-        { code: "F", words: ["commercial", "business", "underwriting"] },
-        { code: "E", words: ["auto", "home", "renters", "condo", "personal"] },
-        { code: "N", words: ["carrier", "rate", "premium", "quote", "insurance"] },
-        { code: "B", words: ["lead", "sale", "sales", "follow"] },
+        { code: "O", words: ["technology", "tech", "computer", "automation", "system", "server", "bug"] },
+        { code: "D", words: ["customer", "intake", "reception", "caller", "support"] },
+        { code: "F", words: ["commercial", "underwriting"] },
+        { code: "E", words: ["auto", "car", "vehicle", "home", "renters", "condo", "personal"] },
+        { code: "N", words: ["market", "markets", "carrier", "rate", "premium", "quote", "insurance"] },
+        { code: "B", words: ["sale", "sales", "lead", "follow"] },
         { code: "I", words: ["policy", "endorsement", "certificate"] },
-        { code: "A", words: ["report", "owner", "overview"] }
+        { code: "A", words: ["executive", "coo", "report", "owner", "overview"] }
     ];
 
     function findCarrier(said) {
@@ -1622,14 +1674,64 @@
         return null;
     }
 
+    var DEPT_SKIP = {
+        operations: 1, relations: 1, lines: 1, management: 1, administration: 1,
+        development: 1, data: 1, and: 1, the: 1, for: 1, agent: 1, assistant: 1
+    };
+
+    function bestInDepartment(code, said) {
+        var best = null;
+        var bestScore = -1;
+        everyAgent().forEach(function (agent) {
+            if (agent.podCode !== code || agent.carrier) return;
+            var hay = (agent.name + " " + agent.role + " " + (agent.responsibility || "")).toLowerCase();
+            var score = 1;
+            said.split(/\s+/).forEach(function (word) {
+                if (word.length > 2 && hay.indexOf(word) !== -1) score += 4;
+            });
+            if (score > bestScore) {
+                best = agent;
+                bestScore = score;
+            }
+        });
+        if (best) return best;
+        var fallback = null;
+        everyAgent().forEach(function (agent) {
+            if (!fallback && agent.podCode === code) fallback = agent;
+        });
+        return fallback;
+    }
+
     function routeAgent(text) {
         var said = String(text || "").toLowerCase();
-        var peopleAgents = everyAgent();
         var carrier = findCarrier(said);
         if (carrier) return carrier;
+        var dept = "";
+        var deptScore = 0;
+        pods.forEach(function (pod) {
+            var score = 0;
+            String(pod.name || "").toLowerCase().split(/[^a-z0-9]+/).forEach(function (word) {
+                if (word.length > 2 && !DEPT_SKIP[word] && mentioned(said, word)) score += 12 + word.length;
+            });
+            if (score > deptScore) {
+                deptScore = score;
+                dept = pod.code;
+            }
+        });
+        DEPT_WORDS.forEach(function (row) {
+            var score = 0;
+            row.words.forEach(function (word) {
+                if (mentioned(said, word)) score += 12 + word.length;
+            });
+            if (score > deptScore) {
+                deptScore = score;
+                dept = row.code;
+            }
+        });
+        if (dept) return bestInDepartment(dept, said);
         var named = null;
-        var generic = { agent: 1, insurance: 1, clerk: 1, personal: 1, quote: 1, the: 1, and: 1, for: 1, general: 1 };
-        peopleAgents.forEach(function (agent) {
+        var generic = { agent: 1, insurance: 1, clerk: 1, assistant: 1, the: 1, and: 1, for: 1, general: 1 };
+        everyAgent().forEach(function (agent) {
             var name = String(agent.name || "").toLowerCase();
             if (name.length > 3 && said.indexOf(name) !== -1) named = agent;
             name.split(/\s+/).forEach(function (part) {
@@ -1637,49 +1739,30 @@
             });
         });
         if (named) return named;
-        var dept = "";
-        var deptScore = 0;
-        DEPT_WORDS.forEach(function (row) {
-            var score = 0;
-            row.words.forEach(function (word) {
-                if (mentioned(said, word)) score += word.length;
-            });
-            if (score > deptScore) {
-                deptScore = score;
-                dept = row.code;
-            }
-        });
-        if (!dept && selected && !selected.ceo) return selected;
-        if (!dept) return null;
-        var best = null;
-        var bestScore = -1;
-        peopleAgents.forEach(function (agent) {
-            if (agent.podCode !== dept) return;
-            var hay = (agent.name + " " + agent.role + " " + (agent.responsibility || "")).toLowerCase();
-            var score = 1;
-            said.split(/\s+/).forEach(function (word) {
-                if (word.length > 3 && hay.indexOf(word) !== -1) score += 3;
-            });
-            if (score > bestScore) {
-                best = agent;
-                bestScore = score;
-            }
-        });
-        return best;
+        if (selected && !selected.ceo) return selected;
+        return null;
     }
 
+    var greeted = false;
+
     function openVoiceChannel() {
-        if (!recognition || onCall) return;
+        if (onCall) return;
         onCall = true;
-        phase = "listen";
+        phase = "talk";
         if (talk) {
             talk.setAttribute("aria-pressed", "true");
             talk.textContent = "End voice channel";
         }
         if (voiceNote) {
             voiceNote.hidden = false;
-            voiceNote.textContent = "Voice channel is open. Speak in English.";
+            voiceNote.textContent = "CEO is on the line. Say a department or a person's name.";
         }
+        if (!greeted) {
+            greeted = true;
+            speak("I'm the CEO. Tell me the department or the person. DMV, PSB, finance, TLC, sales, or a carrier.");
+            return;
+        }
+        phase = "listen";
         armMic();
     }
 
@@ -1731,8 +1814,10 @@
             if (onCall) {
                 onCall = false;
                 phase = "idle";
+                speechQueue = [];
                 speakSerial += 1;
                 speaking = false;
+                speechPlaying = false;
                 stopMic();
                 talk.setAttribute("aria-pressed", "false");
                 talk.textContent = "Voice channel";
@@ -1748,7 +1833,11 @@
         talk.addEventListener("click", function () {
             if (voiceNote) {
                 voiceNote.hidden = false;
-                voiceNote.textContent = "This browser has no speech recognition. Type the request instead.";
+                voiceNote.textContent = "This browser has no microphone recognition. Type the department and the CEO will speak.";
+            }
+            if (!greeted) {
+                greeted = true;
+                speak("I'm the CEO. Type the department or the person. DMV, PSB, finance, TLC, sales, or a carrier.");
             }
         });
     }
@@ -1780,10 +1869,9 @@
         speakReply = false;
         if (!target || !target.ask_url) {
             answer.hidden = false;
-            answer.textContent = "CEO: Say who you want. Progressive, National General, NYAIP, a quote, TLC, or DMV.";
-            showWork(ceoPerson, "Waiting for a name");
-            phase = onCall ? "listen" : "idle";
-            armMic();
+            answer.textContent = "CEO: Tell me the department or the person. DMV, PSB, finance, TLC, sales, marketing, or a carrier.";
+            showWork(ceoPerson, "Which department?");
+            speak("Tell me the department. DMV, PSB, finance, TLC, sales, or a carrier name.");
             return;
         }
         var handoff = fromCeo || (selected && selected.id !== target.id);
@@ -1791,6 +1879,7 @@
         if (handoff) {
             walkCeoToward(findPersonGroup(target.id));
             showWork(ceoPerson, "Taking you to " + target.name);
+            speak("Taking you to " + target.name + ".");
         }
         showWork(findPersonGroup(target.id), "Working on your request");
         var token = form.querySelector("[name=csrfmiddlewaretoken]").value;
@@ -1810,8 +1899,7 @@
                 showWork(worker, text.replace(/\s+/g, " ").slice(0, 42));
                 showWork(ceoPerson, "");
                 setTimeout(function () { showWork(worker, ""); }, 9000);
-                if (voice) speak(target.name + ". " + text);
-                else doneTalking();
+                speak(target.name + ". " + text);
             });
         }).catch(function () {
             answer.textContent = "The request did not reach the office.";
