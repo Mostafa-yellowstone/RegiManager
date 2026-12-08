@@ -373,3 +373,74 @@ class HqFoundationTests(TestCase):
         )
         stale_role.refresh_from_db()
         self.assertFalse(stale_role.is_active)
+
+    def test_finance_audit_splits_insurance_and_dmv(self):
+        from datetime import timedelta
+        from decimal import Decimal
+
+        from django.utils import timezone
+
+        from core.expense_models import Expense, ExpenseLabel
+        from core.hq_finance import finance_audit
+        from core.models import Client, DailyPaymentTransaction, InsuranceCompany, InsurancePolicy, ServiceRecord
+
+        today = timezone.localdate()
+        client = Client.objects.create(organization=self.org, first_name="Nour", last_name="Ali")
+        DailyPaymentTransaction.objects.create(
+            organization=self.org,
+            client=client,
+            transaction_date=today,
+            amount=Decimal("250.00"),
+            payment_type="new_business",
+            payment_method="zelle",
+            is_cleared=False,
+        )
+        ServiceRecord.objects.create(
+            organization=self.org,
+            handled_by=self.owner,
+            client_name="Plate Client",
+            service_type="vehicle_registration",
+            service_fee=Decimal("80.00"),
+            processing_fee=Decimal("30.00"),
+            transaction_date=today,
+            status="pending",
+            payment_method="cash",
+        )
+        company = InsuranceCompany.objects.create(organization=self.org, name="Progressive")
+        InsurancePolicy.objects.create(
+            organization=self.org,
+            client=client,
+            insurance_company=company,
+            policy_number="P-100",
+            premium=Decimal("1000.00"),
+            commission_amount=Decimal("100.00"),
+            commission_received=False,
+            stage="bound",
+            status="active",
+            start_date=today,
+            end_date=today + timedelta(days=180),
+            bound_date=today,
+        )
+        label = ExpenseLabel.objects.create(organization=self.org, name="Rent")
+        Expense.objects.create(organization=self.org, label=label, amount=Decimal("40.00"), expense_date=today)
+
+        insurance = finance_audit(self.org, "What insurance payments need a review?")
+        self.assertIn("Side: Insurance.", insurance)
+        self.assertIn("Nour Ali", insurance)
+        self.assertNotIn("DMV daily payments", insurance)
+
+        dmv = finance_audit(self.org, "What DMV payments need a review?")
+        self.assertIn("Side: DMV.", dmv)
+        self.assertIn("DMV daily payments", dmv)
+        self.assertNotIn("Insurance daily payments", dmv)
+
+        commission = finance_audit(self.org, "What commission is still not collected?")
+        self.assertIn("Side: Insurance.", commission)
+        self.assertIn("Progressive", commission)
+        self.assertIn("still not collected", commission)
+        self.assertIn("100.00", commission)
+
+        expenses = finance_audit(self.org, "What expenses do we have?")
+        self.assertIn("Side: office expenses.", expenses)
+        self.assertIn("Rent", expenses)
+        self.assertIn("40.00", expenses)

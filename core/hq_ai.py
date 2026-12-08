@@ -78,15 +78,26 @@ def advise(member, message: str, desk_counts: str, office_rows: str = "") -> str
     responsibility = (role.responsibility if role else "")[:400]
     code = member.department.code if member.department_id else ""
     model = engine_for(code)
+    finance = code == "K"
     system = (
         f"You are {title} at a New York insurance office. Job: {responsibility} "
-        "Answer the question from the office records. When review rows are listed, name those payments. "
-        "Do not answer by only repeating the totals. Do not invent a customer, a premium, or a login. "
+        "Answer the question from the office records. "
+        + (
+            "Start with Insurance or DMV. Use the labeled audit. "
+            "For payments, give that side's daily payments. "
+            "For premium, name the company totals. "
+            "For commission, say what was collected, what is still not collected, and what inactive policies must return. "
+            "For expenses, give the categories. "
+            if finance
+            else "When review rows are listed, name those payments. "
+        )
+        + "Do not invent a customer, a premium, or a login. "
         "Do not bind, pay, email, or log into a website. "
-        "Speak in 3 short sentences. Do not write an ACTION line."
+        "Speak in a few short sentences. Do not write an ACTION line."
     )
+    record_limit = 3600 if finance else 1800
     local_user = (
-        f"Office records:\n{(office_rows or desk_counts or 'No office records.')[:1800]}\n\n"
+        f"Office records:\n{(office_rows or desk_counts or 'No office records.')[:record_limit]}\n\n"
         f"Request:\n{message[:800]}"
     )
     public_user = f"Counts:\n{(desk_counts or 'No office counts.')[:1200]}\n\nRequest:\n{message[:800]}"
