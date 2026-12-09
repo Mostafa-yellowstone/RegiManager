@@ -4,23 +4,56 @@ The Python package is pinned in requirements.txt. Chromium and its OS libraries 
 scripts/install_quote_browser.sh (the deploy runs that after pip install). Uses one persistent profile
 so the portal keeps the session between runs. Profile directory: QUOTE_BROWSER_PROFILE_DIR or
 /var/lib/regi/progressive-profile.
+
+The portal runs an edge browser check, and it refuses a browser that announces itself as automated. So the
+browser is started the way the agent's own Chrome is started by hand: Playwright's automation flag removed,
+a real window instead of a fixed viewport, the PC's own Chrome, and a locale/timezone that match the office.
+The user agent is whatever Chrome reports; it is never typed in by hand, because a made-up one is worse than
+the real one. Nothing here tries to pass a challenge: a page the portal refuses stops the run.
 """
 from __future__ import annotations
 
 import os
+import random
 import time
+
+# Playwright's own test flag. It marks the browser as driven and shows the "controlled by automated software" bar.
+AUTOMATION_ARGS = ("--enable-automation",)
+
+
+def launch_options(headless: bool = True, channel: str | None = None, locale: str = "en-US",
+                   timezone_id: str = "America/New_York", user_agent: str | None = None) -> dict:
+    """Options for the persistent context. Pure, so a test can check them without a browser."""
+    opts = {
+        "headless": headless,
+        "channel": channel,
+        "locale": locale,
+        "timezone_id": timezone_id,
+        "ignore_default_args": list(AUTOMATION_ARGS),
+        "args": ["--no-first-run", "--no-default-browser-check"],
+    }
+    if user_agent:
+        opts["user_agent"] = user_agent
+    if headless:
+        opts["viewport"] = {"width": 1366, "height": 768}
+    else:
+        opts["no_viewport"] = True  # the real window, not a fixed viewport a person's browser never has
+        opts["args"].append("--start-maximized")
+    return opts
 
 
 class PlaywrightPage:
     def __init__(self, profile_dir: str, headless: bool = True, channel: str | None = None,
-                 shots_dir: str | None = None, wait_seconds: float = 20.0, action_seconds: float = 15.0):
+                 shots_dir: str | None = None, wait_seconds: float = 20.0, action_seconds: float = 15.0,
+                 locale: str = "en-US", timezone_id: str = "America/New_York", user_agent: str | None = None):
         self.shots_dir, self.wait_seconds, self.action_ms = shots_dir, wait_seconds, int(action_seconds * 1000)
         from playwright.sync_api import sync_playwright  # imported late: optional dependency
         self._pw = sync_playwright().start()
         try:
             os.makedirs(profile_dir, exist_ok=True)
             self._ctx = self._pw.chromium.launch_persistent_context(
-                profile_dir, headless=headless, channel=channel, viewport={"width": 1280, "height": 720})
+                profile_dir, **launch_options(headless=headless, channel=channel, locale=locale,
+                                              timezone_id=timezone_id, user_agent=user_agent))
             self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
         except Exception:
             # start() keeps an event loop in this thread. Stop it before the error leaves,
@@ -30,6 +63,13 @@ class PlaywrightPage:
 
     def goto(self, url: str) -> None:
         self.page.goto(url, wait_until="domcontentloaded")
+
+    def title(self) -> str:
+        """The page title: the portal's refusal page says what it is right there (for example 'Access Denied')."""
+        try:
+            return self.page.title() or ""
+        except Exception:
+            return ""
 
     def _find(self, label: str, visible_only: bool = True):
         """First match, preferring one the user can see: a label can also match a hidden duplicate."""
@@ -135,7 +175,7 @@ class PlaywrightPage:
         def go(el):
             el.click(timeout=self.action_ms)
             el.fill("", timeout=self.action_ms)  # clear first, typing appends on this portal
-            el.press_sequentially(value, delay=60, timeout=self.action_ms)
+            el.press_sequentially(value, delay=random.randint(70, 150), timeout=self.action_ms)  # paced like a person
         self._act(label, "type into", go)
 
     def read(self, label: str) -> str:

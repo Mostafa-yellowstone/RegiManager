@@ -9,6 +9,8 @@ Rules (owner's: no trouble with the carrier portals):
 - Never creates a test quote on its own: it only runs jobs that Regi hands it.
 
 Run:  python -m quote_runner.regi_runner         (config in %APPDATA%\\regi-runner\\config.json or env REGI_URL / REGI_TOKEN)
+
+config.json keys: url (required), profile_dir, locale (default en-US), timezone (default America/New_York).
 """
 from __future__ import annotations
 
@@ -82,7 +84,8 @@ def result_to_payload(res) -> dict:
             "detail": res.detail[:300], "indicative": indicative}
 
 
-def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=time.sleep, clock=time.monotonic) -> str:
+def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=time.sleep, clock=time.monotonic,
+            profile_dir: str = "") -> str:
     """Run one job with the plugin for its carrier. Returns the final state label. Never raises: a failure is reported to Regi."""
     from core.quote_engine.otp import OtpNotFound
 
@@ -149,7 +152,13 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
         return res.status
     except ChallengeDetected as exc:
         detail = str(exc)[:500]  # portal wording and our own text only, never secrets or customer data
-        client.event(jid, "blocked", detail if detail.startswith(("Sign-in did not go through", "The login code was not accepted")) else "The portal showed a challenge or lockout. Stopped. A person must check the login.", steps)
+        ours = getattr(exc, "safe", False) or detail.startswith(("Sign-in did not go through", "The login code was not accepted"))
+        if profile_dir and getattr(exc, "rotate", False):
+            try:
+                open(refused_marker(profile_dir), "w").close()  # next run starts from a clean browser profile
+            except OSError:
+                pass
+        client.event(jid, "blocked", detail if ours else "The portal showed a challenge or lockout. Stopped. A person must check the login.", steps)
         return "blocked"
     except Exception as exc:  # report the kind of failure only: messages can contain customer data
         if type(exc).__name__ == "PortalValidation":
@@ -168,12 +177,62 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
                 pass
 
 
-def main() -> int:  # pragma: no cover - needs a real PC and portal
+def config_path() -> str:
+    """Where the runner keeps its settings on the PC: %APPDATA%\\regi-runner\\config.json."""
+    return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "regi-runner", "config.json")
+
+
+def profile_path(cfg: dict) -> str:
+    """The saved Chrome profile: what keeps the portal session between runs."""
+    return cfg.get("profile_dir") or os.path.join(os.path.dirname(config_path()), "chrome-profile")
+
+
+def refused_marker(profile_dir: str) -> str:
+    """Written next to the profile when the portal refused that browser, so the next run starts clean."""
+    return os.path.join(os.path.dirname(profile_dir), "profile-refused")
+
+
+def rotate_refused_profile(profile_dir: str) -> bool:
+    """Throw away a profile the portal refused, once, and start from a clean browser next time.
+
+    The refusal leaves the portal's own "not trusted" cookie in that profile, so keeping it would get the same answer
+    again for a reason that has nothing to do with the login. A refused profile holds no session worth keeping.
+    """
+    marker = refused_marker(profile_dir)
+    if not os.path.exists(marker):
+        return False
+    if os.path.isdir(profile_dir):
+        try:
+            os.rename(profile_dir, profile_dir + "-refused-" + time.strftime("%Y%m%d-%H%M%S"))
+        except OSError:
+            return False
+    try:
+        os.remove(marker)
+    except OSError:
+        pass
+    return True
+
+
+def make_page(cfg: dict, shots_dir: str):
+    """The PC's own Chrome, a real window, the saved profile in %APPDATA%\\regi-runner.
+
+    The saved profile is what keeps the portal session between runs, so most runs need no login and no code.
+    `locale` and `timezone` may be set in config.json; the defaults match a US office.
+    """
     from core.quote_engine.adapters.playwright_page import PlaywrightPage
+
+    profile = profile_path(cfg)
+    rotate_refused_profile(profile)
+    return PlaywrightPage(profile, headless=False, channel="chrome", shots_dir=shots_dir,
+                          locale=cfg.get("locale", "en-US"), timezone_id=cfg.get("timezone", "America/New_York"))
+
+
+def main() -> int:  # pragma: no cover - needs a real PC and portal
+    from core.quote_engine.adapters.playwright_page import PlaywrightPage  # noqa: F401  (import error surfaces here)
 
     from .plugins import get_plugin
 
-    cfg_path = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "regi-runner", "config.json")
+    cfg_path = config_path()
     cfg = json.load(open(cfg_path)) if os.path.exists(cfg_path) else {}
     base = os.environ.get("REGI_URL") or cfg.get("url", "")
     token = get_secret("regi-runner", "token")
@@ -181,7 +240,6 @@ def main() -> int:  # pragma: no cover - needs a real PC and portal
         print("Set the Regi URL and the runner token first (see README).")
         return 2
     client = RegiClient(base, token)
-    profile = cfg.get("profile_dir") or os.path.join(os.path.dirname(cfg_path), "chrome-profile")
     print(f"Regi address: {base}")
     try:
         who = client.ping()
@@ -214,11 +272,12 @@ def main() -> int:  # pragma: no cover - needs a real PC and portal
             continue
 
         def factory():
-            page = PlaywrightPage(profile, headless=False, channel="chrome", shots_dir=os.path.join(os.path.dirname(cfg_path), "screenshots"))  # the PC's own Chrome, visible
+            page = make_page(cfg, os.path.join(os.path.dirname(cfg_path), "screenshots"))  # the PC's own Chrome, visible
             page.goto(job.get("portal_url") or (get_plugin(job["carrier"]).portal_url if get_plugin(job["carrier"]) else ""))
             return page
 
-        state = run_job(client, job, factory, get_secret("regi-runner", "progressive-" + job["username"]))
+        state = run_job(client, job, factory, get_secret("regi-runner", "progressive-" + job["username"]),
+                        profile_dir=profile_path(cfg))
         print(time.strftime("%H:%M:%S"), "job", job["id"], state)
 
 

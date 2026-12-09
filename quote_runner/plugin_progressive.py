@@ -19,7 +19,7 @@ def run(page, req, username, password, otp, answers, spend_approved, ask=None):
     try:
         return run_progressive(req, driver, otp, spend_approved, answers=answers)
     except PortalBlocked as exc:
-        raise ChallengeDetected(str(exc)) from exc
+        raise ChallengeDetected(str(exc), safe=getattr(exc, "safe", True), rotate=getattr(exc, "rotate", False)) from exc
 
 
 PLUGIN = register(CarrierPlugin(

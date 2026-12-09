@@ -684,3 +684,104 @@ class ScoutTests(TestCase):
             def _guard(self): pass
         with self.assertRaises(PortalBlocked):
             run_scout(P(), D(), "/tmp", "NY", say=lambda *a: None, sleep=lambda s: None)
+
+
+class BlockedMessageTests(TestCase):
+    """A blocked run must say what actually happened. Our own wording (a page title, a screenshot name) is shown as it
+    is; a carrier's page text we do not own stays behind the generic line."""
+
+    def _run(self, exc):
+        from quote_runner.plugins import CarrierPlugin, register
+        from quote_runner.regi_runner import run_job
+
+        key = "demo-" + exc.__class__.__name__.lower() + str(id(exc))[-6:]
+
+        def run(page, req, u, p, otp, answers, spend, ask=None):
+            raise exc
+        register(CarrierPlugin(key, "Demo", "https://x", lambda r: (r, None), run))
+        c = FakeClient()
+        page = RunnerProgramTests.Page("")
+        self.assertEqual(run_job(c, {"id": 9, "carrier": key, "username": "u", "request": {}}, lambda: page, "pw"), "blocked")
+        return c.events[-1][1]
+
+    def test_the_portal_refusing_the_browser_is_reported_as_that(self):
+        from quote_runner.plugins import ChallengeDetected
+
+        said = self._run(ChallengeDetected("The portal refused this browser before it showed the sign-in form "
+                                          "(page title 'Access Denied'). Nothing was typed and the login was not tried.",
+                                          safe=True))
+        self.assertIn("refused this browser", said)
+        self.assertIn("Access Denied", said)
+
+    def test_unknown_page_text_stays_generic(self):
+        from quote_runner.plugins import ChallengeDetected
+
+        said = self._run(ChallengeDetected("Ann Lee 1985-04-02 captcha"))
+        self.assertEqual(said, "The portal showed a challenge or lockout. Stopped. A person must check the login.")
+        self.assertNotIn("Ann", said)
+
+    def test_the_progressive_plugin_marks_its_own_wording_safe(self):
+        from core.quote_engine.adapters.progressive_driver import PortalBlocked
+        from quote_runner.plugins import ChallengeDetected, get_plugin
+
+        class Page(RunnerProgramTests.Page):
+            def title(self): return "Access Denied"
+
+            def url(self): return "https://www.foragentsonly.com/"
+
+        plugin = get_plugin("progressive")
+        job = {"id": 11, "carrier": "progressive", "username": "agent1", "request": RunnerProgramTests.JOB["request"]}
+        with self.assertRaises(ChallengeDetected) as cm:
+            plugin.run(Page("Access Denied"), job["request"], "agent1", "pw", lambda: "1", {}, False)
+        self.assertIsInstance(cm.exception.__cause__, PortalBlocked)
+        self.assertTrue(cm.exception.safe)
+        self.assertIn("refused this browser", str(cm.exception))
+
+
+class RefusedProfileTests(TestCase):
+    """A profile the portal refused is set aside once, so the next run starts from a clean browser instead of being
+    refused again for the same cookie. A profile that was not refused is never touched."""
+
+    def _dir(self):
+        import tempfile
+        return tempfile.mkdtemp()
+
+    def test_refused_profile_is_set_aside_once_and_an_untouched_one_is_left_alone(self):
+        from quote_runner.regi_runner import refused_marker, rotate_refused_profile
+
+        d = self._dir()
+        profile = os.path.join(d, "chrome-profile")
+        os.makedirs(profile)
+        open(os.path.join(profile, "Cookies"), "w").close()
+        self.assertFalse(rotate_refused_profile(profile))
+        self.assertTrue(os.path.isdir(profile))
+        open(refused_marker(profile), "w").close()
+        self.assertTrue(rotate_refused_profile(profile))
+        self.assertFalse(os.path.exists(profile))
+        self.assertFalse(os.path.exists(refused_marker(profile)))
+        self.assertTrue(any(n.startswith("chrome-profile-refused-") for n in os.listdir(d)))
+
+    def _run(self, exc, profile_dir):
+        from quote_runner.plugins import CarrierPlugin, register
+        from quote_runner.regi_runner import run_job
+
+        key = "prof-" + str(id(exc))[-6:]
+
+        def run(page, req, u, p, otp, answers, spend, ask=None):
+            raise exc
+        register(CarrierPlugin(key, "Demo", "https://x", lambda r: (r, None), run))
+        return run_job(FakeClient(), {"id": 12, "carrier": key, "username": "u", "request": {}},
+                       lambda: RunnerProgramTests.Page(""), "pw", profile_dir=profile_dir)
+
+    def test_the_marker_is_written_only_when_the_browser_itself_was_refused(self):
+        from quote_runner.plugins import ChallengeDetected
+        from quote_runner.regi_runner import refused_marker
+
+        d = self._dir()
+        profile = os.path.join(d, "chrome-profile")
+        self.assertEqual(self._run(ChallengeDetected("The portal refused this browser.", safe=True, rotate=True), profile), "blocked")
+        self.assertTrue(os.path.exists(refused_marker(profile)))
+        d2 = self._dir()
+        profile2 = os.path.join(d2, "chrome-profile")
+        self.assertEqual(self._run(ChallengeDetected("captcha"), profile2), "blocked")
+        self.assertFalse(os.path.exists(refused_marker(profile2)))

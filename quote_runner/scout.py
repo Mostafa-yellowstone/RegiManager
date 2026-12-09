@@ -16,6 +16,7 @@ import os
 import random
 import sys
 import time
+import json
 
 
 def run_scout(page, driver, folder: str, state: str, say=print, sleep=time.sleep) -> list[str]:
@@ -50,11 +51,10 @@ def run_scout(page, driver, folder: str, state: str, say=print, sleep=time.sleep
 
 
 def main(argv: list[str]) -> int:  # pragma: no cover - needs a real PC and portal
-    from core.quote_engine.adapters.playwright_page import PlaywrightPage
     from core.quote_engine.adapters.progressive_driver import PortalBlocked, ProgressiveBrowserDriver
     from core.quote_engine.adapters.progressive_wiring import LOGIN_URL
 
-    from .regi_runner import get_secret
+    from .regi_runner import get_secret, make_page
 
     args = [a for a in argv if not a.startswith("--")]
     state = "New York"
@@ -72,7 +72,9 @@ def main(argv: list[str]) -> int:  # pragma: no cover - needs a real PC and port
     folder = os.path.join(base, "scout", time.strftime("%Y%m%d-%H%M%S"))
     os.makedirs(folder, exist_ok=True)
     print(f"Files will be saved in: {folder}")
-    page = PlaywrightPage(os.path.join(base, "chrome-profile"), headless=False, channel="chrome", shots_dir=folder)
+    cfg_path = os.path.join(base, "config.json")
+    cfg = json.load(open(cfg_path)) if os.path.exists(cfg_path) else {}
+    page = make_page(cfg, folder)  # same browser and same saved profile as the runner, so a sign-in here counts there
     try:
         page.goto(LOGIN_URL)
         run_scout(page, ProgressiveBrowserDriver(page, user, password), folder, state)

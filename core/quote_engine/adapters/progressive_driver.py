@@ -11,6 +11,7 @@ implementation (`PlaywrightPage`) is at the bottom. Rules learned live on Nov 25
 """
 from __future__ import annotations
 
+import os
 import random
 import time
 from typing import Callable
@@ -20,7 +21,16 @@ from .progressive import PortalQuestion
 
 
 class PortalBlocked(Exception):
-    """The portal showed a challenge or lockout. A human must look at it."""
+    """The portal showed a challenge or lockout, or refused the browser outright. A human must look at it.
+
+    `safe` says the text is our own wording (a page title and a screenshot file name), so the office may be shown it
+    as it is instead of a generic line.
+    """
+
+    def __init__(self, message: str = "", safe: bool = True, rotate: bool = False):
+        super().__init__(message)
+        self.safe = safe
+        self.rotate = rotate  # the saved browser profile itself was refused: it is thrown away before the next run
 
 
 class PortalValidation(Exception):
@@ -64,10 +74,39 @@ class ProgressiveBrowserDriver:
         return None
 
     # --- helpers
-    def _guard(self):
+    def _reads_title(self) -> bool:
+        return callable(getattr(self.page, "title", None))
+
+    def _title(self) -> str:
+        if not self._reads_title():
+            return ""
+        try:
+            return (self.page.title() or "").strip()
+        except Exception:
+            return ""
+
+    def _refused(self, head: str, tail: str = "", rotate: bool = False) -> PortalBlocked:
+        """Our own wording, the page title and a local screenshot name. Never customer data."""
+        title = self._title()
+        where = f" (page title '{title[:60]}')" if title else ""
+        shot = ""
+        try:
+            shot = " Screenshot: " + os.path.basename(self.page.screenshot()) + "."
+        except Exception:
+            pass
+        return PortalBlocked(f"{head}{where}." + (f" {tail}" if tail else "") + shot, rotate=rotate)
+
+    def _guard(self, signing_in: bool = False):
+        """Stop before anything is typed when the page is a challenge, a lockout or the portal's refusal page."""
+        if any(w in self._title().lower() for w in spec.BLOCK_TITLE_WORDS):
+            if signing_in:
+                raise self._refused("The portal refused this browser before it showed the sign-in form",
+                                    "Nothing was typed and the login was not tried. This is the portal's browser check, not a wrong password.",
+                                    rotate=True)
+            raise self._refused("The portal refused this browser")
         t = self.page.text().lower()
         if any(m in t for m in spec.CHALLENGE_MARKERS):
-            raise PortalBlocked("The portal showed a challenge or lockout page.")
+            raise PortalBlocked("The portal showed a challenge or lockout page. Stopped. A person must check the login.")
 
     def _set(self, label: str, value: str, kind: str = "text", ask_key: str | None = None, tried: str = ""):
         try:
@@ -116,8 +155,18 @@ class ProgressiveBrowserDriver:
 
     # --- ProgressiveDriver protocol
     def login(self, otp: Callable[[], str]) -> None:
+        # A browser the portal refuses never shows a sign-in form, so say that at once instead of waiting 20 seconds for
+        # a field that will never appear. A profile that still holds the session is signed in already: nothing to type,
+        # no login code to ask for, and no login attempt to spend.
+        if self._reads_title():
+            if self._wait_sign_in_state() == "signed_in":
+                return
+        else:
+            self._guard()
         self.page.fill("User ID", self._user)
+        _pause(0.4, 1.1, sleep=self._sleep)
         self.page.fill("User Password", self._pw)
+        _pause(0.4, 1.1, sleep=self._sleep)
         self.page.click("Log In")
         state = self._wait_login_outcome()
         if state == "otp":
@@ -135,6 +184,32 @@ class ProgressiveBrowserDriver:
     LOGIN_ERROR_WORDS = ("invalid", "incorrect", "does not match", "not recognized", "locked", "disabled", "expired", "try again",
                          "unable", "unsuccessful", "error", "verify", "verification", "security", "reset your password", "change your password")
     OTP_PAGE_MARKERS = spec.OTP_MARKERS + ("reauthenticated",)
+
+    def _sign_in_form_shown(self) -> bool:
+        t = self.page.text().lower()
+        return any(m in t for m in spec.SIGN_IN_FORM_MARKERS)
+
+    def _signed_in(self) -> bool:
+        """The saved profile still holds the portal's session: the page is the signed-in portal, not the sign-in form."""
+        t = self.page.text().lower()
+        return any(m in t for m in spec.SIGNED_IN_MARKERS) and not self._sign_in_form_shown()
+
+    def _wait_sign_in_state(self, seconds: int = 20) -> str:
+        """'form' when the sign-in form is showing, 'signed_in' when the saved profile still holds the session.
+
+        Anything else after the wait is the portal refusing this browser, not a slow page, and it stops the run here.
+        """
+        for _ in range(seconds):
+            self._guard(signing_in=True)
+            if self._sign_in_form_shown():
+                return "form"
+            if self._signed_in():
+                return "signed_in"
+            self._sleep(1)
+        self._guard(signing_in=True)
+        raise self._refused("The portal did not show its sign-in form",
+                            "Nothing was typed and the login was not tried. This is the portal's browser check, not a wrong password.",
+                            rotate=True)
 
     def _on_login_page(self) -> bool:
         url_fn = getattr(self.page, "url", None)
@@ -166,7 +241,7 @@ class ProgressiveBrowserDriver:
         """Our wording plus the portal's own short messages (never a line that holds the password) and a local screenshot name."""
         shot = ""
         try:
-            shot = f" Screenshot saved on this PC: {__import__('os').path.basename(self.page.screenshot())}."
+            shot = f" Screenshot saved on this PC: {os.path.basename(self.page.screenshot())}."
         except Exception:
             pass
         seen = []

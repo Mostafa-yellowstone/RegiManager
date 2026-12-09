@@ -16,7 +16,16 @@ from typing import Callable
 
 
 class ChallengeDetected(Exception):
-    """The portal showed a captcha, verification or lockout. Generic handling stops the run and reports 'blocked'."""
+    """The portal showed a captcha, verification, lockout or refused the browser. Generic handling stops the run and reports 'blocked'.
+
+    `safe` says the text is our own wording (a page title, a screenshot file name), so the office can be shown it as it is
+    instead of a generic line.
+    """
+
+    def __init__(self, message: str = "", safe: bool = False, rotate: bool = False):
+        super().__init__(message)
+        self.safe = safe
+        self.rotate = rotate
 
 
 class NeedsInput(Exception):

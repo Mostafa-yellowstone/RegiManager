@@ -284,3 +284,96 @@ class LoginOtpTests(SimpleTestCase):
         def otp(): raise NoCode()
         with self.assertRaises(NoCode):
             drv(self.OtpPage()).login(otp)
+
+
+class LaunchOptionsTests(SimpleTestCase):
+    """The browser must look like the agent's own Chrome: no automation flag, a real window, no made-up user agent."""
+
+    def test_no_automation_flag_and_a_real_window(self):
+        from core.quote_engine.adapters.playwright_page import launch_options
+
+        headful = launch_options(headless=False, channel="chrome")
+        self.assertEqual(headful["ignore_default_args"], ["--enable-automation"])
+        self.assertTrue(headful["no_viewport"])          # the real window size, not a fixed viewport
+        self.assertNotIn("viewport", headful)
+        self.assertIn("--start-maximized", headful["args"])
+        self.assertNotIn("user_agent", headful)          # Chrome's own user agent, never a typed-in one
+        self.assertNotIn("--disable-blink-features=AutomationControlled", headful["args"])
+        self.assertEqual(headful["locale"], "en-US")
+        self.assertEqual(headful["timezone_id"], "America/New_York")
+
+    def test_headless_keeps_a_viewport_for_the_server(self):
+        from core.quote_engine.adapters.playwright_page import launch_options
+
+        headless = launch_options(headless=True)
+        self.assertEqual(headless["viewport"], {"width": 1366, "height": 768})
+        self.assertNotIn("no_viewport", headless)
+
+    def test_page_exposes_the_title(self):
+        from core.quote_engine.adapters.playwright_page import PlaywrightPage
+
+        class Pg:
+            def title(self): return "Access Denied"
+        pp = PlaywrightPage.__new__(PlaywrightPage)
+        pp.page = Pg()
+        self.assertEqual(pp.title(), "Access Denied")
+
+
+class BrowserRefusalTests(SimpleTestCase):
+    """The portal's edge check refuses the browser before the sign-in form. Nothing may be typed, and the reason must
+    be the refusal itself, not a 20-second wait for a field that never appears."""
+
+    class Portal(FakePage):
+        def __init__(self, text="", title="", url="https://www.foragentsonly.com/", leave_on_login=False):
+            super().__init__(text)
+            self._title, self._url, self.leave = title, url, leave_on_login
+
+        def title(self): return self._title
+
+        def url(self): return self._url
+
+        def click(self, label):
+            super().click(label)
+            if self.leave and label == "Log In":
+                self._url = "https://www.foragentsonly.com/Home/"
+
+    def test_refused_browser_stops_before_typing_anything(self):
+        p = self.Portal(text="Access Denied\nYou don't have permission to access this server.\nReference #18.abc",
+                        title="Access Denied")
+        with self.assertRaises(PortalBlocked) as cm:
+            drv(p).login(lambda: "1")
+        msg = str(cm.exception)
+        self.assertIn("refused this browser", msg)
+        self.assertIn("Access Denied", msg)
+        self.assertIn("not a wrong password", msg)
+        self.assertIn("Screenshot", msg)
+        self.assertEqual(p.vals, {})    # nothing typed
+        self.assertEqual(p.clicks, [])  # Log In never clicked, so the login was not spent
+
+    def test_page_without_a_sign_in_form_stops_with_the_refusal(self):
+        p = self.Portal(text="Loading", title="Progressive Agent Portal")
+        with self.assertRaises(PortalBlocked) as cm:
+            drv(p).login(lambda: "1")
+        self.assertIn("did not show its sign-in form", str(cm.exception))
+        self.assertEqual(p.vals, {})
+
+    def test_saved_session_skips_the_login_and_never_asks_for_a_code(self):
+        p = self.Portal(text="Agent Home\nQuote\nPortfolio\nLog Out", title="Agent Home",
+                        url="https://www.foragentsonly.com/Home/")
+        asked = []
+        drv(p).login(lambda: asked.append(1) or "1")
+        self.assertEqual(asked, [])     # no code asked for
+        self.assertEqual(p.vals, {})    # no password typed
+        self.assertEqual(p.clicks, [])
+
+    def test_sign_in_form_is_still_used_when_it_is_there(self):
+        p = self.Portal(text="Sign In\nUser ID\nUser Password\nLog In", title="Sign In",
+                        url="https://www.foragentsonly.com/Login/", leave_on_login=True)
+        drv(p).login(lambda: "1")
+        self.assertEqual(p.vals, {"User ID": "u", "User Password": "p"})
+        self.assertEqual(p.clicks, ["Log In"])
+
+    def test_a_challenge_page_mid_run_is_still_blocked(self):
+        p = self.Portal(text="Please verify you are human", title="Verification")
+        with self.assertRaises(PortalBlocked):
+            drv(p).new_auto_quote("New York")

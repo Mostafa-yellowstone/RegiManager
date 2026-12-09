@@ -23,6 +23,15 @@ CHALLENGE_MARKERS = ("verify you are human", "unusual activity", "access denied"
                      "temporarily locked", "too many attempts", "captcha")
 OTP_MARKERS = ("one-time passcode",)
 
+# The portal's edge browser check answers a browser it does not trust with a short refusal page instead of the
+# sign-in form (the title is 'Access Denied' on the Akamai edge, 'Request unsuccessful' on Imperva). That is not a
+# wrong password: nothing is typed, the login is not tried, and the run stops so a person can look.
+BLOCK_TITLE_WORDS = ("access denied", "request unsuccessful", "attention required", "forbidden", "incapsula", "akamai")
+# Text that shows the saved profile still holds a signed-in session, so the login step is skipped and no code is asked for.
+SIGNED_IN_MARKERS = ("log out", "log off", "logoff", "sign out", "portfolio")
+# Text that shows the sign-in form itself (the portal labels the two fields this way).
+SIGN_IN_FORM_MARKERS = ("user id", "user password")
+
 # Labels as the portal prints them (prefix match). Dependent dropdowns reset the fields after them.
 NAMED_INSURED = {"first_name": "First Name:", "last_name": "Last Name:", "dob": "Date of Birth:", "gender": "Gender:",
                  "email": "Customer Email:", "phone": "Phone Type/Number: Cell or Home phone required Cell",
