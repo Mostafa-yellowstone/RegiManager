@@ -2117,6 +2117,12 @@
     var handoffTo = null;
     var handoffBlend = 0;
 
+    function stepAgentName(step) {
+        var person = personByCode(step && step.code);
+        if (person && person.userData.agent && person.userData.agent.name) return person.userData.agent.name;
+        return (step && step.title) || "";
+    }
+
     function personByCode(code) {
         if (!code) return null;
         for (var i = 0; i < people.length; i++) {
@@ -2158,10 +2164,21 @@
         relayBanner.classList.toggle("is-stopped", relayNow.status === "stopped");
         relayBanner.classList.toggle("is-done", relayNow.status === "briefed");
         var clientName = relayNow.client || "This quote";
-        if (relayNow.status === "stopped") relayTitle.textContent = clientName + " · file stopped";
-        else if (relayNow.status === "briefed") relayTitle.textContent = clientName + " · brief";
-        else relayTitle.textContent = clientName + " · agents are working";
-        relayDetail.textContent = relayNow.brief || "";
+        var beat = relayBeat();
+        var who = beat && beat.person && beat.person.userData.agent.name
+            ? beat.person.userData.agent.name
+            : "";
+        var chain = (relayNow.steps || []).map(stepAgentName);
+        var portalPerson = personForPortal(relayNow.portal);
+        var portalName = portalPerson && portalPerson.userData.agent.name
+            ? portalPerson.userData.agent.name
+            : ((relayNow.portal && relayNow.portal.name) || "");
+        if (portalName) chain.push(portalName);
+        if (relayNow.status === "stopped") relayTitle.textContent = (who || "An agent") + " stopped " + clientName;
+        else if (relayNow.status === "briefed") relayTitle.textContent = (who || portalName || "The office") + " finished " + clientName;
+        else relayTitle.textContent = (who || "The office") + " has " + clientName;
+        var names = chain.filter(Boolean).join("  →  ");
+        relayDetail.textContent = relayNow.brief ? names + ". " + relayNow.brief : names;
         if (relayNow.speak && relaySpokenId !== relayNow.id) {
             relaySpokenId = relayNow.id;
             speak(relayNow.brief || "The quote check is finished.");
@@ -2192,14 +2209,14 @@
             if (!steps[i].ok) { failedAt = i; break; }
         }
         if (relayNow.status === "stopped" && failedAt >= 0) {
-            return { person: personByCode(steps[failedAt].code), note: steps[failedAt].title + " · " + steps[failedAt].note, from: failedAt > 0 ? personByCode(steps[failedAt - 1].code) : null, blend: 1 };
+            return { person: personByCode(steps[failedAt].code), note: "Stopped the file", from: failedAt > 0 ? personByCode(steps[failedAt - 1].code) : null, blend: 1 };
         }
         var index = Math.min(steps.length, Math.floor(elapsed / seconds));
         if (index < steps.length) {
             var local = (elapsed - index * seconds) / seconds;
             return {
                 person: personByCode(steps[index].code),
-                note: steps[index].title + " · checking",
+                note: "Checking the file",
                 from: index > 0 ? personByCode(steps[index - 1].code) : null,
                 blend: local
             };

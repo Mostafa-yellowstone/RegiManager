@@ -34,8 +34,9 @@
     // PSB backup has its own delivery roadmap — never show the circle loader over it.
     '/dashboard/psb/backup/',
     'psb/backup',
-    // Office asks show "Working on it" on the floor, not the brand circle.
+    // Office asks and the quote handoff poll stay on the floor, not the brand circle.
     '/hq/agents/',
+    '/hq/office/relay',
   ];
 
   function ensureDom() {

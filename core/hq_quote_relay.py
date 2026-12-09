@@ -27,10 +27,10 @@ _PORTAL = {
     "needs_approval": "The indicative rate is ready. A person still has to approve the MVR charge.",
 }
 _ROLES = (
-    ("personal_auto_intake_agent", "Intake"),
-    ("personal_auto_data_collection_agent", "Data"),
-    ("personal_auto_document_checker", "Documents"),
-    ("personal_auto_quote_preparation_agent", "Quote desk"),
+    ("personal_auto_intake_agent", "Personal Auto Intake Agent"),
+    ("personal_auto_data_collection_agent", "Personal Auto Data Collection Agent"),
+    ("personal_auto_document_checker", "Personal Auto Document Checker"),
+    ("personal_auto_quote_preparation_agent", "Personal Auto Quote Preparation Agent"),
 )
 
 
@@ -38,15 +38,15 @@ def open_quote_relay(organization, lead, actor, problems=None):
     """Record the four checks. Block the portal when this file cannot be quoted."""
     steps = _steps(lead, problems or [])
     blocked = any(not step["ok"] for step in steps)
+    portal_code, portal_name = _portal_seat(organization)
     name = (lead.client_name or "This quote").strip()
     if blocked:
         failed = next(step for step in steps if not step["ok"])
         brief = f"{name}. {failed['title']} stopped the file. {failed['note']} The portal was not started."
         status = HqQuoteRelay.Status.STOPPED
     else:
-        brief = f"{name}. Intake, data, and documents are checked. The quote desk is handing the file to the portal."
+        brief = _hand_brief(name, steps, portal_name, "The portal run is starting.")
         status = HqQuoteRelay.Status.CHECKING
-    portal_code, portal_name = _portal_seat(organization)
     return HqQuoteRelay.objects.create(
         organization=organization,
         lead=lead,
@@ -65,9 +65,11 @@ def attach_portal_job(relay, job):
         return relay
     relay.job = job
     relay.status = HqQuoteRelay.Status.RUNNING
-    relay.brief = (
-        f"{(relay.lead.client_name or 'This quote').strip()}. "
-        "The four checks are done. The portal run has started on its own."
+    relay.brief = _hand_brief(
+        (relay.lead.client_name or "This quote").strip(),
+        relay.steps,
+        relay.portal_name or "Progressive Insurance Agent",
+        "The portal run has started.",
     )
     relay.save(update_fields=["job", "status", "brief", "updated_at"])
     return relay
@@ -116,12 +118,13 @@ def _refresh(relay):
     if (job.message or "").strip() and job.status in _TERMINAL:
         note = f"{note} {(job.message or '').strip()[:180]}"
     name = (relay.lead.client_name or "This quote").strip()
+    portal = relay.portal_name or "Progressive Insurance Agent"
     if job.status in _TERMINAL:
         relay.status = HqQuoteRelay.Status.BRIEFED
-        relay.brief = f"{name}. {note}"
+        relay.brief = f"{name}. {portal} finished this pass. {note}"
         relay.save(update_fields=["status", "brief", "updated_at"])
     else:
-        relay.brief = f"{name}. {note}"
+        relay.brief = f"{name}. {portal} has the file. {note}"
     return relay
 
 
@@ -153,8 +156,18 @@ def _portal_seat(organization):
         .first()
     )
     if role is None:
-        return "", "Progressive"
-    return role.code, "Progressive"
+        return "", "Progressive Insurance Agent"
+    return role.code, "Progressive Insurance Agent"
+
+
+def _hand_brief(client_name, steps, portal_name, extra) -> str:
+    titles = [step.get("title") or "Agent" for step in (steps or [])]
+    while len(titles) < 4:
+        titles.append("Agent")
+    return (
+        f"{client_name}. {titles[0]}, {titles[1]}, and {titles[2]} checked the file. "
+        f"{titles[3]} handed it to the {portal_name}. {extra}"
+    )
 
 
 def _steps(lead, problems):

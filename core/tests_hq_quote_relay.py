@@ -52,7 +52,15 @@ class QuoteRelayTests(TestCase):
         lead = self.lead()
         relay = open_quote_relay(self.org, lead, self.user)
         self.assertFalse(relay.blocked)
-        self.assertEqual([step["title"] for step in relay.steps], ["Intake", "Data", "Documents", "Quote desk"])
+        self.assertEqual(
+            [step["title"] for step in relay.steps],
+            [
+                "Personal Auto Intake Agent",
+                "Personal Auto Data Collection Agent",
+                "Personal Auto Document Checker",
+                "Personal Auto Quote Preparation Agent",
+            ],
+        )
         self.assertTrue(all(step["ok"] for step in relay.steps))
         job = QuoteEngineJob.objects.create(lead=lead, created_by=self.user, status="running", carrier_key="progressive")
         attach_portal_job(relay, job)
