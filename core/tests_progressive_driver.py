@@ -585,3 +585,122 @@ class FrameTests(SimpleTestCase):
         self.assertIn("not on the page where a new quote starts", msg)
         self.assertIn("Read:", msg)
         self.assertIn("main (", msg)
+
+
+class El:
+    def __init__(self, name, page):
+        self.name, self.page = name, page
+
+    def select_option(self, label=None, value=None, timeout=None):
+        self.page.selected.append((self.name, label or value))
+
+    def click(self, timeout=None):
+        self.page.clicked.append(self.name)
+
+
+class ElementPage:
+    """A page that reports the quote-start controls the way PlaywrightPage does: by element, not by text."""
+    action_ms, wait_seconds = 1000, 1
+
+    def __init__(self, start=False, navigate_works=True, seen=(), text=""):
+        self.start, self.navigate_works, self.seen, self._text = start, navigate_works, list(seen), text
+        self.gotos, self.selected, self.clicked = [], [], []
+
+    def start_controls(self):
+        on = self.start
+        return {"state": El("state", self) if on else None, "product": El("product", self) if on else None,
+                "seen": self.seen}
+
+    def goto(self, url):
+        self.gotos.append(url)
+        if self.navigate_works:
+            self.start = True
+
+    def text(self): return self._text
+    def select(self, label, option): self.selected.append((label, option))
+    def click(self, label): self.clicked.append(label)
+    def screenshot(self): return "/tmp/x.png"
+
+
+class StartPageElementTests(SimpleTestCase):
+    """The start page is recognised by its controls, and a tab elsewhere is navigated there instead of stopping."""
+
+    def test_the_button_is_found_by_its_value_not_its_text(self):
+        p = ElementPage(start=True)
+        drv(p).new_auto_quote("New York")
+        self.assertEqual(p.selected, [("state", "New York")])   # the State box itself, not a label lookup
+        self.assertEqual(p.clicked, ["product", "AUTO", "Add Products to Quote"])
+        self.assertEqual(p.gotos, [])                            # already there: nothing was navigated
+
+    def test_a_tab_elsewhere_is_navigated_to_the_portal_and_the_run_continues(self):
+        p = ElementPage(start=False, navigate_works=True)
+        drv(p).new_auto_quote("New York")
+        self.assertEqual(p.gotos, ["https://www.foragentsonly.com/"])
+        self.assertIn("AUTO", p.clicked)
+        self.assertEqual(p.selected, [("state", "New York")])
+
+    def test_the_stop_names_the_check_that_failed_and_what_it_saw(self):
+        p = ElementPage(start=False, navigate_works=False,
+                        seen=['select#state "State"', 'input#btnAdd[type=submit] "Add to Quote"'])
+        with self.assertRaises(PortalBlocked) as cm:
+            drv(p).new_auto_quote("New York")
+        msg = str(cm.exception)
+        self.assertIn("Element check:", msg)
+        self.assertIn("State box", msg)
+        self.assertIn("Controls seen:", msg)
+        self.assertIn("select#state", msg)
+        self.assertIn("https://www.foragentsonly.com/", msg)
+        self.assertFalse(cm.exception.locks_login)
+
+
+class ElementLookupTests(SimpleTestCase):
+    """PlaywrightPage.start_controls asks each document separately, so a control inside a frame is found where it lives."""
+
+    class Doc:
+        def __init__(self, answer, url=""):
+            self.answer, self.url = answer, url
+
+        def evaluate(self, js):
+            return self.answer
+
+        def locator(self, sel):
+            url = self.url
+
+            class L:
+                @property
+                def first(self):
+                    return ("loc", url, sel)
+            return L()
+
+        def inner_text(self, sel):
+            return ""
+
+    class Page:
+        def __init__(self, docs): self.frames = docs
+
+        def inner_text(self, sel): return ""
+
+    def page(self, docs):
+        from core.quote_engine.adapters.playwright_page import PlaywrightPage
+        pp = PlaywrightPage.__new__(PlaywrightPage)
+        pp.page, pp.shots_dir, pp.wait_seconds, pp.action_ms = self.Page(docs), None, 1, 1000
+        return pp
+
+    def test_the_controls_in_a_frame_are_reported_with_that_frame(self):
+        main = self.Doc({"state": False, "product": False, "seen": ['button#go "Go"']}, "https://www.foragentsonly.com/Home/")
+        frame = self.Doc({"state": True, "product": True, "seen": ['input#btnSel[type=submit] "Select Product(s)"']},
+                         "https://www.foragentsonly.com/Quote/Start")
+        found = self.page([main, frame]).start_controls()
+        self.assertEqual(found["state"], ("loc", "https://www.foragentsonly.com/Quote/Start", '[data-regi-start="state"]'))
+        self.assertEqual(found["product"][1], "https://www.foragentsonly.com/Quote/Start")
+        self.assertEqual(found["seen"], ['button#go "Go"', 'input#btnSel[type=submit] "Select Product(s)"'])
+
+    def test_a_document_that_cannot_be_read_is_skipped(self):
+        class Broken:
+            url = "about:blank"
+
+            def evaluate(self, js): raise RuntimeError("frame is gone")
+        ok = self.Doc({"state": True, "product": True, "seen": []}, "https://www.foragentsonly.com/Home/")
+        found = self.page([Broken(), ok]).start_controls()
+        self.assertIsNotNone(found["state"])
+        self.assertIsNotNone(found["product"])

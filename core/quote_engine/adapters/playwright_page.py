@@ -146,6 +146,59 @@ class PlaywrightPage:
             frames = []
         return frames or [self.page]
 
+    START_PAGE_JS = r"""() => {
+      // Find the two controls that mean "this is the page where a new quote starts", by element and not by text:
+      // on this page Select Product(s) is an input's value, which innerText never contains.
+      const clean = (x) => (x || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+      const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+      const labelOf = (e) => clean(e.labels && e.labels[0] ? e.labels[0].innerText : (e.getAttribute('aria-label') || ''));
+      document.querySelectorAll('[data-regi-start]').forEach(e => e.removeAttribute('data-regi-start'));
+      let state = null, product = null;
+      for (const s of Array.from(document.querySelectorAll('select'))) {
+        if (!vis(s)) continue;
+        const hay = [labelOf(s), s.name, s.id, s.getAttribute('aria-label')].join(' ').toLowerCase();
+        if (!state && hay.includes('state')) state = s;
+      }
+      for (const e of Array.from(document.querySelectorAll('input[type=submit],input[type=button],input[type=image],button,[role=button],a'))) {
+        if (!vis(e)) continue;
+        const hay = [e.value, e.innerText, e.alt, e.getAttribute('aria-label'), e.name, e.id].join(' ').toLowerCase();
+        if (!product && hay.includes('select product')) product = e;
+      }
+      const seen = [];
+      for (const e of Array.from(document.querySelectorAll('input[type=submit],input[type=button],input[type=image],button,[role=button],select'))) {
+        if (!vis(e)) continue;
+        const d = e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.name ? '[name=' + e.name + ']' : '')
+                  + ' "' + clean(e.value || e.innerText || labelOf(e)) + '"';
+        if (!seen.includes(d)) seen.push(d);
+      }
+      if (state) state.setAttribute('data-regi-start', 'state');
+      if (product) product.setAttribute('data-regi-start', 'product');
+      return {state: !!state, product: !!product, seen: seen.slice(0, 12)};
+    }"""
+
+    def start_controls(self) -> dict:
+        """The State box and the Select Product(s) control, found by element in the main document and every frame.
+
+        Returns {"state": locator|None, "product": locator|None, "seen": [short description of the controls found]}.
+        Each document is asked in its own script, so a control inside a frame is found where it lives.
+        """
+        out = {"state": None, "product": None, "seen": []}
+        for doc in self._frames():
+            try:
+                found = doc.evaluate(self.START_PAGE_JS) or {}
+            except Exception:
+                continue
+            for key in ("state", "product"):
+                if out[key] is None and found.get(key):
+                    try:
+                        out[key] = doc.locator(f'[data-regi-start="{key}"]').first
+                    except Exception:
+                        pass
+            for d in (found.get("seen") or []):
+                if len(out["seen"]) < 12 and d not in out["seen"]:
+                    out["seen"].append(d)
+        return out
+
     def frames_report(self) -> str:
         """Which documents were read and how much text each had. Named in a stop so nobody has to guess where it looked."""
         out = []

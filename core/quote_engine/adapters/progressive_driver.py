@@ -280,9 +280,80 @@ class ProgressiveBrowserDriver:
         said = (" The portal says: " + " | ".join(seen[:3])) if seen else " The portal showed no message."
         return head + said[:400] + shot
 
+    START_URL = "https://www.foragentsonly.com/"  # the signed-in home page, where a new quote starts
+
+    def _start_controls(self) -> dict:
+        """The State box and the Select Product(s) control, found by element in the tab and its frames."""
+        finder = getattr(self.page, "start_controls", None)
+        if callable(finder):
+            try:
+                found = finder() or {}
+            except Exception:
+                found = {}
+            return {"state": found.get("state"), "product": found.get("product"),
+                    "seen": list(found.get("seen") or [])}
+        return {"state": None, "product": None, "seen": []}
+
+    def _on_start_page(self) -> dict:
+        """What the tab shows: the two controls (by element), else the wording as a last resort.
+
+        {"state", "product", "seen", "ready", "by_text", "why"} - "why" names the check that failed, for the stop.
+        """
+        found = self._start_controls()
+        found["ready"] = found["state"] is not None and found["product"] is not None
+        found["by_text"] = False
+        found["why"] = ""
+        if found["ready"]:
+            return found
+        if "select product" in self.page.text().lower():
+            found["ready"], found["by_text"] = True, True  # last resort: the wording is there even if the controls were not found
+            return found
+        missing = [n for n, k in (("the State box", "state"), ("Select Product(s)", "product")) if found[k] is None]
+        found["why"] = " and ".join(missing) + (" was" if len(missing) == 1 else " were") + " not found"
+        return found
+
+    def _open_start_page(self) -> bool:
+        """Put the tab on the portal home page ourselves. The tab is signed in, so this is safe and beats a stop."""
+        goto = getattr(self.page, "goto", None)
+        if not callable(goto):
+            return False
+        try:
+            goto(self.START_URL)
+        except Exception:
+            return False
+        self._sleep(3)
+        for _ in range(max(1, int(getattr(self.page, "wait_seconds", 20) or 20))):
+            self._guard()
+            if self._on_start_page()["ready"]:
+                return True
+            self._sleep(1)
+        return False
+
+    def _choose_state(self, found: dict, state: str) -> None:
+        el = found.get("state")
+        if el is None:
+            self.page.select("State", state)
+            return
+        ms = int(getattr(self.page, "action_ms", 15000) or 15000)
+        try:
+            el.select_option(label=state, timeout=ms)
+        except Exception:
+            el.select_option(value=state, timeout=ms)  # the option's value can differ from what it shows
+
+    def _click_product(self, found: dict) -> None:
+        el = found.get("product")
+        if el is None:
+            self.page.click("Select Product(s)")
+            return
+        el.click(timeout=int(getattr(self.page, "action_ms", 15000) or 15000))
+
     def new_auto_quote(self, state: str) -> None:
         self._guard()
-        if "select product" not in self.page.text().lower():
+        found = self._on_start_page()
+        if not found["ready"] and self._open_start_page():
+            found = self._on_start_page()
+        if not found["ready"]:
+            seen = ", ".join(found["seen"][:8]) or "none"
             frames = ""
             report = getattr(self.page, "frames_report", None)
             if callable(report):
@@ -290,11 +361,12 @@ class ProgressiveBrowserDriver:
                     frames = f" Read: {report()[:150]}."
                 except Exception:
                     frames = ""
-            raise PortalBlocked("The Progressive tab is not on the page where a new quote starts. In that window, put it "
-                                "on the page with the State box and Select Product(s), then run the quote again."
-                                + frames, safe=True, locks_login=False)
-        self.page.select("State", state)
-        self.page.click("Select Product(s)")
+            raise PortalBlocked("The Progressive tab is not on the page where a new quote starts, and opening "
+                                f"{self.START_URL} in it did not change that. Element check: {found['why']} in the tab, "
+                                f"and the page text has no 'Select Product'. Controls seen: {seen}.{frames}",
+                                safe=True, locks_login=False)
+        self._choose_state(found, state)
+        self._click_product(found)
         self.page.click("AUTO")
         self.page.click("Add Products to Quote")
         _pause(3, 5, sleep=self._sleep)
