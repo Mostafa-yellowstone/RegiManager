@@ -847,7 +847,7 @@ class ProductModalTests(SimpleTestCase):
         p = ProductTiles(takes_after=99)
         with self.assertRaises(PortalBlocked) as cm:
             drv(p)._select_product("AUTO")
-        self.assertIn("could not be selected", str(cm.exception))
+        self.assertIn("would not select in the Select Product(s) window", str(cm.exception))
         self.assertFalse(cm.exception.locks_login)
 
     def test_a_refused_add_products_stops_with_the_pages_own_line(self):
@@ -940,3 +940,53 @@ class DriversPageGuardTests(SimpleTestCase):
         self.assertIn("quote window is not open", str(cm.exception))
         self.assertIn("Open tabs:", str(cm.exception))
         self.assertEqual(p.clicks, [])            # nothing was typed anywhere
+
+
+class TileDiagnosticsTests(SimpleTestCase):
+    """A failed AUTO selection stops with six short lines about the tile. Diagnostics only: the click path is the same."""
+
+    class Page:
+        action_ms, wait_seconds = 1000, 1
+
+        def __init__(self):
+            self.picks, self.arms = 0, 0
+
+        def pick_product(self, name):
+            self.picks += 1
+            return True
+
+        def product_state(self, name):
+            return {"checked": False, "selected": False, "red": True, "add": False, "info": "div [product-tile]"}
+
+        def diag_arm(self, name):
+            self.arms += 1
+            return {"found": True}
+
+        def diag_read(self, name):
+            return {"found": True, "box": "412,533 120x60", "centre": [472, 563],
+                    "at_point": "div#modalOverlay.modal-backdrop (NOT the tile)",
+                    "html": '<div class="product-tile" id="tile-auto"><span>AUTO</span></div>',
+                    "input": "type=checkbox name=products id=autoTile checked=false",
+                    "hit": "div#modalOverlay"}
+
+        def diag_dump(self, name, lines):
+            return "C:\\Users\\ashraf\\AppData\\Roaming\\regi-runner\\dump\\auto-tile-1790000000.html"
+
+        def text(self): return ""
+        def screenshot(self): return "/tmp/x.png"
+
+    def test_the_stop_is_six_lines_about_the_tile(self):
+        p = self.Page()
+        with self.assertRaises(PortalBlocked) as cm:
+            drv(p)._select_product("AUTO")
+        msg = str(cm.exception)
+        lines = msg.splitlines()
+        self.assertLessEqual(len(lines), 6)
+        self.assertEqual(p.picks, 2)                     # the click path is unchanged: two tries
+        self.assertEqual(p.arms, 2)                      # armed before each try, and it clicked nothing itself
+        self.assertIn("tile box 412,533 120x60; click used 472,563", lines[1])
+        self.assertIn("at that point: div#modalOverlay.modal-backdrop (NOT the tile)", lines[2])
+        self.assertIn('tile html: <div class="product-tile"', lines[3])
+        self.assertIn("input: type=checkbox name=products id=autoTile checked=false", lines[4])
+        self.assertIn("click reached: div#modalOverlay", lines[5])
+        self.assertIn("auto-tile-1790000000.html", lines[5])

@@ -400,6 +400,107 @@ class PlaywrightPage:
                     continue
         return None
 
+    DIAG_ARM_JS = r"""(name) => {
+      // Diagnostics only: mark the tile and watch for the click that is about to happen. Nothing is clicked here.
+      const clean = (x) => (x || '').trim().replace(/\s+/g, ' ');
+      const cls = (n) => String((n && n.className && n.className.baseVal !== undefined) ? n.className.baseVal : ((n && n.className) || ''));
+      const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+      const inDialog = (e) => !!(e.closest && e.closest('[role=dialog],[aria-modal=true],.modal,.dialog'));
+      const where = (n) => n ? (n.tagName.toLowerCase() + (n.id ? '#' + n.id : '')
+                                + (cls(n) ? '.' + cls(n).trim().split(/\s+/).slice(0, 2).join('.') : '')) : '-';
+      const want = String(name || '').trim().toLowerCase();
+      document.querySelectorAll('[data-regi-diag]').forEach(e => e.removeAttribute('data-regi-diag'));
+      let hits = [];
+      for (const e of Array.from(document.querySelectorAll('*'))) {
+        if (!vis(e)) continue;
+        if (clean(e.textContent).toLowerCase() !== want) continue;
+        if (!e.children.length) hits.push(e);
+      }
+      if (!hits.length) return {found: false};
+      hits.sort((a, b) => (inDialog(b) ? 1 : 0) - (inDialog(a) ? 1 : 0));
+      const card = hits[0].parentElement || hits[0];
+      card.setAttribute('data-regi-diag', '1');
+      window.__regiDiagHit = 'nothing reached it';
+      if (!window.__regiDiagArmed) {
+        window.__regiDiagArmed = true;
+        document.addEventListener('click', (ev) => { window.__regiDiagHit = where(ev.target); }, true);
+      }
+      const r = card.getBoundingClientRect();
+      return {found: true,
+              box: Math.round(r.x) + ',' + Math.round(r.y) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height),
+              centre: [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]};
+    }"""
+
+    DIAG_READ_JS = r"""(name) => {
+      // Diagnostics only: what sits at the tile's centre, what the tile is made of, and what the click reached.
+      const cls = (n) => String((n && n.className && n.className.baseVal !== undefined) ? n.className.baseVal : ((n && n.className) || ''));
+      const where = (n) => n ? (n.tagName.toLowerCase() + (n.id ? '#' + n.id : '')
+                                + (cls(n) ? '.' + cls(n).trim().split(/\s+/).slice(0, 2).join('.') : '')) : '-';
+      const card = document.querySelector('[data-regi-diag="1"]');
+      if (!card) return {found: false};
+      const r = card.getBoundingClientRect();
+      const cx = Math.round(r.x + r.width / 2), cy = Math.round(r.y + r.height / 2);
+      const at = document.elementFromPoint(cx, cy);
+      const input = card.querySelector ? card.querySelector('input') : null;
+      return {found: true,
+              box: Math.round(r.x) + ',' + Math.round(r.y) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height),
+              centre: [cx, cy],
+              at_point: where(at) + (card.contains(at) ? ' (inside the tile)' : ' (NOT the tile)'),
+              html: (card.outerHTML || '').replace(/\s+/g, ' ').slice(0, 250),
+              input: input ? ('type=' + (input.type || '') + ' name=' + (input.name || '-') + ' id=' + (input.id || '-')
+                             + ' checked=' + input.checked) : 'none inside the tile',
+              hit: window.__regiDiagHit || 'nothing reached it'};
+    }"""
+
+    def diag_arm(self, name: str) -> dict:
+        """Diagnostics only. Mark the tile and start watching for a click; it never clicks anything itself."""
+        for doc in self._frames():
+            try:
+                got = doc.evaluate(self.DIAG_ARM_JS, name) or {}
+            except Exception:
+                continue
+            if got.get("found"):
+                return got
+        return {"found": False}
+
+    def diag_read(self, name: str) -> dict:
+        """Diagnostics only. What sits at the tile's centre, its markup, its input and what the click reached."""
+        for doc in self._frames():
+            try:
+                got = doc.evaluate(self.DIAG_READ_JS, name) or {}
+            except Exception:
+                continue
+            if got.get("found"):
+                return got
+        return {}
+
+    def diag_dump(self, name: str, lines: list) -> str:
+        """Diagnostics only. Write the same lines and every frame's HTML to a file on this PC. Returns the path."""
+        import tempfile
+        base = os.path.dirname(self.shots_dir) if self.shots_dir else ""
+        folder = os.path.join(base, "dump") if base else os.path.join(tempfile.gettempdir(), "dump")
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except Exception:
+            folder = tempfile.gettempdir()
+        path = os.path.join(folder, f"auto-tile-{int(time.time())}.html")
+        parts = ["<html><meta charset='utf-8'><body><h1>Select Product(s) diagnostics</h1>",
+                 "<pre>" + "\n".join(str(x).replace("&", "&amp;").replace("<", "&lt;") for x in lines) + "</pre>"]
+        for i, doc in enumerate(self._frames()):
+            try:
+                html = doc.evaluate("() => (document.documentElement ? document.documentElement.outerHTML : '')")
+            except Exception:
+                html = ""
+            safe = str(html or "").replace("&", "&amp;").replace("<", "&lt;")
+            parts.append(f"<h2>frame {i}</h2><pre>{safe[:400000]}</pre>")
+        parts.append("</body></html>")
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(parts))
+        except Exception:
+            return ""
+        return path
+
     def pick_product(self, name: str) -> bool:
         """Click the product tile itself, in whichever document shows it. True when a tile was clicked."""
         for doc in self._frames():

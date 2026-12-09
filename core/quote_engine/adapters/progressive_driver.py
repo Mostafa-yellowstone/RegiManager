@@ -190,10 +190,36 @@ class ProgressiveBrowserDriver:
         self.page.click(name)  # the tile was not found as an element: try the label as before
         return True
 
+    def _diag(self, method: str, name: str) -> dict:
+        """Diagnostics only: never raises, never clicks, never changes what the run does."""
+        fn = getattr(self.page, method, None)
+        if not callable(fn):
+            return {}
+        try:
+            return fn(name) or {}
+        except Exception:
+            return {}
+
+    def _tile_diagnosis(self, name: str) -> list:
+        """Six short lines about the AUTO tile, for a stop that has to be read in one screenshot. Diagnostics only."""
+        d = self._diag("diag_read", name)
+        clicked = getattr(self, "_diag_clicked", None) or d.get("centre")
+        point = f"{clicked[0]},{clicked[1]}" if clicked else "not recorded"
+        return [
+            f"{name} would not select in the Select Product(s) window.",
+            f"tile box {d.get('box') or '?'}; click used {point}",
+            f"at that point: {d.get('at_point') or '?'}",
+            f"tile html: {(d.get('html') or '-')[:250]}",
+            f"input: {d.get('input') or 'none'}",
+            f"click reached: {d.get('hit') or 'nothing'}",
+        ]
+
     def _select_product(self, name: str = "AUTO") -> None:
         """Click the tile itself and check it took: Add Products is refused while nothing is selected."""
         for _ in (1, 2):
+            self._diag("diag_arm", name)   # diagnostics only: marks the tile and watches for the click
             self._pick_product(name)
+            self._diag_clicked = (self._diag("diag_read", name) or {}).get("centre")
             self._sleep(1)
             self._guard()
             st = self._product_state(name)
@@ -201,8 +227,16 @@ class ProgressiveBrowserDriver:
                 return  # this page cannot report the selection: the click is all that can be done
             if st.get("checked") or st.get("selected") or st.get("red") is False:
                 return
-        raise PortalBlocked(f"'{name}' could not be selected in the Select Product(s) window, so the quote was not "
-                            "started. A person must pick the product in that window.", safe=True, locks_login=False)
+        lines = self._tile_diagnosis(name)
+        dumper = getattr(self.page, "diag_dump", None)
+        if callable(dumper):
+            try:
+                path = dumper(name, lines) or ""
+                if path:
+                    lines[-1] = f"{lines[-1]} | dump: {path}"
+            except Exception:
+                pass
+        raise PortalBlocked("\n".join(lines), safe=True, locks_login=False)
 
     def _wait_quote_page(self, words: tuple[str, ...], seconds: float = 20.0) -> bool:
         """Wait for the quote to be open: its window (or the same tab, moved on) showing the next step."""
