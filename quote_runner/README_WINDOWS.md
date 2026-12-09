@@ -1,8 +1,9 @@
 # Regi quote runner (Windows PC)
 
-Runs quotes that Regi hands it, in the Chrome window you open by hand. The portal refuses a browser the runner starts
-itself (its edge answers "Access Denied"), so the runner does not start one: it attaches to your window over the
-DevTools port and drives the tab you are already signed in to. It only calls out to Regi. Nothing connects in to this PC.
+Runs quotes that Regi hands it in a Chrome window with the DevTools port. The portal refuses a browser Playwright starts
+(its edge answers "Access Denied"), so the runner starts the real chrome.exe the way a person would and attaches to that
+window; if a debug Chrome is already open it uses that one and starts nothing. The window stays open and signed in between
+runs. It only calls out to Regi. Nothing connects in to this PC.
 
 One-time setup (about 10 minutes):
 1. Install Python 3.12 and Google Chrome.
@@ -10,9 +11,10 @@ One-time setup (about 10 minutes):
 3. In Regi admin, create a Runner device for the organization. The token is shown once.
 4. `py -m quote_runner.save_secret token` (paste the token).
 5. Create `%APPDATA%\regi-runner\config.json` with `{"url": "https://regimanager.com"}`. Optional keys: `cdp_url`
-   (default `http://127.0.0.1:9222`).
+   (default `http://127.0.0.1:9222`), `chrome_profile_dir` (default `%APPDATA%\regi-runner\chrome-hand`),
+   `launch_chrome` (default `true`; `false` attaches only and never starts Chrome itself).
 6. In the Regi Progressive section: turn the login on.
-7. Make a desktop shortcut named "Progressive" with this target (all on one line):
+7. Optional, for signing in by hand on any day: a desktop shortcut named "Progressive" with this target (all on one line):
 
    "C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --user-data-dir="C:\Users\mystr\AppData\Roaming\regi-runner\chrome-hand" https://www.foragentsonly.com/
 
@@ -20,8 +22,9 @@ One-time setup (about 10 minutes):
    use that path instead. Pin the shortcut.
 8. Start the runner: `py -m quote_runner.regi_runner`. Leave the window open, or add it to Task Scheduler at logon.
 
-Before every quote: open the Progressive shortcut, sign in if it asks, and leave that window open. The runner uses that
-tab, never a browser of its own, and never types the password.
+Before every quote: nothing. Press Run. If no debug Chrome is open the runner opens it and says so; if that window is not
+signed in, the run stops with one sentence asking you to sign in there, and the next Run uses the session it now holds.
+The runner never types the password.
 
 Behaviour: one job at a time; stops at once on any captcha, verification, lockout or refused browser and tells Regi (the login is then locked until
 someone checks it); asks for the login code in the Regi page; never retries in a loop; never creates quotes on its own.

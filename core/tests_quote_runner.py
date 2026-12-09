@@ -952,3 +952,127 @@ class ProgressivePortalAddressTests(ProgressiveUnlockTests):
                                     "new_password": "pw", "enabled": "1"})
         cred = CarrierCredential.objects.get(organization=self.org, carrier_key="progressive")
         self.assertEqual(cred.portal_url, "https://www.foragentsonly.com/")
+
+
+class ChromeLaunchTests(TestCase):
+    """The runner starts the real chrome.exe with the debugging port (never a Playwright browser), and uses a window that
+    is already listening instead of starting a second one."""
+
+    def test_the_port_is_read_from_the_url(self):
+        from quote_runner.chrome_launch import port_of
+
+        self.assertEqual(port_of("http://127.0.0.1:9222"), "9222")
+        self.assertEqual(port_of("http://127.0.0.1:9333"), "9333")
+        self.assertEqual(port_of("http://127.0.0.1"), "9222")
+
+    def test_port_answers_reads_the_devtools_endpoint(self):
+        from unittest.mock import patch
+        from quote_runner.chrome_launch import port_answers
+
+        class R:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        with patch("quote_runner.chrome_launch.urllib.request.urlopen", lambda url, timeout=0: R()):
+            self.assertTrue(port_answers("http://127.0.0.1:9222"))
+        with patch("quote_runner.chrome_launch.urllib.request.urlopen", side_effect=OSError("refused")):
+            self.assertFalse(port_answers("http://127.0.0.1:9222"))
+
+    def test_a_window_already_listening_is_used_and_nothing_is_started(self):
+        from quote_runner.chrome_launch import start_chrome
+
+        started = []
+        self.assertFalse(start_chrome("http://127.0.0.1:9222", "/tmp/profile", "https://www.foragentsonly.com/",
+                                      say=lambda *a: None, launch=started.append, answers=lambda url: True))
+        self.assertEqual(started, [])
+
+    def test_chrome_is_started_with_the_port_the_profile_and_the_portal(self):
+        import tempfile
+        from unittest.mock import patch
+        from quote_runner.chrome_launch import start_chrome
+
+        exe = os.path.join(tempfile.mkdtemp(), "chrome.exe")
+        open(exe, "w").close()
+        started, state = [], {"answered": False}
+
+        def answers(url):
+            return state["answered"]
+
+        def launch(cmd):
+            started.append(cmd)
+            state["answered"] = True
+
+        with patch.dict(os.environ, {"REGI_CHROME": exe}):
+            made = start_chrome("http://127.0.0.1:9222", tempfile.mkdtemp(), "https://www.foragentsonly.com/",
+                                say=lambda *a: None, launch=launch, answers=answers, sleep=lambda s: None)
+        self.assertTrue(made)
+        self.assertEqual(len(started), 1)
+        cmd = started[0]
+        self.assertEqual(cmd[0], exe)
+        self.assertIn("--remote-debugging-port=9222", cmd)
+        self.assertTrue(any(a.startswith("--user-data-dir=") for a in cmd))
+        self.assertEqual(cmd[-1], "https://www.foragentsonly.com/")   # https, and the last argument
+        self.assertNotIn("--enable-automation", cmd)
+
+    def test_a_port_that_never_answers_is_reported(self):
+        import tempfile
+        from unittest.mock import patch
+        from quote_runner.chrome_launch import ChromeNotStarted, start_chrome
+
+        exe = os.path.join(tempfile.mkdtemp(), "chrome.exe")
+        open(exe, "w").close()
+        with patch.dict(os.environ, {"REGI_CHROME": exe}):
+            with self.assertRaises(ChromeNotStarted):
+                start_chrome("http://127.0.0.1:9222", tempfile.mkdtemp(), "https://www.foragentsonly.com/",
+                             say=lambda *a: None, launch=lambda cmd: None, answers=lambda url: False,
+                             wait_seconds=1, sleep=lambda s: None)
+
+    def test_a_missing_chrome_is_named(self):
+        from unittest.mock import patch
+        from quote_runner.chrome_launch import ChromeMissing, chrome_exe
+
+        with patch("quote_runner.chrome_launch.chrome_paths", lambda: []):
+            with self.assertRaises(ChromeMissing):
+                chrome_exe()
+
+    def test_the_runner_starts_chrome_when_nothing_is_listening_then_attaches(self):
+        from unittest.mock import patch
+        from core.quote_engine.adapters.playwright_page import ChromeNotListening
+        from quote_runner.regi_runner import attach_page
+
+        calls, sentinel = [], object()
+
+        class Page:
+            def __init__(self, cdp_url=None, portal_host="", shots_dir=None):
+                calls.append(("page", cdp_url, portal_host))
+                if len([c for c in calls if c[0] == "page"]) == 1:
+                    raise ChromeNotListening(cdp_url)
+
+        def fake_start(url, profile, portal, say=print):
+            calls.append(("chrome", url, profile, portal))
+            return True
+
+        with patch("core.quote_engine.adapters.playwright_page.PlaywrightPage", Page), \
+                patch("quote_runner.chrome_launch.start_chrome", fake_start):
+            page = attach_page({"cdp_url": "http://127.0.0.1:9222"}, "/tmp/shots", "http://www.foragentsonly.com/")
+        self.assertIsInstance(page, Page)  # the second attach, on the Chrome that was just started
+        chrome = [c for c in calls if c[0] == "chrome"]
+        self.assertEqual(len(chrome), 1)
+        self.assertTrue(chrome[0][2].endswith("chrome-hand"))            # its own profile
+        self.assertEqual(chrome[0][3], "https://www.foragentsonly.com/")  # https, never plain http
+        self.assertEqual(len([c for c in calls if c[0] == "page"]), 2)   # attach, start, attach again
+
+    def test_manual_mode_still_says_what_to_do(self):
+        from unittest.mock import patch
+        from core.quote_engine.adapters.playwright_page import ChromeNotListening
+        from quote_runner.regi_runner import RunnerStop, attach_page
+
+        class Page:
+            def __init__(self, **kw):
+                raise ChromeNotListening(kw.get("cdp_url"))
+
+        with patch("core.quote_engine.adapters.playwright_page.PlaywrightPage", Page):
+            with self.assertRaises(RunnerStop) as cm:
+                attach_page({}, "/tmp/shots", "https://www.foragentsonly.com/", auto=False)
+        self.assertIn("Progressive shortcut", str(cm.exception))

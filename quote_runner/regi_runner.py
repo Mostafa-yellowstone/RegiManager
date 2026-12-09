@@ -224,26 +224,48 @@ def rotate_refused_profile(profile_dir: str) -> bool:
     return True
 
 
-def attach_page(cfg: dict, shots_dir: str, portal_url: str = ""):
-    """Drive the Chrome window the agent opens by hand from the Progressive shortcut (debugging port open).
+def browser_profile(cfg: dict) -> str:
+    """The Chrome profile the debug window uses: %APPDATA%\\regi-runner\\chrome-hand (never the agent's own profile)."""
+    return cfg.get("chrome_profile_dir") or os.path.join(os.path.dirname(config_path()), "chrome-hand")
 
-    That window is a browser a person started and signed in to, so the portal does not see an automated one, and the
-    session is his own. Nothing is launched and no password is ever typed by the runner.
+
+def attach_page(cfg: dict, shots_dir: str, portal_url: str = "", say=print, auto: bool = True):
+    """Drive the Chrome window with the debugging port, starting the real Chrome first when nothing is listening.
+
+    The portal refuses a browser Playwright starts, so the runner never starts one: it starts chrome.exe the way a person
+    would (own profile, DevTools port, the portal open) and attaches to that window, which stays open and signed in
+    between runs. When a debug Chrome is already listening, that window is used and nothing new is started.
     """
     from urllib.parse import urlparse
 
-    from core.quote_engine.adapters.playwright_page import ChromeNotListening, NoPortalTab, PlaywrightPage
+    from core.quote_engine.adapters.playwright_page import ChromeNotListening, NoPortalTab, PlaywrightPage, https_url
+
+    from .chrome_launch import ChromeMissing, ChromeNotStarted, start_chrome
 
     url = (cfg.get("cdp_url") or CDP_URL).strip()
-    host = urlparse(portal_url).netloc.lower() if portal_url else ""
+    portal = https_url(portal_url)
+    host = urlparse(portal).netloc.lower() if portal else ""
     try:
         return PlaywrightPage(cdp_url=url, portal_host=host, shots_dir=shots_dir)
     except ChromeNotListening:
-        raise RunnerStop(f"Chrome is not open with the debugging port ({url}). Open the Progressive shortcut, sign in "
-                         "in that window, then run the quote again.") from None
+        if not auto:
+            raise RunnerStop(f"Chrome is not open with the debugging port ({url}). Open the Progressive shortcut, sign in "
+                             "in that window, then run the quote again.") from None
+    try:
+        start_chrome(url, browser_profile(cfg), portal, say=say)
+    except ChromeMissing:
+        raise RunnerStop("Chrome is not installed on this PC. Install Google Chrome, then run the quote again.") from None
+    except ChromeNotStarted:
+        raise RunnerStop("Chrome did not answer on the debugging port. Close every Chrome window, then run the quote "
+                         "again.") from None
+    try:
+        return PlaywrightPage(cdp_url=url, portal_host=host, shots_dir=shots_dir)
     except NoPortalTab:
         raise RunnerStop("Chrome is open but it has no Progressive tab. Open the Progressive tab in that window, then "
                          "run the quote again.") from None
+    except ChromeNotListening:
+        raise RunnerStop("Chrome did not answer on the debugging port. Close every Chrome window, then run the quote "
+                         "again.") from None
 
 
 def make_page(cfg: dict, shots_dir: str):
@@ -306,7 +328,8 @@ def main() -> int:  # pragma: no cover - needs a real PC and portal
         def factory():
             plugin = get_plugin(job["carrier"])
             return attach_page(cfg, os.path.join(os.path.dirname(cfg_path), "screenshots"),
-                               job.get("portal_url") or (plugin.portal_url if plugin else ""))
+                               job.get("portal_url") or (plugin.portal_url if plugin else ""),
+                               auto=bool(cfg.get("launch_chrome", True)))
 
         state = run_job(client, job, factory, "", needs_password=False)  # the window is signed in by hand: no password
         print(time.strftime("%H:%M:%S"), "job", job["id"], state)
