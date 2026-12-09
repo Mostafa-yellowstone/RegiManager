@@ -49,6 +49,9 @@ class CarrierPlugin:
     # run(page, request, username, password, otp, answers, spend_approved, ask) -> QuoteResult. ask(key, question, tried) pauses on the open page for an allowed answer (None on timeout). Must raise ChallengeDetected on challenges.
     run: Callable[..., object]
     answer_keys: tuple[str, ...] = ()  # which per-run overrides this carrier may use
+    # Text that shows the portal tab is past the sign-in form. Used to prefer the tab a person signed in on over a
+    # stale portal tab left open in the same window.
+    signed_in_markers: tuple[str, ...] = ()
     challenge_markers: tuple[str, ...] = field(default_factory=tuple)
     # Pacing is enforced by Regi (pacing.CARRIER_LIMITS); the runner only reads it to log.
 

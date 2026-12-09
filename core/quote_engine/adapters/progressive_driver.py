@@ -162,12 +162,18 @@ class ProgressiveBrowserDriver:
     def login(self, otp: Callable[[], str]) -> None:
         if self.attended:
             # The window is the agent's own: it is signed in, or a person signs it in. Nothing is typed here, ever.
-            self._guard(signing_in=True)
-            if self._signed_in():
+            # The page is given time to finish rendering before it is judged, and the tab is named if it is not signed in.
+            if self._wait_signed_in():
                 return
-            raise PortalBlocked("The Progressive tab in the window you opened is on the sign-in page. Sign in in that "
-                                "window, then run the quote again. Nothing was typed here.",
-                                safe=True, locks_login=False)
+            where = ""
+            url_fn = getattr(self.page, "url", None)
+            if callable(url_fn):
+                try:
+                    where = f" (the tab is on {(url_fn() or '')[:80]})"
+                except Exception:
+                    where = ""
+            raise PortalBlocked(f"The Progressive tab is not signed in{where}. Sign in in that window, then run the "
+                                "quote again. Nothing was typed here.", safe=True, locks_login=False)
         # A browser the portal refuses never shows a sign-in form, so say that at once instead of waiting 20 seconds for
         # a field that will never appear. A profile that still holds the session is signed in already: nothing to type,
         # no login code to ask for, and no login attempt to spend.
@@ -206,6 +212,15 @@ class ProgressiveBrowserDriver:
         """The saved profile still holds the portal's session: the page is the signed-in portal, not the sign-in form."""
         t = self.page.text().lower()
         return any(m in t for m in spec.SIGNED_IN_MARKERS) and not self._sign_in_form_shown()
+
+    def _wait_signed_in(self, seconds: int = 20) -> bool:
+        """True when the attached tab is past the sign-in form. A tab that is still rendering is not judged at once."""
+        for _ in range(max(1, seconds)):
+            self._guard(signing_in=True)
+            if self._signed_in():
+                return True
+            self._sleep(1)
+        return False
 
     def _wait_sign_in_state(self, seconds: int = 20) -> str:
         """'form' when the sign-in form is showing, 'signed_in' when the saved profile still holds the session.

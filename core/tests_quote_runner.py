@@ -952,3 +952,22 @@ class ProgressivePortalAddressTests(ProgressiveUnlockTests):
                                     "new_password": "pw", "enabled": "1"})
         cred = CarrierCredential.objects.get(organization=self.org, carrier_key="progressive")
         self.assertEqual(cred.portal_url, "https://www.foragentsonly.com/")
+
+
+class SignedInTabPreferenceTests(TestCase):
+    """A stale portal tab left on the sign-in page must not win over the tab the person signed in on."""
+
+    def test_the_signed_in_tab_is_the_one_driven(self):
+        import types
+        from core.quote_engine.adapters.playwright_page import PlaywrightPage
+        from .tests_quote_runner import AttachTests
+
+        stale = types.SimpleNamespace(url="https://www.foragentsonly.com/Login/", title=lambda: "Sign In",
+                                      inner_text=lambda sel: "User ID\nUser Password")
+        good = types.SimpleNamespace(url="https://www.foragentsonly.com/Home/", title=lambda: "Agent Home",
+                                     inner_text=lambda sel: "Portfolio\nSelect Product(s)")
+        patcher, _ = AttachTests()._fake_playwright(pages=[stale, good])
+        with patcher:
+            page = PlaywrightPage(cdp_url="http://127.0.0.1:9222", portal_host="foragentsonly.com",
+                                  ready_markers=("portfolio", "select product"))
+            self.assertIs(page.page, good)

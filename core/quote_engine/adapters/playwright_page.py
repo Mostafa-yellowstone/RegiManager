@@ -71,14 +71,14 @@ class PlaywrightPage:
     def __init__(self, profile_dir: str | None = None, headless: bool = True, channel: str | None = None,
                  shots_dir: str | None = None, wait_seconds: float = 20.0, action_seconds: float = 15.0,
                  locale: str = "en-US", timezone_id: str = "America/New_York", user_agent: str | None = None,
-                 cdp_url: str | None = None, portal_host: str = ""):
+                 cdp_url: str | None = None, portal_host: str = "", ready_markers: tuple[str, ...] = ()):
         self.shots_dir, self.wait_seconds, self.action_ms = shots_dir, wait_seconds, int(action_seconds * 1000)
         self.attached = bool(cdp_url)  # driving a window a person opened, not a browser we started
         from playwright.sync_api import sync_playwright  # imported late: optional dependency
         self._pw = sync_playwright().start()
         try:
             if self.attached:
-                self._attach(cdp_url, portal_host)
+                self._attach(cdp_url, portal_host, ready_markers)
             else:
                 os.makedirs(profile_dir, exist_ok=True)
                 self._ctx = self._pw.chromium.launch_persistent_context(
@@ -91,7 +91,7 @@ class PlaywrightPage:
             self._pw.stop()
             raise
 
-    def _attach(self, cdp_url: str, portal_host: str) -> None:
+    def _attach(self, cdp_url: str, portal_host: str, ready_markers: tuple[str, ...] = ()) -> None:
         """Drive the Chrome window the agent opened by hand and signed in to, over the DevTools port.
 
         Nothing is launched and nothing is typed at the sign-in form: the window already holds the session, and the
@@ -105,11 +105,24 @@ class PlaywrightPage:
             raise
         pages = [p for ctx in self._browser.contexts for p in ctx.pages]
         host = (portal_host or "").strip().lower()
-        self.page = next((p for p in pages if host and host in (p.url or "").lower()), None)
-        if self.page is None and not host and pages:
-            self.page = pages[0]
-        if self.page is None:
+        portal_tabs = [p for p in pages if host and host in (p.url or "").lower()]
+        if not host and pages:
+            portal_tabs = pages
+        if not portal_tabs:
             raise NoPortalTab(host or "the portal")
+        # Prefer a tab that is already past the sign-in form: a stale portal tab left open must not win over the one
+        # the person just signed in on. Nothing else about a tab is remembered between runs.
+        self.page = next((p for p in portal_tabs if self._looks_signed_in(p, ready_markers)), None) or portal_tabs[-1]
+
+    @staticmethod
+    def _looks_signed_in(page, markers: tuple[str, ...]) -> bool:
+        if not markers:
+            return False
+        try:
+            text = (page.inner_text("body") or "").lower()
+        except Exception:
+            return False
+        return any(m in text for m in markers)
 
     def goto(self, url: str) -> None:
         self.page.goto(https_url(url), wait_until="domcontentloaded")

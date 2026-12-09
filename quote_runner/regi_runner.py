@@ -224,7 +224,7 @@ def rotate_refused_profile(profile_dir: str) -> bool:
     return True
 
 
-def attach_page(cfg: dict, shots_dir: str, portal_url: str = ""):
+def attach_page(cfg: dict, shots_dir: str, portal_url: str = "", ready_markers: tuple[str, ...] = ()):
     """Drive the Chrome window the agent opens by hand from the Progressive shortcut (debugging port open).
 
     That window is a browser a person started and signed in to, so the portal does not see an automated one, and the
@@ -237,7 +237,7 @@ def attach_page(cfg: dict, shots_dir: str, portal_url: str = ""):
     url = (cfg.get("cdp_url") or CDP_URL).strip()
     host = urlparse(portal_url).netloc.lower() if portal_url else ""
     try:
-        return PlaywrightPage(cdp_url=url, portal_host=host, shots_dir=shots_dir)
+        return PlaywrightPage(cdp_url=url, portal_host=host, shots_dir=shots_dir, ready_markers=ready_markers)
     except ChromeNotListening:
         raise RunnerStop(f"Chrome is not open with the debugging port ({url}). Open the Progressive shortcut, sign in "
                          "in that window, then run the quote again.") from None
@@ -306,7 +306,8 @@ def main() -> int:  # pragma: no cover - needs a real PC and portal
         def factory():
             plugin = get_plugin(job["carrier"])
             return attach_page(cfg, os.path.join(os.path.dirname(cfg_path), "screenshots"),
-                               job.get("portal_url") or (plugin.portal_url if plugin else ""))
+                               job.get("portal_url") or (plugin.portal_url if plugin else ""),
+                               ready_markers=getattr(plugin, "signed_in_markers", ()))
 
         state = run_job(client, job, factory, "", needs_password=False)  # the window is signed in by hand: no password
         print(time.strftime("%H:%M:%S"), "job", job["id"], state)

@@ -409,7 +409,8 @@ class AttachModeTests(SimpleTestCase):
         with self.assertRaises(PortalBlocked) as cm:
             self.drv(p).login(lambda: "1")
         msg = str(cm.exception)
-        self.assertIn("sign-in page", msg)
+        self.assertIn("not signed in", msg)
+        self.assertIn("foragentsonly.com/Login", msg)   # the tab is named, so nobody has to guess which one it read
         self.assertIn("Nothing was typed here", msg)
         self.assertFalse(cm.exception.locks_login)   # the login is not turned off for this
         self.assertEqual(p.vals, {})
@@ -473,3 +474,26 @@ class HttpsOnlyTests(SimpleTestCase):
         msg = pp._problem("Could not find 'User ID' on the page", "missing")
         self.assertIn("http://www.foragentsonly.com/", msg)
         self.assertIn("Access Denied", msg)
+
+
+class SlowPageTests(SimpleTestCase):
+    """A tab that is still rendering is not judged at once: the sign-in check waits for the page to settle."""
+
+    class Slow(FakePage):
+        def __init__(self):
+            super().__init__("")
+            self.looks = 0
+
+        def title(self): return "Agent Home"
+
+        def url(self): return "https://www.foragentsonly.com/Home/"
+
+        def text(self):
+            self.looks += 1
+            return "Loading" if self.looks <= 3 else "Portfolio\nSelect Product(s)"
+
+    def test_a_page_that_finishes_rendering_is_not_reported_as_signed_out(self):
+        p = self.Slow()
+        ProgressiveBrowserDriver(p, "u", "p", sleep=lambda s: None, attended=True).login(lambda: "1")
+        self.assertEqual(p.vals, {})
+        self.assertEqual(p.clicks, [])

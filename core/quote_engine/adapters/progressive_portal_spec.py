@@ -28,7 +28,8 @@ OTP_MARKERS = ("one-time passcode",)
 # wrong password: nothing is typed, the login is not tried, and the run stops so a person can look.
 BLOCK_TITLE_WORDS = ("access denied", "request unsuccessful", "attention required", "forbidden", "incapsula", "akamai")
 # Text that shows the saved profile still holds a signed-in session, so the login step is skipped and no code is asked for.
-SIGNED_IN_MARKERS = ("log out", "log off", "logoff", "sign out", "portfolio")
+SIGNED_IN_MARKERS = ("log out", "logout", "log off", "logoff", "sign out", "portfolio", "select product",
+                     "start a quote", "new quote", "my account")
 # Text that shows the sign-in form itself (the portal labels the two fields this way).
 SIGN_IN_FORM_MARKERS = ("user id", "user password")
 
