@@ -997,3 +997,70 @@ class TileDiagnosticsTests(SimpleTestCase):
         self.assertIn("input: type=checkbox name=products id=autoTile checked=false", lines[4])
         self.assertIn("click reached: div#modalOverlay", lines[5])
         self.assertIn("auto-tile-1790000000.html", lines[5])
+
+
+class SelectOptionTests(SimpleTestCase):
+    """A dropdown is chosen, never typed into: by label, then by value, then a case-insensitive match."""
+
+    class El:
+        def __init__(self, opts, fail_label=True):
+            self.opts, self.fail_label, self.chosen = opts, fail_label, None
+
+        def select_option(self, label=None, value=None, timeout=None):
+            if label is not None and self.fail_label:
+                raise Exception("no option with that label")
+            self.chosen = label if label is not None else value
+
+        def evaluate(self, js):
+            if "selectedIndex" in js:
+                return "Male"
+            if "tagName" in js:
+                return True
+            return self.opts
+
+        def input_value(self, timeout=None): return ""
+
+    def page(self, el):
+        from core.quote_engine.adapters.playwright_page import PlaywrightPage
+        pp = PlaywrightPage.__new__(PlaywrightPage)
+        pp.page, pp.shots_dir, pp.wait_seconds, pp.action_ms = None, None, 1, 1000
+        pp._loc = lambda label: el
+        return pp
+
+    def test_a_dropdown_is_chosen_by_a_case_insensitive_match(self):
+        el = self.El([{"label": "Male", "value": "M"}, {"label": "Female", "value": "F"}])
+        self.page(el).select("Gender:", "male")
+        self.assertEqual(el.chosen, "M")          # matched "Male", then chose it by its own value
+
+    def test_a_dropdown_answers_with_the_option_it_shows(self):
+        el = self.El([{"label": "Male", "value": "M"}])
+        self.assertEqual(self.page(el).read("Gender:"), "Male")   # not the code "M"
+
+    def test_a_value_with_no_option_stops_with_the_options_listed(self):
+        el = self.El([{"label": "Male", "value": "M"}, {"label": "Female", "value": "F"}])
+        with self.assertRaises(LookupError) as cm:
+            self.page(el).select("Gender:", "Unknown")
+        msg = str(cm.exception)
+        self.assertIn("offers no option matching 'Unknown'", msg)
+        self.assertIn("Male, Female", msg)
+
+
+class GenderFallbackTests(SimpleTestCase):
+    """Gender comes from the customer record; when it is missing, Male is used and the run says so."""
+
+    def test_male_is_used_and_noted_when_the_record_has_no_gender(self):
+        d = dict(DRIVER)
+        d.pop("gender", None)
+        p = FakePage()
+        driver = drv(p)
+        driver.enter_drivers([d], {})
+        self.assertEqual(p.vals[spec.NAMED_INSURED["gender"]], "Male")
+        self.assertTrue(any("Gender was not on the customer record" in n for n in driver.notes))
+
+    def test_the_records_gender_is_used_when_it_has_one(self):
+        d = dict(DRIVER, gender="F")
+        p = FakePage()
+        driver = drv(p)
+        driver.enter_drivers([d], {})
+        self.assertEqual(p.vals[spec.NAMED_INSURED["gender"]], "Female")
+        self.assertEqual(driver.notes, [])

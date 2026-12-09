@@ -64,6 +64,7 @@ class ProgressiveBrowserDriver:
         # attended: driving a Chrome window a person opened and signed in to. Never type a password there.
         self.attended = attended
         self.errors_seen: list[str] = []
+        self.notes: list[str] = []  # things the run decided and should say out loud, never silently
         # ask(key, question, tried) -> a new answer for that key, or None (timeout/cancel). Only whitelisted keys are ever asked.
         self.ask = ask
 
@@ -138,7 +139,13 @@ class ProgressiveBrowserDriver:
             if value.lower() in (got or "").lower() or (got or "").lower().startswith(value.lower()[:6]) \
                     or (kind == "text" and "".join(ch for ch in got if ch.isalnum()) == "".join(ch for ch in value if ch.isalnum())):
                 return
-        raise PortalQuestion(f"Could not set '{label}' to the requested value (the portal kept a different value).")
+        shown = ""
+        try:
+            shown = self.page.read(label)
+        except Exception:
+            shown = ""
+        raise PortalQuestion(f"Could not set '{label}' to '{value}': the page shows '{shown or 'nothing'}'. "
+                             "A person must choose the right option in that dropdown.")
 
     def _errors(self) -> list[str]:
         out, lines = [], self.page.text().splitlines()
@@ -558,7 +565,11 @@ class ProgressiveBrowserDriver:
         a = d.get("address") or {}
         self._set(ni["first_name"], d["first_name"]); self._set(ni["last_name"], d["last_name"])
         self._set(ni["dob"], d["dob"].replace("/", "").replace("-", ""))
-        self._set(ni["gender"], {"M": "Male", "F": "Female"}.get(d.get("gender", "M"), d.get("gender", "Male")), "select")
+        gender = str(d.get("gender") or "").strip()
+        if not gender:
+            self.notes.append("Gender was not on the customer record: used Male.")
+            gender = "M"
+        self._set(ni["gender"], {"M": "Male", "F": "Female"}.get(gender.upper(), gender.capitalize()), "select")
         if d.get("phone"):
             self._set(ni["phone"], "".join(c for c in d["phone"] if c.isdigit())[-10:])
         self._set(ni["zip"], a.get("zip", "")); self._set(ni["city"], a.get("city", ""))

@@ -638,7 +638,7 @@ class PlaywrightPageErrorTests(TestCase):
         with self.assertRaises(LookupError) as cm:
             pp.select("State", "New York")
         m = str(cm.exception)
-        self.assertIn("choose an option in 'State'", m)
+        self.assertIn("Could not choose 'New York' in 'State'", m)
         self.assertIn("www.foragentsonly.com/Home/Start", m)
         self.assertIn("Agent Home", m)
         self.assertIn("Screenshot saved on this PC", m)

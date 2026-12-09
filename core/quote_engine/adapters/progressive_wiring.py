@@ -93,6 +93,8 @@ def make_quote_fn(page_factory=None):
         except PortalValidation as exc:
             res = QuoteResult("Progressive", "needs_input", detail="Portal rejected a field: " + "; ".join(exc.errors))
         res.duration_s = time.time() - t0
+        if driver.notes:  # anything the run decided on its own is said out loud, never silently
+            res.detail = ((res.detail or "") + " " + " ".join(driver.notes)).strip()
         return res
     return quote_fn
 

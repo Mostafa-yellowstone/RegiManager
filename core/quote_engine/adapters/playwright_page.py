@@ -676,8 +676,7 @@ class PlaywrightPage:
             el.press_sequentially(value, delay=random.randint(70, 150), timeout=self.action_ms)  # paced like a person
         self._act(label, "type into", go)
 
-    def read(self, label: str) -> str:
-        el = self._loc(label)
+    def _read_value(self, el, label: str) -> str:
         try:
             return el.input_value(timeout=self.action_ms)
         except Exception:
@@ -688,8 +687,62 @@ class PlaywrightPage:
                     raise LookupError(self._problem(f"Could not read '{label}': the element did not become usable.", "unusable")) from exc
                 raise
 
+    @staticmethod
+    def _options_of(el) -> list:
+        """The select's options as [{label, value}], read from the page itself."""
+        try:
+            got = el.evaluate("e => Array.from(e.options || []).map(o => ({label: (o.label || o.text || '').trim(), "
+                              "value: o.value}))")
+        except Exception:
+            return []
+        return [o for o in (got or []) if isinstance(o, dict)]
+
+    def read(self, label: str) -> str:
+        """The field's value. A select answers with the option it shows, not its code, so a read-back compares fairly."""
+        el = self._loc(label)
+        try:
+            if el.evaluate("e => (e.tagName || '').toLowerCase() === 'select'"):
+                shown = el.evaluate("e => (e.selectedIndex >= 0 && e.options[e.selectedIndex]) "
+                                    "? (e.options[e.selectedIndex].text || '') : ''")
+                return (shown or "").strip()
+        except Exception:
+            pass
+        return self._read_value(el, label)
+
     def select(self, label: str, option: str) -> None:
-        self._act(label, "choose an option in", lambda el: el.select_option(label=option, timeout=self.action_ms))
+        """Choose an option in a dropdown. Never typed into: by label, then by value, then by a case-insensitive match.
+
+        When nothing matches, the error names the field, the value asked for and the options the page actually offers,
+        so a stop says what to do instead of leaving it to guesswork.
+        """
+        want = str(option or "").strip()
+        el = self._loc(label)
+        try:
+            el.select_option(label=want, timeout=self.action_ms)
+            return
+        except Exception:
+            pass
+        opts = self._options_of(el)
+        low = want.lower()
+        pick = next((o for o in opts if o["label"].lower() == low or str(o["value"]).lower() == low), None)
+        if pick is None and low:
+            pick = next((o for o in opts if o["label"].lower().startswith(low)), None)
+        if pick is None and low:
+            pick = next((o for o in opts if low in o["label"].lower()), None)
+        if pick is None:
+            if not opts:
+                raise LookupError(self._problem(f"Could not choose '{want}' in '{label}': the dropdown did not open or "
+                                                "could not be read.", "unusable"))
+            offered = ", ".join(o["label"] for o in opts[:12])
+            raise LookupError(self._problem(
+                f"'{label}' offers no option matching '{want}'. The page offers: {offered}.", "no-option"))
+        try:
+            el.select_option(value=pick["value"], timeout=self.action_ms)
+        except Exception as exc:
+            if type(exc).__name__ == "TimeoutError":
+                raise LookupError(self._problem(f"Could not choose '{pick['label']}' in '{label}': the dropdown was "
+                                                "found but did not become usable.", "unusable")) from exc
+            raise
 
     def click(self, label: str) -> None:
         self._act(label, "click", lambda el: el.click(timeout=self.action_ms))
