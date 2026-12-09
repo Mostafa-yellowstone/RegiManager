@@ -330,6 +330,145 @@ class HqFoundationTests(TestCase):
         self.assertIn("Nour Ali", body)
         self.assertIn("do not log into the carrier", body.lower())
 
+    def test_carrier_agent_reads_the_quote_the_person_named(self):
+        from decimal import Decimal
+
+        from core.hq_services import seat_company_rate_agents
+        from core.insurance_desk_models import InsuranceQuoteOption
+        from core.models import InsuranceCompany, InsuranceQuoteLead
+
+        initialize_hq(self.org, self.owner)
+        company = InsuranceCompany.objects.create(organization=self.org, name="Progressive")
+        older = InsuranceQuoteLead.objects.create(
+            organization=self.org, client_name="Nour Ali", phone="5551112222", stage="quoted",
+        )
+        newer = InsuranceQuoteLead.objects.create(
+            organization=self.org, client_name="Sam Newest", phone="5550001111", stage="quoting",
+        )
+        InsuranceQuoteOption.objects.create(
+            lead=older, company=company, carrier_name="Progressive",
+            term_premium=Decimal("1500.00"), term_months=6,
+        )
+        InsuranceQuoteOption.objects.create(
+            lead=newer, company=company, carrier_name="Progressive",
+            term_premium=Decimal("900.00"), term_months=6,
+        )
+        seat_company_rate_agents(self.org, self.owner)
+        agent = HqWorkforceMember.objects.get(organization=self.org, display_name="Progressive Insurance Agent")
+        client = Client()
+        client.login(username="hq_owner", password="pass")
+        session = client.session
+        session["active_org_id"] = self.org.id
+        session.save()
+        answer = client.post(
+            reverse("hq-ask-agent", args=[agent.id]),
+            {"message": "What is the Progressive rate for Nour Ali?"},
+        )
+        body = answer.json()["response"]
+        self.assertIn("1500.00", body)
+        self.assertIn("Nour Ali's quote", body)
+        self.assertNotIn("900.00", body)
+        self.assertNotIn("Sam Newest", body)
+
+    def test_carrier_agent_lists_missing_file_items_without_the_license_number(self):
+        from core.hq_services import seat_company_rate_agents
+        from core.models import InsuranceCompany, InsuranceQuoteLead
+
+        initialize_hq(self.org, self.owner)
+        InsuranceCompany.objects.create(organization=self.org, name="Progressive")
+        InsuranceQuoteLead.objects.create(
+            organization=self.org,
+            client_name="Nour Ali",
+            phone="5551112222",
+            dl_number="D1234567",
+            stage="new",
+        )
+        seat_company_rate_agents(self.org, self.owner)
+        agent = HqWorkforceMember.objects.get(organization=self.org, display_name="Progressive Insurance Agent")
+        client = Client()
+        client.login(username="hq_owner", password="pass")
+        session = client.session
+        session["active_org_id"] = self.org.id
+        session.save()
+        body = client.post(
+            reverse("hq-ask-agent", args=[agent.id]),
+            {"message": "What is the rate for Nour Ali?"},
+        ).json()["response"]
+        self.assertIn("File: missing", body)
+        self.assertIn("date of birth", body)
+        self.assertIn("VIN", body)
+        self.assertNotIn("D1234567", body)
+        self.assertNotIn("5551112222", body)
+
+    def test_carrier_agent_stops_a_file_with_two_drivers(self):
+        from core.hq_services import seat_company_rate_agents
+        from core.insurance_quote_pipeline_models import InsuranceQuoteLeadDriver
+        from core.models import InsuranceCompany, InsuranceQuoteLead
+
+        initialize_hq(self.org, self.owner)
+        InsuranceCompany.objects.create(organization=self.org, name="Progressive")
+        lead = InsuranceQuoteLead.objects.create(
+            organization=self.org,
+            client_name="Nour Ali",
+            phone="5551112222",
+            vin="1HGBH41JXMN109186",
+            vehicle_make="Honda",
+            stage="new",
+        )
+        InsuranceQuoteLeadDriver.objects.create(lead=lead, full_name="Sam Driver")
+        seat_company_rate_agents(self.org, self.owner)
+        agent = HqWorkforceMember.objects.get(organization=self.org, display_name="Progressive Insurance Agent")
+        client = Client()
+        client.login(username="hq_owner", password="pass")
+        session = client.session
+        session["active_org_id"] = self.org.id
+        session.save()
+        body = client.post(
+            reverse("hq-ask-agent", args=[agent.id]),
+            {"message": "Can the runner quote Nour Ali?"},
+        ).json()["response"]
+        self.assertIn("2 drivers", body)
+        self.assertIn("quotes this file by hand", body)
+        self.assertNotIn("1HGBH41JXMN109186", body)
+
+    def test_follow_up_stays_on_the_named_quote(self):
+        from decimal import Decimal
+
+        from core.hq_services import seat_company_rate_agents
+        from core.insurance_desk_models import InsuranceQuoteOption
+        from core.models import InsuranceCompany, InsuranceQuoteLead
+
+        initialize_hq(self.org, self.owner)
+        company = InsuranceCompany.objects.create(organization=self.org, name="Progressive")
+        older = InsuranceQuoteLead.objects.create(
+            organization=self.org, client_name="Nour Ali", phone="5551112222", stage="quoted",
+        )
+        newer = InsuranceQuoteLead.objects.create(
+            organization=self.org, client_name="Sam Newest", phone="5550001111", stage="quoting",
+        )
+        InsuranceQuoteOption.objects.create(
+            lead=older, company=company, carrier_name="Progressive",
+            term_premium=Decimal("1500.00"), term_months=6,
+        )
+        InsuranceQuoteOption.objects.create(
+            lead=newer, company=company, carrier_name="Progressive",
+            term_premium=Decimal("900.00"), term_months=6,
+        )
+        seat_company_rate_agents(self.org, self.owner)
+        agent = HqWorkforceMember.objects.get(organization=self.org, display_name="Progressive Insurance Agent")
+        client = Client()
+        client.login(username="hq_owner", password="pass")
+        session = client.session
+        session["active_org_id"] = self.org.id
+        session.save()
+        client.post(reverse("hq-ask-agent", args=[agent.id]), {"message": "What is the rate for Nour Ali?"})
+        body = client.post(
+            reverse("hq-ask-agent", args=[agent.id]),
+            {"message": "what about it"},
+        ).json()["response"]
+        self.assertIn("1500.00", body)
+        self.assertNotIn("900.00", body)
+
     def test_only_three_starter_carriers_stay_seated(self):
         from core.hq_services import seat_company_rate_agents
         from core.models import InsuranceCompany

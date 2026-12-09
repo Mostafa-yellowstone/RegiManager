@@ -4,7 +4,7 @@
 {% block title %}Office · {{ organization.name }} | RegiManager{% endblock %}
 
 {% block portal_head %}
-<link rel="stylesheet" href="{% static 'core/hq/hq.css' %}?v=hq-6">
+<link rel="stylesheet" href="{% static 'core/hq/hq.css' %}?v=hq-7">
 {% endblock %}
 
 {% block portal_content %}
@@ -47,7 +47,7 @@
     </section>
     {% else %}
     {{ office_pods|json_script:"office-pods" }}
-    <div class="office-layout" id="office-floor">
+    <div class="office-layout" id="office-floor" data-relay-url="{% url 'hq-office-relay' %}" data-relay-heard="{% url 'hq-office-relay-heard' %}">
         <div class="office-stage-3d" id="office-stage">
             <div class="office-hud-top">
                 <div class="office-cam-bar" role="group" aria-label="Camera views">
@@ -68,6 +68,10 @@
                 <span id="office-hover-role"></span>
             </div>
             <canvas id="office-canvas" aria-label="Three dimensional office"></canvas>
+            <div id="office-relay" class="office-relay" hidden>
+                <strong id="office-relay-title">Quote in motion</strong>
+                <span id="office-relay-detail"></span>
+            </div>
             <p id="office-fallback" class="office-fallback" hidden>This browser could not start the 3D view. The people are listed below.</p>
             <p class="office-hint">Click once to open the voice channel. It stays open. Speak to the CEO.</p>
         </div>
@@ -126,7 +130,7 @@
         </section>
     </div>
     <script src="{% static 'core/vendor/three.min.js' %}?v=r160"></script>
-    <script src="{% static 'core/hq/office.js' %}?v=hq-21"></script>
+    <script src="{% static 'core/hq/office.js' %}?v=hq-23"></script>
     {% endif %}
 </main>
 {% endblock %}

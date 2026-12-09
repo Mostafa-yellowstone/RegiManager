@@ -1249,6 +1249,15 @@
     };
     var ceoPerson = seatPerson(0.2, 1.5, ceo, 3, true, true);
 
+    var handoffPacket = new THREE.Mesh(
+        new THREE.BoxGeometry(0.34, 0.2, 0.05),
+        mat(0xf8fafc, 0.35)
+    );
+    handoffPacket.visible = false;
+    scene.add(handoffPacket);
+    var relayWorkerId = null;
+    var relaySpokenId = 0;
+
     // ── Responsive Resize & Damped Camera Controls ─────────────────
     function resize() {
         var width = canvas.clientWidth || canvas.parentElement.clientWidth || 800;
@@ -1746,8 +1755,23 @@
         return lead;
     }
 
+    function booksTopic(said) {
+        return /\b(commission|payment|payments|expense|expenses|profit|refund|unearned|statement|statements|inactive|accounting|accountant|net|year|20\d{2})\b/.test(said);
+    }
+
+    function quoteDeskTopic(said) {
+        return /\b(quote|quotes|quoting|rate|rates|indicative|driver|drivers|vehicle|vehicles|coverage|mvr|clue)\b/.test(said);
+    }
+
+    function carrierQuoteTurn(said) {
+        if (!findCarrier(said)) return false;
+        if (quoteDeskTopic(said)) return true;
+        return /\bpremiums?\b/.test(said) && !booksTopic(said);
+    }
+
     function explicitSwitch(said) {
         if (/\b(go to|talk to|take me to|connect me|switch to)\b/.test(said)) return true;
+        if (carrierQuoteTurn(said)) return true;
         var trimmed = said.replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
         return /^(the )?(finance|financial|accounting|dmv|psb|tlc|sales|marketing|hr|compliance|markets|market|carrier|carriers)( department| desk| boss)?$/.test(trimmed);
     }
@@ -1755,6 +1779,7 @@
     function routeAgent(text) {
         var said = String(text || "").toLowerCase();
         if (selected && !selected.ceo && !explicitSwitch(said)) return selected;
+        if (carrierQuoteTurn(said)) return findCarrier(said);
         if (financeTopic(said)) {
             var finance = financeLead() || bestInDepartment("K", said);
             if (finance) return finance;
@@ -2016,7 +2041,7 @@
         for (var i = 0; i < people.length; i++) {
             var person = people[i];
             var ud = person.userData;
-            var isBusy = askingId && ud.agent.id === askingId;
+            var isBusy = (askingId && ud.agent.id === askingId) || (relayWorkerId && ud.agent.id === relayWorkerId);
             var isSel = selected && ud.agent.id === selected.id;
             var isHov = hoveredPerson === person;
 
@@ -2077,10 +2102,159 @@
             ud.headGroup.rotation.x = (isBusy ? 0.10 : 0.04) + Math.sin(t * 1.2 + ud.animPhase) * 0.035;
         }
 
+        moveHandoff(t);
         applyCamera(dt);
         renderer.render(scene, camera);
         requestAnimationFrame(frame);
     }
+
+    var relayBanner = document.getElementById("office-relay");
+    var relayTitle = document.getElementById("office-relay-title");
+    var relayDetail = document.getElementById("office-relay-detail");
+    var relayFloor = document.getElementById("office-floor");
+    var relayNow = null;
+    var handoffFrom = null;
+    var handoffTo = null;
+    var handoffBlend = 0;
+
+    function personByCode(code) {
+        if (!code) return null;
+        for (var i = 0; i < people.length; i++) {
+            if ((people[i].userData.agent.code || "") === code) return people[i];
+        }
+        return null;
+    }
+
+    function personForPortal(portal) {
+        if (!portal) return null;
+        var byCode = personByCode(portal.code);
+        if (byCode) return byCode;
+        var name = String(portal.name || "").toLowerCase();
+        for (var i = 0; i < people.length; i++) {
+            var agent = people[i].userData.agent;
+            if (agent.carrier && name && String(agent.name || "").toLowerCase().indexOf(name) !== -1) return people[i];
+        }
+        return null;
+    }
+
+    function clearRelayMarks() {
+        relayWorkerId = null;
+        people.forEach(function (person) {
+            person.userData.relayNote = "";
+            if (!askingId || person.userData.agent.id !== askingId) showWork(person, "");
+        });
+    }
+
+    function applyRelay(payload) {
+        relayNow = payload && payload.active ? payload : null;
+        if (!relayBanner) return;
+        if (!relayNow) {
+            relayBanner.hidden = true;
+            handoffPacket.visible = false;
+            clearRelayMarks();
+            return;
+        }
+        relayBanner.hidden = false;
+        relayBanner.classList.toggle("is-stopped", relayNow.status === "stopped");
+        relayBanner.classList.toggle("is-done", relayNow.status === "briefed");
+        var clientName = relayNow.client || "This quote";
+        if (relayNow.status === "stopped") relayTitle.textContent = clientName + " · file stopped";
+        else if (relayNow.status === "briefed") relayTitle.textContent = clientName + " · brief";
+        else relayTitle.textContent = clientName + " · agents are working";
+        relayDetail.textContent = relayNow.brief || "";
+        if (relayNow.speak && relaySpokenId !== relayNow.id) {
+            relaySpokenId = relayNow.id;
+            speak(relayNow.brief || "The quote check is finished.");
+            var heardUrl = relayFloor ? relayFloor.getAttribute("data-relay-heard") : "";
+            var tokenNode = form ? form.querySelector("[name=csrfmiddlewaretoken]") : null;
+            if (heardUrl && tokenNode) {
+                fetch(heardUrl, {
+                    method: "POST",
+                    headers: {
+                        "X-CSRFToken": tokenNode.value,
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "X-Offline-Replay": "1"
+                    },
+                    body: new URLSearchParams({ relay_id: String(relayNow.id) }),
+                    cache: "no-store"
+                }).catch(function () { /* the banner still shows the brief */ });
+            }
+        }
+    }
+
+    function relayBeat() {
+        if (!relayNow) return null;
+        var steps = relayNow.steps || [];
+        var seconds = Number(relayNow.step_seconds) || 3.2;
+        var elapsed = Math.max(0, (Date.now() - Number(relayNow.started_ms || Date.now())) / 1000);
+        var failedAt = -1;
+        for (var i = 0; i < steps.length; i++) {
+            if (!steps[i].ok) { failedAt = i; break; }
+        }
+        if (relayNow.status === "stopped" && failedAt >= 0) {
+            return { person: personByCode(steps[failedAt].code), note: steps[failedAt].title + " · " + steps[failedAt].note, from: failedAt > 0 ? personByCode(steps[failedAt - 1].code) : null, blend: 1 };
+        }
+        var index = Math.min(steps.length, Math.floor(elapsed / seconds));
+        if (index < steps.length) {
+            var local = (elapsed - index * seconds) / seconds;
+            return {
+                person: personByCode(steps[index].code),
+                note: steps[index].title + " · checking",
+                from: index > 0 ? personByCode(steps[index - 1].code) : null,
+                blend: local
+            };
+        }
+        return {
+            person: personForPortal(relayNow.portal),
+            note: "On the portal",
+            from: steps.length ? personByCode(steps[steps.length - 1].code) : null,
+            blend: 1
+        };
+    }
+
+    function moveHandoff(t) {
+        var beat = relayBeat();
+        if (!beat || !beat.person) {
+            handoffPacket.visible = false;
+            if (!beat) relayWorkerId = null;
+            return;
+        }
+        relayWorkerId = beat.person.userData.agent.id;
+        if (beat.person.userData.relayNote !== beat.note) {
+            beat.person.userData.relayNote = beat.note;
+            showWork(beat.person, beat.note);
+        }
+        people.forEach(function (person) {
+            if (person === beat.person) return;
+            if (askingId && person.userData.agent.id === askingId) return;
+            if (person.userData.relayNote) {
+                person.userData.relayNote = "";
+                showWork(person, "");
+            }
+        });
+        var target = beat.person.position;
+        var origin = beat.from ? beat.from.position : target;
+        var blend = Math.max(0, Math.min(1, beat.blend || 0));
+        handoffPacket.visible = true;
+        handoffPacket.position.set(
+            origin.x + (target.x - origin.x) * blend,
+            1.35 + Math.sin(t * 6) * 0.06,
+            origin.z + (target.z - origin.z) * blend
+        );
+        handoffPacket.rotation.y = t * 1.4;
+        if (beat.from && blend < 0.98) walkCeoToward(beat.person);
+    }
+
+    function pollRelay() {
+        var url = relayFloor ? relayFloor.getAttribute("data-relay-url") : "";
+        if (!url) return;
+        fetch(url, { cache: "no-store", headers: { "X-Offline-Replay": "1" } })
+            .then(function (response) { return response.json(); })
+            .then(applyRelay)
+            .catch(function () { /* the floor keeps the last handoff */ });
+    }
+    pollRelay();
+    setInterval(pollRelay, 2000);
 
     selectAgent(ceo, false);
 

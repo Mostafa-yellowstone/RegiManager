@@ -81,6 +81,19 @@ def quote_engine_page(request, lead_id: int):
         if request.POST.get("action") == "run":
             extra = flat_to_extra(flat)
             errors_now = [i for i in validate_quote_request(lead_to_request(lead, extra)) if i.severity == "error"]
+            from .hq_quote_relay import attach_portal_job, open_quote_relay, stop_relay
+
+            relay = open_quote_relay(
+                org,
+                lead,
+                request.user,
+                [issue.message for issue in errors_now],
+            )
+            if relay.blocked and not errors_now:
+                if request.headers.get("X-Requested-With") == "quote-engine":
+                    return JsonResponse({"error": relay.brief}, status=409)
+                messages.error(request, relay.brief)
+                return redirect(reverse("quote-engine-lead", args=[lead.id]))
             if errors_now:
                 report = run_for_lead(lead, extra, user=request.user, save=True,
                                       spend_approved=request.POST.get("spend_approved") == "1")
@@ -92,10 +105,12 @@ def quote_engine_page(request, lead_id: int):
                 if runner_queue.org_uses_runner(org):
                     job, why = runner_queue.enqueue(lead, extra, request.user, org, spend_approved=request.POST.get("spend_approved") == "1")
                     if job is None:
+                        stop_relay(relay, why)
                         if request.headers.get("X-Requested-With") == "quote-engine":
                             return JsonResponse({"error": why}, status=409)
                         messages.error(request, why)
                         return redirect(reverse("quote-engine-lead", args=[lead.id]))
+                    attach_portal_job(relay, job)
                     if request.headers.get("X-Requested-With") == "quote-engine":
                         return JsonResponse({
                             "job_id": job.id,
@@ -112,6 +127,7 @@ def quote_engine_page(request, lead_id: int):
                     otp_carrier="Progressive" if cred else "",
                     otp_hint_email=(cred.otp_email if cred else ""),
                 )
+                attach_portal_job(relay, job)
                 start_job(job.id, extra)
                 if request.headers.get("X-Requested-With") == "quote-engine":
                     return JsonResponse({

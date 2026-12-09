@@ -368,3 +368,56 @@ class HqAgentTurn(models.Model):
 
     def __str__(self):
         return f"{self.member_id} · {self.status}"
+
+
+class HqQuoteRelay(models.Model):
+    """One quote the office checked on its own, then handed to the portal."""
+
+    class Status(models.TextChoices):
+        CHECKING = "checking", "Checking"
+        RUNNING = "running", "Running"
+        STOPPED = "stopped", "Stopped"
+        BRIEFED = "briefed", "Briefed"
+
+    organization = models.ForeignKey(
+        "Organization",
+        on_delete=models.CASCADE,
+        related_name="hq_quote_relays",
+    )
+    lead = models.ForeignKey(
+        "InsuranceQuoteLead",
+        on_delete=models.CASCADE,
+        related_name="hq_quote_relays",
+    )
+    job = models.ForeignKey(
+        "QuoteEngineJob",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="hq_quote_relays",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="hq_quote_relays",
+    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.CHECKING)
+    blocked = models.BooleanField(default=False)
+    steps = models.JSONField(default=list, blank=True)
+    brief = models.TextField(blank=True, default="")
+    brief_spoken = models.BooleanField(default=False)
+    portal_code = models.CharField(max_length=80, blank=True, default="")
+    portal_name = models.CharField(max_length=80, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["organization", "created_at"], name="hq_quote_relay_org_created"),
+        ]
+
+    def __str__(self):
+        return f"{self.lead_id} · {self.status}"

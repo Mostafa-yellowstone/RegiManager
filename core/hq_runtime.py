@@ -106,7 +106,19 @@ def _recent_dialogue(member, actor, limit: int = 10) -> str:
         if question:
             questions.append(question)
     topic = _topic_line(questions)
+    named = _quote_client_name(member.organization, questions)
+    if named and named.lower() not in topic.lower():
+        topic = f"quote for {named}. {topic}".strip() if topic else f"quote for {named}"
     return f"Topic: {topic}" if topic else ""
+
+
+def _quote_client_name(organization, questions) -> str:
+    from .hq_desk import client_named_on_quote
+
+    lead = client_named_on_quote(organization, " ".join(questions))
+    if lead is None:
+        return ""
+    return " ".join((lead.client_name or "").split())
 
 
 def _topic_line(questions) -> str:

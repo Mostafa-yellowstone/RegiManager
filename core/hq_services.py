@@ -169,7 +169,8 @@ def seat_company_rate_agents(organization, actor):
         code = f"carrier_rate_{company.id}"
         title = f"{company.name} Insurance Agent"
         responsibility = (
-            f"Read the {company.name} rate already filed on the newest quote. Do not log into the carrier."
+            f"Read the {company.name} rate on the quote the person named, or the newest quote. "
+            "Say which file items are missing. Do not log into the carrier."
         )
         role, _made = HqWorkforceRole.objects.get_or_create(
             organization=organization,

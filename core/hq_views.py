@@ -247,6 +247,7 @@ def hq_office(request):
                         "id": agent.id,
                         "name": agent.display_name,
                         "role": agent.role.title if agent.role_id else "",
+                        "code": agent.role.code if agent.role_id else "",
                         "responsibility": agent.role.responsibility if agent.role_id else "",
                         "rate": getattr(agent, "rate_label", ""),
                         "carrier": bool(agent.role_id and agent.role.code.startswith("carrier_rate_")),
@@ -298,3 +299,25 @@ def hq_ask_agent(request, member_id):
             "response": turn.response_text,
         }
     )
+
+
+@login_required
+@require_http_methods(["GET"])
+def hq_office_relay(request):
+    organization = _organization_or_deny(request)
+    from .hq_quote_relay import relay_snapshot
+
+    payload = relay_snapshot(organization)
+    return JsonResponse(payload or {"active": False})
+
+
+@login_required
+@require_POST
+def hq_office_relay_heard(request):
+    organization = _organization_or_deny(request)
+    from .hq_quote_relay import mark_brief_spoken
+
+    raw = (request.POST.get("relay_id") or "").strip()
+    if not raw.isdigit():
+        return JsonResponse({"ok": False}, status=400)
+    return JsonResponse({"ok": mark_brief_spoken(organization, int(raw))})

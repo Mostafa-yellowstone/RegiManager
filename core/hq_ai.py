@@ -79,6 +79,7 @@ def advise(member, message: str, desk_counts: str, office_rows: str = "", histor
     code = member.department.code if member.department_id else ""
     model = engine_for(code)
     finance = code == "K"
+    carrier = bool(role and (role.code or "").startswith("carrier_rate_"))
     system = (
         f"You are {title} at a New York insurance office. Job: {responsibility} "
         "You are already in a conversation with this person. Your only memory is the topic line. "
@@ -90,6 +91,8 @@ def advise(member, message: str, desk_counts: str, office_rows: str = "", histor
             "If a line starts with Nearby, offer only that as the next check. "
             "If a line starts with Net profit, say that amount exactly and do not add the numbers yourself. "
             if finance
+            else "If a line starts with Answer, say that rate first. If a line starts with File, name only the missing items. If a line starts with Household, say whether the runner can enter this file. Do not log into the carrier and do not start the quote. "
+            if carrier
             else "When review rows are listed, name the ones that answer the question. "
         )
         + "Do not invent a customer, a premium, or a login. "

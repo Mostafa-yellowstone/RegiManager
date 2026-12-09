@@ -607,6 +607,42 @@
     padding: 0;
 }
 
+.office-relay {
+    position: absolute;
+    left: 50%;
+    bottom: 1rem;
+    transform: translateX(-50%);
+    z-index: 4;
+    max-width: min(640px, calc(100% - 2rem));
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.7rem 0.95rem;
+    border-radius: 14px;
+    background: rgba(15, 23, 42, 0.92);
+    color: #f8fafc;
+    box-shadow: 0 16px 40px -18px rgba(15, 23, 42, 0.7);
+    pointer-events: none;
+}
+
+.office-relay strong {
+    font-size: 0.92rem;
+}
+
+.office-relay span {
+    font-size: 0.82rem;
+    line-height: 1.35;
+    color: #e2e8f0;
+}
+
+.office-relay.is-stopped {
+    background: rgba(127, 29, 29, 0.94);
+}
+
+.office-relay.is-done {
+    background: rgba(6, 78, 59, 0.94);
+}
+
 @media (max-width: 1020px) {
     .office-layout,
     .office-below-grid {

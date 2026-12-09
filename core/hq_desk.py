@@ -13,7 +13,6 @@ def _count(qs):
 
 def company_rate_line(organization, company_id: int) -> str:
     """The rate already filed on the newest quote for one insurance company."""
-    from .insurance_desk_models import InsuranceQuoteOption
     from .models import InsuranceCompany
 
     company = InsuranceCompany.objects.filter(organization=organization, id=company_id).first()
@@ -23,12 +22,7 @@ def company_rate_line(organization, company_id: int) -> str:
     if not found:
         return f"No quote is on file yet, so I have no {company.name} rate. I do not log into the carrier."
     lead = found["lead"]
-    option = (
-        InsuranceQuoteOption.objects.filter(lead=lead)
-        .filter(models.Q(company=company) | models.Q(carrier_name__iexact=company.name))
-        .order_by("-id")
-        .first()
-    )
+    option = _company_option(lead, company)
     if option is None or not option.term_premium:
         return (
             f"No {company.name} rate is filed on the newest quote ({lead.client_name}, stage {lead.stage}). "
@@ -40,12 +34,133 @@ def company_rate_line(organization, company_id: int) -> str:
     )
 
 
+def client_named_on_quote(organization, text: str):
+    """The quote whose client name appears in the question. A longer name wins."""
+    blob = " ".join((text or "").lower().split())
+    if not blob:
+        return None
+    from .models import InsuranceQuoteLead
+
+    leads = InsuranceQuoteLead.objects.filter(organization=organization).order_by("-created_at", "-id")[:80]
+    best = None
+    best_len = 0
+    for lead in leads:
+        name = " ".join((lead.client_name or "").lower().split())
+        if name in {"quote", "rate", "premium", "progressive", "file", "newest", "insurance"}:
+            continue
+        if len(name) < 3 or name not in blob or len(name) <= best_len:
+            continue
+        best = lead
+        best_len = len(name)
+    return best
+
+
+def carrier_quote_brief(organization, company_id: int, message: str = "", context: str = "") -> str:
+    """The rate on the quote the person named, plus what that file is still missing."""
+    from .models import InsuranceCompany
+    from .quote_engine_models import QuoteEngineJob
+
+    company = InsuranceCompany.objects.filter(organization=organization, id=company_id).first()
+    if company is None:
+        return "This company is not on file for this office."
+    named = client_named_on_quote(organization, f"{message or ''}\n{context or ''}")
+    if named is not None:
+        lead = named
+        whose = f"{lead.client_name}'s quote"
+    else:
+        found = newest_quote(organization)
+        if not found:
+            return f"No quote is on file yet, so I have no {company.name} rate. I do not log into the carrier."
+        lead = found["lead"]
+        whose = f"the newest quote ({lead.client_name})"
+    option = _company_option(lead, company)
+    if option is None or not option.term_premium:
+        answer = (
+            f"Answer: No {company.name} rate is filed on {whose}, stage {lead.stage}. "
+            "Run that company in the quote engine, then ask again."
+        )
+    else:
+        answer = (
+            f"Answer: {company.name} rate on {whose} is "
+            f"${option.term_premium} for {option.term_months} months. Decision {option.decision}."
+        )
+    file_line = _file_line(lead)
+    lines = [answer, file_line, _household_line(lead, file_line.startswith("File: missing"))]
+    job = QuoteEngineJob.objects.filter(lead=lead).order_by("-created_at", "-id").first()
+    if job is not None:
+        lines.append(f"Latest runner job is {job.status}.")
+    lines.append("I do not log into the carrier.")
+    return "\n".join(lines)
+
+
+def _company_option(lead, company):
+    from .insurance_desk_models import InsuranceQuoteOption
+
+    return (
+        InsuranceQuoteOption.objects.filter(lead=lead)
+        .filter(models.Q(company=company) | models.Q(carrier_name__iexact=company.name))
+        .order_by("-id")
+        .first()
+    )
+
+
+def _and(items) -> str:
+    if len(items) == 1:
+        return items[0]
+    if len(items) == 2:
+        return f"{items[0]} and {items[1]}"
+    return ", ".join(items[:-1]) + ", and " + items[-1]
+
+
+def _file_line(lead) -> str:
+    checks = (
+        ("phone", bool((lead.phone or "").strip())),
+        ("email", bool((lead.email or "").strip())),
+        (
+            "garaging address",
+            bool((lead.street_address or "").strip() and (lead.city or "").strip() and (lead.zip_code or "").strip()),
+        ),
+        ("date of birth", bool(lead.date_of_birth)),
+        ("gender", bool((lead.gender or "").strip())),
+        ("license number", bool((lead.dl_number or "").strip())),
+        ("VIN", bool((lead.vin or "").strip())),
+        (
+            "vehicle",
+            bool((lead.vehicle_year or "").strip() and (lead.vehicle_make or "").strip() and (lead.vehicle_model or "").strip()),
+        ),
+    )
+    missing = [label for label, ready in checks if not ready]
+    if not missing:
+        return "File: phone, email, garaging address, date of birth, gender, license number, VIN, and vehicle are on the file."
+    return "File: missing " + _and(missing) + "."
+
+
+def _household_line(lead, missing: bool) -> str:
+    drivers = (1 if (lead.client_name or "").strip() or (lead.dl_number or "").strip() else 0) + lead.additional_drivers.count()
+    vehicles = (1 if (lead.vin or "").strip() or (lead.vehicle_make or "").strip() else 0) + lead.additional_vehicles.count()
+    driver_word = "driver" if drivers == 1 else "drivers"
+    vehicle_word = "vehicle" if vehicles == 1 else "vehicles"
+    line = f"Household: {drivers} {driver_word} and {vehicles} {vehicle_word}."
+    if drivers > 1 or vehicles > 1:
+        line += " The runner enters only one driver and one vehicle, so a person quotes this file by hand."
+    elif drivers == 1 and vehicles == 1:
+        if missing:
+            line += " The runner can enter this file once the missing items are on it."
+        else:
+            line += " The runner can enter this file."
+    else:
+        line += " The runner needs one driver and one vehicle."
+    if (lead.vehicle_ownership or "") == "financed":
+        line += " Ownership is financed, and this quote has no lienholder name, so the runner stops until a person adds one."
+    return line
+
+
 def desk_brief(organization, department_code: str, role_code: str = "", message: str = "", context: str = "") -> str:
     if (role_code or "").startswith("carrier_rate_"):
         raw = role_code.rsplit("_", 1)[-1]
         if raw.isdigit():
             try:
-                return company_rate_line(organization, int(raw))
+                return carrier_quote_brief(organization, int(raw), message=message, context=context)
             except Exception:
                 return "I could not read that company's rate just now. Nothing was changed."
     code = (department_code or "").upper()
