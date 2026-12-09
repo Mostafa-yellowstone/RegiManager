@@ -43,9 +43,13 @@ def to_driver_input(req: dict) -> tuple[list[dict], list[dict], str | None]:
         gender = {"m": "M", "male": "M", "f": "F", "female": "F"}.get(str(d.get("gender") or "").strip().lower())
         if i == 0 and not gender:
             return [], [], "The portal requires the driver's gender and the lead does not have it. Add it, then run again."
-        drivers.append({"first_name": d.get("first_name", ""), "last_name": d.get("last_name", ""), "dob": dob, "gender": gender or "M",
+        drivers.append({"first_name": d.get("first_name", ""), "last_name": d.get("last_name", ""),
+                        "middle": str(d.get("middle_name") or "").strip()[:1],
+                        "suffix": str(d.get("suffix") or "").strip(),
+                        "dob": dob, "gender": gender or "M",
                         "phone": contact.get("phone", "") if i == 0 else "",
-                        "address": {"line1": g.get("street", ""), "city": g.get("city", ""), "zip": g.get("zip", "")}})
+                        "address": {"line1": g.get("street", ""), "city": g.get("city", ""), "state": g.get("state", ""),
+                                    "zip": g.get("zip", "")}})
     eff = str(req.get("effective_date") or "")
     if len(eff) == 10 and eff[4] == "-":
         eff = f"{eff[5:7]}/{eff[8:10]}/{eff[:4]}"

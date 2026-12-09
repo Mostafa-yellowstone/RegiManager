@@ -299,14 +299,96 @@ class ProgressiveBrowserDriver:
         return ""
 
     def _next(self, step: str):
-        self.page.click(spec.NEXT_BUTTON[step])
+        button = spec.NEXT_BUTTON[step]
+        self.page.click(button)
         self._follow_page(2)  # a Continue can open the next step in its own window
         _pause(1.0, 2.0, sleep=self._sleep)
         self._guard()
+        if self._recover():
+            # The quote came back with the steps already done. Submit this one again if its button is still there;
+            # if the app moved on by itself, the next step's fields are what the caller fills.
+            if button.upper() in self.page.text().upper():
+                self.page.click(button)
+                self._follow_page(2)
+                _pause(1.0, 2.0, sleep=self._sleep)
+                self._guard()
         errs = self._errors()
         if errs:
             self.errors_seen += errs
             raise PortalValidation(errs)
+
+    def _recover(self) -> bool:
+        """The quote app's own error page instead of the next step (recorded Nov 24: 'An error has occurred').
+
+        The page offers RECOVER QUOTE, and the steps already done stay done, so the run carries on instead of
+        starting the quote again.
+        """
+        try:
+            said = self.page.text().lower()
+        except Exception:
+            return False
+        if not any(w in said for w in spec.ERROR_PAGE_MARKERS):
+            return False
+        try:
+            self.page.click(spec.RECOVER_BUTTON)
+        except Exception:
+            raise PortalQuestion("The quote app showed its error page and RECOVER QUOTE could not be clicked. "
+                                 "A person must recover the quote in the portal.")
+        _pause(8, 12, sleep=self._sleep)
+        self._guard()
+        self.notes.append("The quote app showed its error page after a step; clicked RECOVER QUOTE and carried on.")
+        return True
+
+    def _set_pairs(self, pairs: list[tuple]) -> None:
+        """Set every field on a page, then read it again and set any dropdown that came back blank.
+
+        A pair is (label, value, kind) or (label, value, kind, ask_key, tried) when a person may be asked for the
+        value instead. One change on this portal can blank another dropdown: the recorded session lost Years
+        Licensed twice and the BI limits and titled-owner answers once. What worked there was re-reading the page and
+        setting the blank one again, so that is what this does, three rounds at most, then it stops naming the fields.
+        """
+        for p in pairs:
+            if len(p) > 3:
+                self._set(p[0], p[1], p[2], p[3], p[4])
+            else:
+                self._set(p[0], p[1], p[2])
+        blank: list[tuple] = []
+        for _ in range(3):
+            blank = []
+            for p in pairs:
+                if p[2] != "select":
+                    continue
+                try:
+                    shown = (self.page.read(p[0]) or "").strip()
+                except Exception:
+                    shown = ""
+                if shown.lower() in ("", "blank", "--"):
+                    blank.append(p)
+            if not blank:
+                return
+            for p in blank:
+                self._set_once(p[0], p[1], p[2])
+        if blank:
+            names = "; ".join(f"{p[0]} should be '{p[1]}'" for p in blank)
+            raise PortalQuestion(f"The portal keeps clearing these dropdowns: {names}. A person must set them.")
+
+    @staticmethod
+    def _us_date(value: str) -> str:
+        """MM/DD/YYYY, the way both recorded quotes typed it into the portal's date boxes."""
+        v = str(value or "").strip()
+        if len(v) == 10 and v[4] == "-":
+            return f"{v[5:7]}/{v[8:10]}/{v[:4]}"
+        if len(v) == 8 and v.isdigit():
+            return f"{v[:2]}/{v[2:4]}/{v[4:]}"
+        return v
+
+    @staticmethod
+    def _deductible(value) -> str:
+        """A deductible the way the dropdown prints it: $1,000."""
+        v = str(value if value is not None else "").strip()
+        if v.isdigit():
+            return "${:,.0f}".format(float(v))
+        return v or spec.DEDUCTIBLE_DEFAULT
 
     # --- ProgressiveDriver protocol
     def login(self, otp: Callable[[], str]) -> None:
@@ -564,7 +646,12 @@ class ProgressiveBrowserDriver:
         d, ni = drivers[0], spec.NAMED_INSURED
         a = d.get("address") or {}
         self._set(ni["first_name"], d["first_name"]); self._set(ni["last_name"], d["last_name"])
-        self._set(ni["dob"], d["dob"].replace("/", "").replace("-", ""))
+        if d.get("middle"):
+            self._set(ni["middle"], d["middle"])
+        if d.get("suffix"):
+            self._set(ni["suffix"], d["suffix"], "select")
+        # The date box is masked: both recorded quotes typed MM/DD/YYYY into it.
+        self._set(ni["dob"], self._us_date(d["dob"]))
         gender = str(d.get("gender") or "").strip()
         if not gender:
             self.notes.append("Gender was not on the customer record: used Male.")
@@ -574,9 +661,27 @@ class ProgressiveBrowserDriver:
             self._set(ni["phone"], "".join(c for c in d["phone"] if c.isdigit())[-10:])
         self._set(ni["zip"], a.get("zip", "")); self._set(ni["city"], a.get("city", ""))
         self.page.fill(ni["address1"], a.get("line1", "")); _pause(sleep=self._sleep); self.page.pick_suggestion(a.get("line1", ""))
+        state = str(a.get("state") or "").strip()
+        if state:
+            self._confirm_select(ni["state"], spec.state_name(state))
         self._set(ni["moved"], "No", "select"); self._set(ni["disclosure"], "Yes", "select")
         self._next("Named Insured")
         self._pending_drivers = drivers
+
+    def _confirm_select(self, label: str, want: str) -> str:
+        """Leave a dropdown alone when it already shows a value, set it only when it is blank.
+
+        The portal prefills State from the state chosen on the start page, so a value there is the one asked for.
+        """
+        shown = ""
+        try:
+            shown = (self.page.read(label) or "").strip()
+        except Exception:
+            shown = ""
+        if shown and shown.lower() not in ("blank", "--"):
+            return shown
+        self._set(label, want, "select")
+        return want
 
     def enter_vehicles(self, vehicles: list[dict], answers: dict) -> None:
         v, vh = vehicles[0], spec.VEHICLE
@@ -591,20 +696,31 @@ class ProgressiveBrowserDriver:
         self._set(vh["miles"], spec.miles_band(int(answers.get("annual_miles", 10000))), "select", "annual_miles", str(answers.get("annual_miles", 10000)))
         self._next("Products")
         hh = spec.HOUSEHOLD
-        self._set(hh["marital"], answers.get("marital_status", "single").capitalize(), "select", "marital_status", answers.get("marital_status", "single"))
-        self._set(hh["license_type"], "Personal Auto", "select"); self._set(hh["license_status"], "Valid", "select")
-        self._set(hh["years_licensed"], "3 years or more", "select")
+        self._set_pairs([
+            (hh["marital"], answers.get("marital_status", "single").capitalize(), "select", "marital_status",
+             str(answers.get("marital_status", "single"))),
+            (hh["license_type"], "Personal Auto", "select"),
+            (hh["license_status"], "Valid", "select"),
+            (hh["years_licensed"], "3 years or more", "select"),
+        ])
         self._next("Household Members")
         ad = spec.ADDITIONAL
-        self._set(ad["prior"], "Yes, currently insured", "select")
-        self._set(ad["term12"], "Yes", "select")
-        self._set(ad["prior_pgr"], "No", "select")
-        self._set(ad["prior_bi"], "State Minimum Limits", "select")
-        self._set(ad["prior_years"], "At least 1 year but less than 3 years", "select")
-        self._set(ad["titled"], "Yes", "select"); self._set(ad["everyone"], "Yes", "select")
-        self._set(ad["pip_claims"], "0", "select"); self._set(ad["residents"], "1", "select")
-        self._set(ad["residence"], answers.get("residence", "other").capitalize(), "select", "residence", answers.get("residence", "other"))
-        self.page.click("No additional risks apply")
+        # No customer email is entered on this form, so paperless stays No (recorded on both quotes).
+        self._set_pairs([
+            (ad["prior"], "Yes, currently insured", "select"),
+            (ad["term12"], "Yes", "select"),
+            (ad["prior_pgr"], "No", "select"),
+            (ad["prior_bi"], "State Minimum Limits", "select"),
+            (ad["prior_years"], "At least 1 year but less than 3 years", "select"),
+            (ad["titled"], "Yes", "select"),
+            (ad["everyone"], "Yes", "select"),
+            (ad["pip_claims"], "0", "select"),
+            (ad["residents"], "1", "select"),
+            (ad["residence"], answers.get("residence", "other").capitalize(), "select", "residence",
+             str(answers.get("residence", "other"))),
+            (ad["paperless"], "No", "select"),
+        ])
+        self.page.click(spec.NO_ADDITIONAL_RISKS)
         self._next("Additional Details")
 
     def set_coverage(self, coverage: dict) -> None:
@@ -612,14 +728,19 @@ class ProgressiveBrowserDriver:
         self._guard()
         cl = spec.COVERAGE
         bi = coverage.get("bi_pd", "25/50/25")
-        self._set(cl["bi_pd"], bi, "select")
         um = spec.UM_UIM_OPTIONS.get(bi)
         if um is None:
             raise PortalQuestion(f"No recorded UM/UIM option for liability {bi}.")
-        self._set(cl["um_uim"], um, "select")
-        self._set(cl["obel"], spec.COVERAGE_OPTIONS["obel"][int(coverage.get("obel", 25000))], "select")
-        self._set(cl["med_pay"], spec.COVERAGE_OPTIONS["med_pay"][int(coverage.get("med_pay", 5000))], "select")
-        self._set(cl["snapshot"], spec.SNAPSHOT_DEFAULT, "select")
+        veh = (coverage.get("vehicles") or [{}])[0]
+        pairs = [(cl["bi_pd"], bi, "select"), (cl["um_uim"], um, "select"),
+                 (cl["obel"], spec.COVERAGE_OPTIONS["obel"][int(coverage.get("obel", 25000))], "select"),
+                 (cl["med_pay"], spec.COVERAGE_OPTIONS["med_pay"][int(coverage.get("med_pay", 5000))], "select")]
+        if veh.get("comp_collision", True):
+            # Comprehensive and collision arrive blank and have to be chosen; both were $1,000 on the recorded quotes.
+            pairs.append((cl["comp"], self._deductible(veh.get("deductible_comp")), "select"))
+            pairs.append((cl["collision"], self._deductible(veh.get("deductible_collision")), "select"))
+        pairs.append((cl["snapshot"], spec.SNAPSHOT_DEFAULT, "select"))
+        self._set_pairs(pairs)
         self.page.click("RECALCULATE")
         _pause(4, 7, sleep=self._sleep)
         self._guard()
@@ -661,10 +782,14 @@ class ProgressiveBrowserDriver:
             raise PortalQuestion("CLUE and MVR did not show as Ordered.")
         self._pos_text = t
 
-    def _read_total(self) -> float | None:
+    def _read_total(self, text: str | None = None) -> float | None:
         import re
-        m = re.search(r"Total Premium:\s*\$?([\d,]+\.\d{2})", self.page.text()) or re.search(r"TOTAL PREMIUM\s*\$?([\d,]+\.\d{2})", self.page.text())
-        return float(m.group(1).replace(",", "")) if m else None
+        t = self.page.text() if text is None else text
+        for pat in spec.PREMIUM_PATTERNS:
+            m = re.search(pat, t, re.I)
+            if m:
+                return float(m.group(1).replace(",", ""))
+        return None
 
     def read_rate(self) -> dict:
         """Post-POS rate is read from the Portfolio page, with the alerts seen on Point of Sale."""
@@ -676,6 +801,11 @@ class ProgressiveBrowserDriver:
         self._guard()
         after = self._read_total()
         before = getattr(self, "rate_before_pos", None)
+        if after is None and t:
+            # The Point of Sale page prints the same total; say so rather than report no rate at all.
+            after = self._read_total(t)
+            if after is not None:
+                alerts.append("The premium was read from the Point of Sale page: the Portfolio page showed no total.")
         if after is None:
             raise PortalQuestion("Could not read the premium on the Portfolio page.")
         if before and after > before * 1.10:

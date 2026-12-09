@@ -85,6 +85,13 @@ def run_progressive(req: dict, driver: ProgressiveDriver, otp: Callable[[], str]
         if fin and not (v.get("lienholder") or "").strip():
             _close(driver)
             return QuoteResult(name, "needs_input", detail=f"Vehicle {i + 1} is financed/leased: lienholder name is needed.")
+        if fin:
+            # The portal's Add / Delete Lienholder window has never been recorded, so the engine cannot put the
+            # lender on the policy. Stopping beats quoting the vehicle as if nobody holds a lien on it.
+            _close(driver)
+            return QuoteResult(name, "needs_input", detail=f"Vehicle {i + 1} is financed/leased with a lienholder. The portal's "
+                               "lienholder window has not been recorded yet, so the engine will not quote this one without it. "
+                               "Quote it by hand.")
         veh_cov.append({"index": i, "comp_collision": full, "lienholder": (v.get("lienholder") or "").strip() if fin else "",
                         "deductible_comp": v.get("deductible_comp"), "deductible_collision": v.get("deductible_collision")})
     cov["vehicles"] = veh_cov

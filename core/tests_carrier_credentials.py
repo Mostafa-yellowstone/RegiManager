@@ -434,8 +434,16 @@ class FollowUpAndProgressiveTests(TestCase):
         run_progressive(req, d, lambda: "1", spend_approved=True)
         self.assertFalse(d.cov["vehicles"][0]["comp_collision"])
         r2 = copy.deepcopy(req); r2["vehicles"][0].update(coverage="full", ownership="financed", lienholder="Chase")
-        d = Fake(rate={"premium_term": 700.0}); run_progressive(r2, d, lambda: "1", spend_approved=True)
-        self.assertEqual((d.cov["vehicles"][0]["comp_collision"], d.cov["vehicles"][0]["lienholder"]), (True, "Chase"))
+        d = Fake(rate={"premium_term": 700.0})
+        r2res = run_progressive(r2, d, lambda: "1", spend_approved=True)
+        # The portal's lienholder window has never been recorded, so a financed vehicle stops instead of quoting
+        # as if nobody holds a lien on it.
+        self.assertEqual(r2res.status, "needs_input")
+        self.assertIn("lienholder window has not been recorded", r2res.detail)
+        self.assertNotIn("cov", d.calls)
+        r2b = copy.deepcopy(req); r2b["vehicles"][0].update(coverage="full")
+        d = Fake(rate={"premium_term": 700.0}); run_progressive(r2b, d, lambda: "1", spend_approved=True)
+        self.assertTrue(d.cov["vehicles"][0]["comp_collision"])  # full coverage asks for comp and collision
         r3 = copy.deepcopy(req); r3["vehicles"][0].update(coverage="liability", ownership="financed", lienholder="Chase")
         self.assertIn("lender requires full", run_progressive(r3, Fake(), lambda: "1", spend_approved=True).detail)
         r4 = copy.deepcopy(req); r4["vehicles"][0].update(coverage="full", ownership="financed")

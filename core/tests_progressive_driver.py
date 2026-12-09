@@ -41,6 +41,38 @@ def drv(page):
     return ProgressiveBrowserDriver(page, "u", "p", sleep=lambda s: None)
 
 
+class BlankOncePage(FakePage):
+    """The portal blanked one dropdown once, the way it did with Years Licensed in the recorded session."""
+
+    def __init__(self, label, **kw):
+        super().__init__(**kw)
+        self.label, self.blanked = label, 0
+
+    def read(self, label):
+        if label == self.label and self.vals.get(label) and not self.blanked:
+            self.blanked += 1
+            return ""
+        return self.vals.get(label, "")
+
+
+class ErrorPagePage(FakePage):
+    """The quote app answers a submitted step with its own error page, and RECOVER QUOTE brings the quote back."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.error = False
+
+    def text(self):
+        return "An error has occurred\nRECOVER QUOTE" if self.error else super().text()
+
+    def click(self, label):
+        super().click(label)
+        if label.startswith("PRODUCTS"):
+            self.error = True
+        elif label == spec.RECOVER_BUTTON:
+            self.error = False
+
+
 DRIVER = {"first_name": "Test", "last_name": "Quoteqa", "dob": "01/15/1985", "gender": "M", "phone": "(718) 555-0142",
           "address": {"line1": "1 Centre Street", "city": "New York", "zip": "10007"}}
 VEH = {"vin": "1HGCM82633A004352", "effective_date": "11/26/2026"}
@@ -57,7 +89,7 @@ class DriverTests(SimpleTestCase):
         d = drv(p)
         d.enter_drivers([DRIVER], {})
         self.assertEqual(p.vals[spec.NAMED_INSURED["phone"]], "7185550142")
-        self.assertEqual(p.vals[spec.NAMED_INSURED["dob"]], "01151985")
+        self.assertEqual(p.vals[spec.NAMED_INSURED["dob"]], "01/15/1985")
         self.assertEqual(p.suggestions, ["1 Centre Street"])
         d.enter_vehicles([VEH], {"vehicle_use": "personal", "annual_miles": 10000, "marital_status": "single", "residence": "other"})
         self.assertIn("No additional risks apply", p.clicks)
@@ -92,6 +124,47 @@ class DriverTests(SimpleTestCase):
     def test_stops_at_coverages(self):
         with self.assertRaises(PortalQuestion):
             drv(FakePage()).go_to_point_of_sale()
+
+    def test_paperless_is_set_to_no_because_no_customer_email_is_entered(self):
+        p = FakePage()
+        d = drv(p)
+        d.enter_drivers([DRIVER], {})
+        d.enter_vehicles([VEH], {})
+        self.assertEqual(p.vals[spec.ADDITIONAL["paperless"]], "No")
+
+    def test_a_dropdown_the_portal_blanked_is_set_again(self):
+        # Recorded Nov 24: Years Licensed came back blank twice after other fields changed.
+        p = BlankOncePage(spec.HOUSEHOLD["years_licensed"])
+        d = drv(p)
+        d.enter_drivers([DRIVER], {})
+        d.enter_vehicles([VEH], {})
+        self.assertEqual(p.blanked, 1)
+        self.assertEqual(p.vals[spec.HOUSEHOLD["years_licensed"]], "3 years or more")
+
+    def test_full_coverage_chooses_comprehensive_and_collision(self):
+        p = FakePage(text="Total Auto Premium: $6,332.00")
+        drv(p).set_coverage({"vehicles": [{"comp_collision": True}]})
+        self.assertEqual(p.vals[spec.COVERAGE["comp"]], "$1,000")
+        self.assertEqual(p.vals[spec.COVERAGE["collision"]], "$1,000")
+        self.assertIn("RECALCULATE", p.clicks)
+
+    def test_liability_only_leaves_the_deductibles_alone(self):
+        p = FakePage(text="Total Auto Premium: $6,332.00")
+        drv(p).set_coverage({"vehicles": [{"comp_collision": False}]})
+        self.assertNotIn(spec.COVERAGE["comp"], p.vals)
+        self.assertNotIn(spec.COVERAGE["collision"], p.vals)
+
+    def test_the_premium_is_read_from_the_coverages_page_wording(self):
+        # Recorded wording on Coverages is "Total Auto Premium:$", not "Total Premium:".
+        self.assertEqual(drv(FakePage(text="Total Auto Premium: $6,332.00")).read_indicative(), 6332.0)
+        self.assertEqual(drv(FakePage(text="Total Premium: $6,408.00")).read_indicative(), 6408.0)
+
+    def test_the_error_page_is_recovered_and_the_run_carries_on(self):
+        p = ErrorPagePage()
+        d = drv(p)
+        d.enter_drivers([DRIVER], {})
+        self.assertIn(spec.RECOVER_BUTTON, p.clicks)
+        self.assertTrue(any("RECOVER QUOTE" in n for n in d.notes))
 
 
 class FakeCred:

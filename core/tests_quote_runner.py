@@ -219,6 +219,14 @@ class StopAndAskTests(TestCase):
             self.assertEqual(r.status, "needs_input")
             self.assertIn("by hand", r.detail)
 
+    def test_financed_vehicle_stops_before_the_unrecorded_lienholder_window(self):
+        from .tests_quote_engine import base_auto
+        req = base_auto()
+        req["vehicles"][0].update(ownership="financed", coverage="full", lienholder="Chase Auto Finance")
+        r = run_progressive(req, self.D(), lambda: "1", False)
+        self.assertEqual(r.status, "needs_input")
+        self.assertIn("lienholder window has not been recorded", r.detail)
+
 
 class FakeClient:
     def __init__(self, ctl=None):

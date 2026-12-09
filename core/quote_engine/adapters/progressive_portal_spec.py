@@ -1,7 +1,8 @@
-"""What the Progressive agent portal (foragentsonly.com) looks like, recorded live on Nov 25 2026 (NY, auto).
+"""What the Progressive agent portal (foragentsonly.com) looks like, recorded live on Nov 24-25 2026 (NY, auto).
 
-Verified live from login through the Coverages screen. Portfolio, Point of Sale and the rate page have NOT
-been recorded yet, so the driver stops at Coverages until they are.
+Nov 24 2026: two real quotes were taken by hand end to end, so the shape of every step from sign-in to Point of
+Sale is known: Named Insured, Products, Household Members, Additional Details, Coverages/Bill Plans, Portfolio,
+Point of Sale. Nov 25 2026: the same steps were read again on an existing quote. Final Sale was never opened.
 """
 STEPS = ["Named Insured", "Products", "Household Members", "Additional Details", "Coverages/Bill Plans",
          "Portfolio", "Point of Sale", "Final Sale"]
@@ -34,20 +35,94 @@ SIGNED_IN_MARKERS = ("log out", "logout", "log off", "logoff", "sign out", "port
 SIGN_IN_FORM_MARKERS = ("user id", "user password")
 
 # Labels as the portal prints them (prefix match). Dependent dropdowns reset the fields after them.
-NAMED_INSURED = {"first_name": "First Name:", "last_name": "Last Name:", "dob": "Date of Birth:", "gender": "Gender:",
+NAMED_INSURED = {"first_name": "First Name:", "middle": "Middle Initial:", "last_name": "Last Name:",
+                 "suffix": "Suffix:", "dob": "Date of Birth:", "gender": "Gender:",
                  "email": "Customer Email:", "phone": "Phone Type/Number: Cell or Home phone required Cell",
-                 "address1": "Mailing Address Line 1:", "city": "City:", "zip": "ZIP Code:",
+                 "address1": "Mailing Address Line 1:", "city": "City:", "state": "State:", "zip": "ZIP Code:",
                  "moved": "Has the insured moved", "disclosure": "Was the above disclosure"}
 VEHICLE = {"effective": "Policy Effective Date:", "vin": "VIN:", "owned_for": "How long has the customer had this vehicle",
            "use": "Primary Vehicle Use", "for_hire": "Used for Delivery", "miles": "Annual Miles"}
 HOUSEHOLD = {"marital": "Marital Status", "license_type": "Driver License Type", "license_status": "Driver License Status",
-             "years_licensed": "Years Licensed"}
+             "years_licensed": "Years Licensed", "accident_course": "Accident Prevention Course",
+             "license_number": "License Number:"}
 ADDITIONAL = {"prior": "Insured/Spouse has vehicle", "term12": "Is your current policy a 12", "prior_pgr": "Is Progressive the prior",
               "prior_bi": "What were the Bodily", "prior_years": "Number of years with your most",
               "titled": "Have you included the titled", "everyone": "Have you included everyone",
-              "pip_claims": "How many injury claims", "residents": "Total number of residents", "residence": "Primary Residence"}
+              "pip_claims": "How many injury claims", "residents": "Total number of residents", "residence": "Primary Residence",
+              "paperless": "Apply Paperless"}
+# The page's own tick box. It has to be ticked when no other Progressive line is quoted.
+NO_ADDITIONAL_RISKS = "No additional risks apply"
+# On this page one change blanks another dropdown (recorded: BI limits and the titled-owner answer came back blank
+# after other selects). Re-reading the page and setting the blank one again is what made it stick by hand.
+# The State dropdown on the Named Insured page shows full state names (recorded: value="New York").
+STATE_NAMES = {
+    "AL": "Alabama",
+    "AK": "Alaska",
+    "AZ": "Arizona",
+    "AR": "Arkansas",
+    "CA": "California",
+    "CO": "Colorado",
+    "CT": "Connecticut",
+    "DE": "Delaware",
+    "DC": "District of Columbia",
+    "FL": "Florida",
+    "GA": "Georgia",
+    "HI": "Hawaii",
+    "ID": "Idaho",
+    "IL": "Illinois",
+    "IN": "Indiana",
+    "IA": "Iowa",
+    "KS": "Kansas",
+    "KY": "Kentucky",
+    "LA": "Louisiana",
+    "ME": "Maine",
+    "MD": "Maryland",
+    "MA": "Massachusetts",
+    "MI": "Michigan",
+    "MN": "Minnesota",
+    "MS": "Mississippi",
+    "MO": "Missouri",
+    "MT": "Montana",
+    "NE": "Nebraska",
+    "NV": "Nevada",
+    "NH": "New Hampshire",
+    "NJ": "New Jersey",
+    "NM": "New Mexico",
+    "NY": "New York",
+    "NC": "North Carolina",
+    "ND": "North Dakota",
+    "OH": "Ohio",
+    "OK": "Oklahoma",
+    "OR": "Oregon",
+    "PA": "Pennsylvania",
+    "RI": "Rhode Island",
+    "SC": "South Carolina",
+    "SD": "South Dakota",
+    "TN": "Tennessee",
+    "TX": "Texas",
+    "UT": "Utah",
+    "VT": "Vermont",
+    "VA": "Virginia",
+    "WA": "Washington",
+    "WV": "West Virginia",
+    "WI": "Wisconsin",
+    "WY": "Wyoming",
+}
+
+
+def state_name(value: str) -> str:
+    """The state as the portal prints it: the code from the lead becomes the full name."""
+    v = str(value or "").strip()
+    return STATE_NAMES.get(v.upper(), v)
+
+
 NEXT_BUTTON = {"Named Insured": "PRODUCTS (SUBMIT", "Products": "HOUSEHOLD MEMBERS (SUBMIT",
                "Household Members": "ADDITIONAL DETAILS (SUBMIT", "Additional Details": "COVERAGES/BILL PLANS (SUBMIT"}
+
+# The quote app sometimes answers a submitted step with its own error page instead of the next step (recorded Nov 24
+# on Additional Details). The page says so and offers RECOVER QUOTE; after that the steps already done stay done.
+ERROR_PAGE_MARKERS = ("an error has occurred", "technical difficulties")
+RECOVER_BUTTON = "RECOVER QUOTE"
 
 MILES_BANDS = [(0, "0 - 3,999"), (4000, "4,000 - 5,999"), (6000, "6,000 - 7,999"), (8000, "8,000 - 9,999"),
                (10000, "10,000 - 11,999"), (12000, "12,000 - 13,999"), (14000, "14,000 - 15,999"), (16000, "16,000 - 17,999"),
@@ -74,6 +149,12 @@ COVERAGE_OPTIONS = {"bi_pd": ["25/50/25"], "um_uim": {"25/50/25": "25/50 Excludi
 # RECALCULATE is clicked. Snapshot Enrollment is required (blank by default). A PBV modal appears on entry (close X).
 COVERAGE_RULES = ["set bi_pd first, then um_uim", "click RECALCULATE after the last change", "snapshot must be chosen",
                   "close the PBV modal", "if another browser session holds the quote click RECOVER QUOTE"]
+# Comprehensive and collision arrive blank on a fresh quote and have to be chosen (recorded on the second quote).
+# Both were $1,000 on the two recorded quotes; a liability-only vehicle leaves them as they are.
+DEDUCTIBLE_DEFAULT = "$1,000"
+# The premium is printed as "Total Auto Premium:$6,332.00" on Coverages and "Total Premium:" on Portfolio.
+PREMIUM_PATTERNS = (r"Total Auto Premium:?\s*\$?([\d,]+\.\d{2})", r"Total Premium:?\s*\$?([\d,]+\.\d{2})",
+                    r"TOTAL PREMIUM\s*\$?([\d,]+\.\d{2})")
 
 
 # Recovered from the Nov 24 2026 session transcripts (two real quotes). Not re-verified live.
