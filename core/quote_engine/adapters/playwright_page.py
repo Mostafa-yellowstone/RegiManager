@@ -247,6 +247,8 @@ class PlaywrightPage:
             time.sleep(0.4)
 
     QUOTE_ONLY_WORDS = ("product(s) selected", "principal named insured", "pgr agent code")
+    # The quote opens on its own host, in a new tab, 10-30 s after Add Products. It is preferred when choosing the tab.
+    QUOTE_HOSTS = ("quoting.foragentsonly.com",)
 
     @staticmethod
     def _is_home(url) -> bool:
@@ -299,7 +301,8 @@ class PlaywrightPage:
                 except Exception:
                     url = ""
                 strong = any(s in txt for s in self.QUOTE_ONLY_WORDS)
-                score = (2 if strong else 0) + (0 if self._is_home(url) else 1)
+                quote_host = any(h in str(url).lower() for h in self.QUOTE_HOSTS)
+                score = (2 if strong else 0) + (0 if self._is_home(url) else 1) + (2 if quote_host else 0)
                 if score <= 0:
                     continue
                 if best is None or score > best[0]:

@@ -630,12 +630,12 @@ class StartPageElementTests(SimpleTestCase):
         drv(p).new_auto_quote("New York")
         self.assertEqual(p.selected, [("state", "New York")])   # the State box itself, not a label lookup
         self.assertEqual(p.clicked, ["product", "AUTO", "Add Products to Quote"])
-        self.assertEqual(p.gotos, [])                            # already there: nothing was navigated
+        self.assertEqual(p.gotos, ["https://www.foragentsonly.com/newbusiness/newquote/"])  # always from New Quote
 
     def test_a_tab_elsewhere_is_navigated_to_the_portal_and_the_run_continues(self):
         p = ElementPage(start=False, navigate_works=True)
         drv(p).new_auto_quote("New York")
-        self.assertEqual(p.gotos, ["https://www.foragentsonly.com/"])
+        self.assertEqual(p.gotos, ["https://www.foragentsonly.com/newbusiness/newquote/"])
         self.assertIn("AUTO", p.clicked)
         self.assertEqual(p.selected, [("state", "New York")])
 
@@ -897,6 +897,13 @@ class QuoteTabTests(SimpleTestCase):
         self.assertFalse(pp.switch_to_page_with(("first name", "named insured"), 0.2))
         self.assertIs(pp.page, home)
         self.assertIn("foragentsonly.com/Home", pp.tabs_report())
+
+    def test_the_quote_host_wins_over_another_tab(self):
+        home = self.Tab("https://www.foragentsonly.com/newbusiness/newquote/", "PRODUCT(S) SELECTED: Auto")
+        quote = self.Tab("https://quoting.foragentsonly.com/Quote/Index/?SessionIndex=2", "First Name:")
+        pp = self.page([home, quote])
+        self.assertTrue(pp.switch_to_page_with(("first name",), 0.2))
+        self.assertIs(pp.page, quote)
 
     def test_a_wording_only_a_quote_shows_is_accepted(self):
         home = self.Tab("https://www.foragentsonly.com/Home/", "PRODUCT(S) SELECTED: Auto")

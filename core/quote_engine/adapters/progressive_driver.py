@@ -238,7 +238,7 @@ class ProgressiveBrowserDriver:
                 pass
         raise PortalBlocked("\n".join(lines), safe=True, locks_login=False)
 
-    def _wait_quote_page(self, words: tuple[str, ...], seconds: float = 20.0) -> bool:
+    def _wait_quote_page(self, words: tuple[str, ...], seconds: float = 30.0) -> bool:
         """Wait for the quote to be open: its window (or the same tab, moved on) showing the next step."""
         try:
             seconds = float(getattr(self.page, "quote_wait_seconds"))  # a page may ask for a shorter wait
@@ -249,17 +249,17 @@ class ProgressiveBrowserDriver:
             return True  # a page that cannot tell us; carry on as before
         deadline = time.time() + seconds
         while True:
-            self._follow_page(0.5)
+            self._follow_page(0.25)
             switch = getattr(self.page, "switch_to_page_with", None)
             if callable(switch):
                 try:
-                    if switch(words, 0.5):
+                    if switch(words, 0.25):
                         return True
                 except Exception:
                     pass  # a failed look is not a page that opened: keep waiting
             if time.time() >= deadline:
                 return False
-            self._sleep(0.5)
+            self._sleep(0.25)
 
     def _where_message(self) -> str:
         """Where the runner is and every tab it can see, so a stop says where it looked."""
@@ -423,7 +423,9 @@ class ProgressiveBrowserDriver:
         said = (" The portal says: " + " | ".join(seen[:3])) if seen else " The portal showed no message."
         return head + said[:400] + shot
 
-    START_URL = "https://www.foragentsonly.com/"  # the signed-in home page, where a new quote starts
+    # The dedicated New Quote page. The same clicks failed on /home/ in the recorded November session and worked
+    # on the first try here, so every run starts from this page.
+    START_URL = "https://www.foragentsonly.com/newbusiness/newquote/"
 
     def _start_controls(self) -> dict:
         """The State box and the Select Product(s) control, found by element in the tab and its frames."""
@@ -456,7 +458,7 @@ class ProgressiveBrowserDriver:
         return found
 
     def _open_start_page(self) -> bool:
-        """Put the tab on the portal home page ourselves. The tab is signed in, so this is safe and beats a stop."""
+        """Put the tab on the New Quote page ourselves. The tab is signed in, so this is safe and beats a stop."""
         goto = getattr(self.page, "goto", None)
         if not callable(goto):
             return False
@@ -508,7 +510,7 @@ class ProgressiveBrowserDriver:
         else:
             self.page.click("Add Products to Quote")
         self._follow_page(10)  # the note beside the button says the quote opens in another application
-        if self._wait_quote_page(("first name", "named insured", "date of birth"), 20):
+        if self._wait_quote_page(("first name", "named insured", "date of birth"), 30):
             return
         said = self._refusal_line()
         st = self._product_state("AUTO")
@@ -520,9 +522,9 @@ class ProgressiveBrowserDriver:
 
     def new_auto_quote(self, state: str) -> None:
         self._guard()
+        # Start from the New Quote page itself, then let the page settle before the state and product steps.
+        self._open_start_page()
         found = self._on_start_page()
-        if not found["ready"] and self._open_start_page():
-            found = self._on_start_page()
         if not found["ready"]:
             seen = ", ".join(found["seen"][:8]) or "none"
             frames = ""
