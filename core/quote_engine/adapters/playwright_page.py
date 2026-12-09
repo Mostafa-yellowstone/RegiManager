@@ -118,11 +118,15 @@ class PlaywrightPage:
     def _looks_signed_in(page, markers: tuple[str, ...]) -> bool:
         if not markers:
             return False
-        try:
-            text = (page.inner_text("body") or "").lower()
-        except Exception:
-            return False
-        return any(m in text for m in markers)
+        docs = [page] + list(getattr(page, "frames", []) or [])
+        for doc in docs:
+            try:
+                text = (doc.inner_text("body") or "").lower()
+            except Exception:
+                continue
+            if any(m in text for m in markers):
+                return True
+        return False
 
     def goto(self, url: str) -> None:
         self.page.goto(https_url(url), wait_until="domcontentloaded")
@@ -134,19 +138,42 @@ class PlaywrightPage:
         except Exception:
             return ""
 
+    def _frames(self) -> list:
+        """The main document and every frame in it: the portal puts parts of the quote form in frames."""
+        try:
+            frames = list(self.page.frames)
+        except Exception:
+            frames = []
+        return frames or [self.page]
+
+    def frames_report(self) -> str:
+        """Which documents were read and how much text each had. Named in a stop so nobody has to guess where it looked."""
+        out = []
+        for i, fr in enumerate(self._frames()):
+            try:
+                n = len(fr.inner_text("body") or "")
+            except Exception:
+                n = 0
+            name = "main" if i == 0 else (getattr(fr, "url", "") or "frame")[:60]
+            out.append(f"{name} ({n} chars)")
+        return "; ".join(out)
+
     def _find(self, label: str, visible_only: bool = True):
-        """First match, preferring one the user can see: a label can also match a hidden duplicate."""
-        p = self.page
-        for loc in (p.get_by_label(label, exact=False), p.get_by_role("button", name=label), p.get_by_role("link", name=label),
-                    p.get_by_text(label, exact=False)):
-            n = loc.count()
-            if not n:
-                continue
-            if not visible_only:
-                return loc.first
-            for i in range(min(n, 10)):
-                if loc.nth(i).is_visible():
-                    return loc.nth(i)
+        """First match across the main document and its frames, preferring one the user can see."""
+        for p in self._frames():
+            for loc in (p.get_by_label(label, exact=False), p.get_by_role("button", name=label),
+                        p.get_by_role("link", name=label), p.get_by_text(label, exact=False)):
+                try:
+                    n = loc.count()
+                except Exception:
+                    continue
+                if not n:
+                    continue
+                if not visible_only:
+                    return loc.first
+                for i in range(min(n, 10)):
+                    if loc.nth(i).is_visible():
+                        return loc.nth(i)
         return None
 
     def _loc(self, label: str):
@@ -232,6 +259,17 @@ class PlaywrightPage:
         return self.page.url
 
     def text(self) -> str:
+        """Visible text of the main document and of every frame in it, joined: a control can live in a frame."""
+        parts = []
+        for i, fr in enumerate(self._frames()):
+            try:
+                t = fr.inner_text("body") or ""
+            except Exception:
+                continue
+            if t:
+                parts.append(t)
+        if parts:
+            return "\n".join(parts)
         return self.page.inner_text("body")
 
     def fill(self, label: str, value: str) -> None:

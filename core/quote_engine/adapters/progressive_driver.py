@@ -283,9 +283,16 @@ class ProgressiveBrowserDriver:
     def new_auto_quote(self, state: str) -> None:
         self._guard()
         if "select product" not in self.page.text().lower():
+            frames = ""
+            report = getattr(self.page, "frames_report", None)
+            if callable(report):
+                try:
+                    frames = f" Read: {report()[:150]}."
+                except Exception:
+                    frames = ""
             raise PortalBlocked("The Progressive tab is not on the page where a new quote starts. In that window, put it "
-                                "on the page with the State box and Select Product(s), then run the quote again.",
-                                safe=True, locks_login=False)
+                                "on the page with the State box and Select Product(s), then run the quote again."
+                                + frames, safe=True, locks_login=False)
         self.page.select("State", state)
         self.page.click("Select Product(s)")
         self.page.click("AUTO")

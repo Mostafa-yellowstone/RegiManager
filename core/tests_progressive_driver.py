@@ -497,3 +497,91 @@ class SlowPageTests(SimpleTestCase):
         ProgressiveBrowserDriver(p, "u", "p", sleep=lambda s: None, attended=True).login(lambda: "1")
         self.assertEqual(p.vals, {})
         self.assertEqual(p.clicks, [])
+
+
+class FrameTests(SimpleTestCase):
+    """The portal puts the quote form in frames. Text, labels and clicks must work there, not only in the main document."""
+
+    class Loc:
+        def __init__(self, label, owner):
+            self.label, self.owner = label, owner
+
+        def count(self):
+            # A document only "has" a control whose label is in its own text: that is how a real page behaves.
+            return 1 if str(self.label).lower()[:12] in (self.owner._text or "").lower() else 0
+
+        @property
+        def first(self): return self
+
+        def nth(self, i): return self
+
+        def is_visible(self): return True
+
+        def click(self, **kw): self.owner.clicks.append(self.label)
+
+        def select_option(self, label=None, **kw): self.owner.selected.append((self.label, label))
+
+        def input_value(self, **kw): return ""
+
+        def inner_text(self, **kw): return ""
+
+    class Doc:
+        def __init__(self, text="", url=""):
+            self._text, self.url, self.clicks, self.selected = text, url, [], []
+
+        def inner_text(self, sel): return self._text
+
+        def get_by_label(self, label, exact=False): return FrameTests.Loc(label, self)
+
+        def get_by_role(self, *a, **k): return FrameTests.Loc(k.get("name", ""), self)
+
+        def get_by_text(self, *a, **k): return FrameTests.Loc(str(a[0]), self)
+
+    class Page:
+        def __init__(self, main_text="", frame_text=""):
+            self.main = FrameTests.Doc(main_text, "https://www.foragentsonly.com/Home/")
+            self.frame = FrameTests.Doc(frame_text, "https://www.foragentsonly.com/Quote/Start")
+            self.frames = [self.main, self.frame]
+
+        def inner_text(self, sel): return self.main._text
+
+        def get_by_label(self, label, exact=False): return FrameTests.Loc(label, self.main)
+
+        def get_by_role(self, *a, **k): return FrameTests.Loc(k.get("name", ""), self.main)
+
+        def get_by_text(self, *a, **k): return FrameTests.Loc(str(a[0]), self.main)
+
+        def title(self): return "ForAgentsOnly"
+
+        def url(self): return self.main.url
+
+        def screenshot(self): return "/tmp/x.png"
+
+    def page(self, main="", frame=""):
+        from core.quote_engine.adapters.playwright_page import PlaywrightPage
+
+        pp = PlaywrightPage.__new__(PlaywrightPage)
+        pp.page, pp.shots_dir, pp.wait_seconds, pp.action_ms = self.Page(main, frame), None, 1, 1000
+        return pp
+
+    def test_text_covers_the_frames(self):
+        pp = self.page(main="Hello, Ashraf A. Hanno", frame="State\nSelect Product(s)")
+        self.assertIn("Select Product(s)", pp.text())
+        self.assertIn("Hello, Ashraf", pp.text())
+
+    def test_the_state_box_and_the_button_are_found_in_the_frame(self):
+        pp = self.page(main="Hello, Ashraf A. Hanno", frame="State\nSelect Product(s)\nAUTO\nAdd Products to Quote")
+        drv(pp).new_auto_quote("New York")           # no stop: the frame is read
+        self.assertEqual(pp.page.frame.selected, [("State", "New York")])
+        self.assertIn("Select Product(s)", pp.page.frame.clicks)
+        self.assertIn("AUTO", pp.page.frame.clicks)
+        self.assertEqual(pp.page.main.clicks, [])    # nothing was clicked in the wrong document
+
+    def test_the_stop_names_what_was_read(self):
+        pp = self.page(main="Hello, Ashraf A. Hanno", frame="SmartView Alerts")
+        with self.assertRaises(PortalBlocked) as cm:
+            drv(pp).new_auto_quote("New York")
+        msg = str(cm.exception)
+        self.assertIn("not on the page where a new quote starts", msg)
+        self.assertIn("Read:", msg)
+        self.assertIn("main (", msg)
