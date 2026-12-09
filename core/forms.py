@@ -781,19 +781,25 @@ class ClientIntakeForm(forms.ModelForm):
         self.fields["fuel_type"].widget.choices = list(Vehicle.FUEL_TYPES)
 
         self.document_mode = bool(self.data.get("document_intake") == "1") if self.data else False
-        always_required = ["vin", "source"] if self.document_mode else ["vin", "phone_number", "source"]
+        always_required = (
+            ["vin", "source", "phone_number", "email"]
+            if self.document_mode
+            else ["vin", "phone_number", "source"]
+        )
         for field_name, field in self.fields.items():
             field.required = False
         for field_name in always_required:
             if field_name in self.fields:
                 self.fields[field_name].required = True
         if self.document_mode:
-            self.fields["phone_number"].required = False
             self.fields["dob"].required = True
             self.fields["driver_license_image"].required = True
             self.fields["title_image"].required = True
             self.fields["dob"].error_messages["required"] = "Date of birth must be read from the driver license."
             self.fields["vin"].error_messages["required"] = "VIN must be read from the title."
+            self.fields["source"].error_messages["required"] = "Please select how you heard about us."
+            self.fields["email"].error_messages["required"] = "Email is required."
+            self.fields["phone_number"].error_messages["required"] = "Phone number is required."
             self.fields["driver_license_image"].error_messages["required"] = "Upload the driver license."
             self.fields["title_image"].error_messages["required"] = "Upload the title."
         # Personal/business required fields are validated in clean() so hidden inputs
@@ -810,8 +816,6 @@ class ClientIntakeForm(forms.ModelForm):
     def clean_source(self):
         raw = (self.data.get("source") if hasattr(self, "data") else None) or self.cleaned_data.get("source") or ""
         source = norm_source(raw)
-        if not source and self.data.get("document_intake") == "1":
-            return "walk_in"
         if not source:
             raise forms.ValidationError("Please select how you heard about us.")
         valid = {key for key, _ in self.SOURCE_CHOICES}

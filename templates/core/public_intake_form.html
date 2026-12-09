@@ -460,9 +460,27 @@
 
     .extract-board {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         gap: 0.75rem;
         margin-top: 1.25rem;
+    }
+
+    .doc-contact {
+        margin-top: 1.25rem;
+        padding: 1.1rem 1.15rem 1.2rem;
+        border-radius: 18px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+    }
+
+    .doc-contact-grid {
+        display: grid;
+        grid-template-columns: 1.3fr 1fr 1fr;
+        gap: 0.9rem;
+    }
+
+    .doc-contact label {
+        color: #334155;
     }
 
     .extract-item {
@@ -513,7 +531,7 @@
     .doc-submit span { color: #64748b; font-size: 0.82rem; max-width: 420px; }
 
     @media (max-width: 800px) {
-        .doc-grid, .extract-board { grid-template-columns: 1fr; }
+        .doc-grid, .extract-board, .doc-contact-grid { grid-template-columns: 1fr; }
         .doc-intake { padding: 1.25rem; }
         .doc-submit { flex-direction: column; align-items: stretch; }
     }
@@ -544,14 +562,14 @@
             <section class="doc-intake" id="documentIntake">
                 <p class="doc-kicker">DMV documents</p>
                 <h2>Upload the driver license and the title</h2>
-                <p class="doc-lead">These two photos create the client file. Name, date of birth, and gender are read from the license. The VIN is read from the title. All four are required.</p>
+                <p class="doc-lead">These two photos create the client file. Name, date of birth, gender, and the address are read from the license. The VIN is read from the title. How you heard about us, email, and phone are required.</p>
                 <input type="hidden" name="document_intake" value="1">
                 <div class="doc-grid">
                     <label class="doc-card doc-card--license" id="licenseCard">
                         <input type="file" name="driver_license_image" id="public-dl-image-upload" accept="image/*">
                         <div class="doc-card-mark">DL</div>
                         <h3>Driver license</h3>
-                        <p>Name, date of birth, and gender are taken from this photo.</p>
+                        <p>Name, date of birth, gender, and address are taken from this photo.</p>
                         <div class="doc-card-status" id="licenseStatus">Drop a photo or click to upload</div>
                     </label>
                     <label class="doc-card doc-card--title" id="titleCard">
@@ -567,6 +585,55 @@
                     <div class="extract-item" data-key="dob"><span class="extract-label">Date of Birth</span><span class="extract-value">Required</span></div>
                     <div class="extract-item" data-key="gender"><span class="extract-label">Gender</span><span class="extract-value">Required</span></div>
                     <div class="extract-item" data-key="vin"><span class="extract-label">VIN</span><span class="extract-value">Required</span></div>
+                    <div class="extract-item" data-key="address"><span class="extract-label">Address</span><span class="extract-value">From the license</span></div>
+                </div>
+                <div class="doc-contact">
+                    <p class="doc-kicker">Required</p>
+                    <div class="doc-contact-grid">
+                        <div>
+                            <label for="id_source">How did you hear about us? <span style="color:#ef4444;">*</span></label>
+                            {{ form.source }}
+                            <div id="dealerPanel" class="dealer-panel">
+                                <label id="partnerPanelLabel" style="text-transform: none; letter-spacing: 0;">Partner</label>
+                                <select id="dealerSelect" class="form-control" style="max-width: 420px; margin-top: 0.35rem;">
+                                    <option value="">Select a partner from Referral Space...</option>
+                                    {% for partner in referral_partners %}
+                                    <option value="{{ partner.id }}">{{ partner.name }} ({{ partner.get_category_display }})</option>
+                                    {% endfor %}
+                                </select>
+                                <input type="hidden" name="referral_select" id="id_referral_select" value="">
+                                <button type="button" id="toggleNewDealerBtn" class="btn-secondary-outline">+ Add New Partner</button>
+                                <div id="newDealerBlock" class="dealer-new-block">
+                                    <div class="form-grid" style="margin-top: 0.75rem;">
+                                        <div class="col-span-2">
+                                            <label id="partnerNameLabel">Partner Name</label>
+                                            {{ form.partner_name }}
+                                        </div>
+                                        <div class="col-span-2">
+                                            <label>Phone</label>
+                                            {{ form.partner_phone }}
+                                        </div>
+                                        <div class="col-span-2">
+                                            <label>Email</label>
+                                            {{ form.partner_email }}
+                                        </div>
+                                        <div class="col-span-4">
+                                            <label>Address</label>
+                                            {{ form.partner_address }}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div>
+                            <label for="id_email">Email <span style="color:#ef4444;">*</span></label>
+                            {{ form.email }}
+                        </div>
+                        <div>
+                            <label for="id_phone_number">Phone number <span style="color:#ef4444;">*</span></label>
+                            {{ form.phone_number }}
+                        </div>
+                    </div>
                 </div>
                 {% if form.errors %}
                 <div class="doc-errors">
@@ -575,7 +642,7 @@
                 </div>
                 {% endif %}
                 <div class="doc-submit">
-                    <span id="extractHint">Upload both documents. The file can be sent once name, date of birth, gender, and VIN are read.</span>
+                    <span id="extractHint">Upload both documents, then add how you heard about us, an email, and a phone number.</span>
                     <button type="submit" id="docSubmit" disabled>Create the client file</button>
                 </div>
             </section>
@@ -606,50 +673,6 @@
                     {% endfor %}
                 </div>
 
-                <!-- Source Dropdown -->
-                <div style="margin-top: 1.5rem; border-top: 1px solid #e2e8f0; padding-top: 1.5rem;">
-                    <label style="display: block; font-size: 0.75rem; font-weight: 700; color: #64748b; margin-bottom: 0.5rem; text-transform: uppercase; letter-spacing: 0.5px;">
-                        🔍 How did you hear about us? <span style="color: #ef4444;">*</span>
-                    </label>
-                    {{ form.source }}
-                    {% if form.non_field_errors %}
-                    <p style="color: #dc2626; font-size: 0.8rem; margin-top: 0.5rem;">{{ form.non_field_errors.0 }}</p>
-                    {% endif %}
-
-                    <div id="dealerPanel" class="dealer-panel">
-                        <label id="partnerPanelLabel" style="text-transform: none; letter-spacing: 0;">Partner</label>
-                        <select id="dealerSelect" class="form-control" style="max-width: 420px; margin-top: 0.35rem;">
-                            <option value="">Select a partner from Referral Space...</option>
-                            {% for partner in referral_partners %}
-                            <option value="{{ partner.id }}">{{ partner.name }} ({{ partner.get_category_display }})</option>
-                            {% endfor %}
-                        </select>
-                        <input type="hidden" name="referral_select" id="id_referral_select" value="">
-                        <button type="button" id="toggleNewDealerBtn" class="btn-secondary-outline">+ Add New Partner</button>
-
-                        <div id="newDealerBlock" class="dealer-new-block">
-                            <div class="form-grid" style="margin-top: 0.75rem;">
-                                <div class="col-span-2">
-                                    <label id="partnerNameLabel">Partner Name</label>
-                                    {{ form.partner_name }}
-                                    {% if form.partner_name.errors %}<p style="color:#dc2626;font-size:0.8rem;">{{ form.partner_name.errors.0 }}</p>{% endif %}
-                                </div>
-                                <div class="col-span-2">
-                                    <label>Phone</label>
-                                    {{ form.partner_phone }}
-                                </div>
-                                <div class="col-span-2">
-                                    <label>Email</label>
-                                    {{ form.partner_email }}
-                                </div>
-                                <div class="col-span-4">
-                                    <label>Address</label>
-                                    {{ form.partner_address }}
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
             </section>
 
             <!-- Step 1: Personal / Business -->
@@ -727,16 +750,6 @@
                     </div>
                 </div>
 
-                <div class="form-grid" style="margin-top: 1rem;">
-                    <div class="col-span-2">
-                        <label>Email Address</label>
-                        {{ form.email }}
-                    </div>
-                    <div class="col-span-2">
-                        <label>Phone Number</label>
-                        {{ form.phone_number }}
-                    </div>
-                </div>
             </section>
             <section class="step-section" id="ownerSection"
                 style="display: none; background: #fffcf0; border-bottom: 1px solid #fef3c7;">
@@ -1247,6 +1260,18 @@
         input.files = transfer.files;
     }
 
+    function addressLine() {
+        const street = [fieldValue('building_no'), fieldValue('street_address'), fieldValue('apartment')].filter(Boolean).join(' ');
+        const city = [fieldValue('city'), fieldValue('state'), fieldValue('zip_code')].filter(Boolean).join(' ');
+        return [street, city].filter(Boolean).join(', ');
+    }
+
+    function contactReady() {
+        const email = fieldValue('email');
+        const phone = fieldValue('phone_number').replace(/\D/g, '');
+        return Boolean(fieldValue('source') && email.indexOf('@') > 0 && phone.length >= 10);
+    }
+
     function paintExtract() {
         const first = fieldValue('first_name');
         const last = fieldValue('last_name');
@@ -1255,14 +1280,18 @@
             dob: showDate(fieldValue('dob')),
             gender: genderLabels[fieldValue('gender')] || '',
             vin: fieldValue('vin'),
+            address: addressLine(),
         };
         document.querySelectorAll('#extractBoard .extract-item').forEach(function (item) {
-            const ready = Boolean(values[item.getAttribute('data-key')]);
+            const key = item.getAttribute('data-key');
+            const ready = Boolean(values[key]);
             item.classList.toggle('is-ready', ready);
-            item.classList.toggle('is-missing', !ready);
-            item.querySelector('.extract-value').textContent = ready ? values[item.getAttribute('data-key')] : 'Not read yet';
+            item.classList.toggle('is-missing', key !== 'address' && !ready);
+            item.querySelector('.extract-value').textContent = ready
+                ? values[key]
+                : (key === 'address' ? 'Not on the license' : 'Not read yet');
         });
-        const complete = values.name && values.dob && values.gender && values.vin
+        const complete = values.name && values.dob && values.gender && values.vin && contactReady()
             && publicDlUpload && publicDlUpload.files.length
             && publicTitleUpload && publicTitleUpload.files.length;
         if (docSubmit) docSubmit.disabled = !complete;
@@ -1309,7 +1338,7 @@
 
     scanDocument(publicDlUpload, licenseCard, licenseStatus, '{% url "ocr-dl" %}', function (data) {
         if (!data) {
-            ['first_name', 'last_name', 'middle_name', 'dob', 'gender'].forEach(function (name) { setField(name, ''); });
+            ['first_name', 'last_name', 'middle_name', 'dob', 'gender', 'building_no', 'street_address', 'apartment', 'city', 'state', 'zip_code', 'county'].forEach(function (name) { setField(name, ''); });
             return;
         }
         setField('first_name', data.first_name || '');
@@ -1325,7 +1354,10 @@
         const ready = missing.length === 0;
         licenseCard.classList.toggle('is-ready', ready);
         licenseCard.classList.toggle('is-missing', !ready);
-        licenseStatus.textContent = ready ? 'Name, date of birth, and gender read' : 'Still need ' + missing.join(', ') + '. Upload a clearer photo.';
+        const addressRead = data.street_address || data.city;
+        licenseStatus.textContent = ready
+            ? (addressRead ? 'Name, date of birth, gender, and address read' : 'Name, date of birth, and gender read. Address was not on the photo.')
+            : 'Still need ' + missing.join(', ') + '. Upload a clearer photo.';
     });
 
     scanDocument(publicTitleUpload, titleCard, titleStatus, '{% url "ocr-vehicle-title" %}', function (data) {
@@ -1356,6 +1388,12 @@
     });
 
     paintExtract();
+    ['source', 'email', 'phone_number'].forEach(function (name) {
+        const field = document.querySelector('[name="' + name + '"]');
+        if (!field) return;
+        field.addEventListener('input', paintExtract);
+        field.addEventListener('change', paintExtract);
+    });
 
     const intakeCommercialToggle = document.getElementById('id_is_commercial');
     const intakePersonalFields = document.getElementById('intakePersonalFields');
@@ -1413,8 +1451,6 @@
     const intakeFormEl = document.getElementById('intakeForm');
     if (intakeFormEl) {
         intakeFormEl.addEventListener('submit', function (event) {
-            const source = document.getElementById('id_source');
-            if (source && !source.value) source.value = 'walk_in';
             if (docSubmit && docSubmit.disabled) {
                 event.preventDefault();
             }

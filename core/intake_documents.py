@@ -71,7 +71,82 @@ def apply_license_identity(data, text):
             found["first_name"] = parts[0].title()
             if len(parts) > 1 and not found.get("middle_name"):
                 found["middle_name"] = " ".join(part.title() for part in parts[1:])
-    return found
+    return apply_license_address(found, raw)
+
+
+def apply_license_address(found, raw):
+    """Fill the mailing address when the license text includes a street and city line."""
+    parsed = dict(found or {})
+    lines = [line.strip() for line in (raw or "").splitlines() if line.strip()]
+    city_line = re.compile(r"^(.+?)[,\s]+([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$")
+    for index, line in enumerate(lines):
+        match = city_line.match(line)
+        if not match:
+            continue
+        city = match.group(1).strip(" ,")
+        state = match.group(2).upper()
+        if len(city) < 2 or not re.search(r"[A-Za-z]", city):
+            continue
+        if not parsed.get("city"):
+            parsed["city"] = city.title()
+        if not parsed.get("state"):
+            parsed["state"] = state
+        if not parsed.get("zip_code"):
+            parsed["zip_code"] = match.group(3)
+        if index and not parsed.get("street_address"):
+            _split_street(parsed, lines[index - 1])
+        break
+    if not parsed.get("street_address"):
+        labeled = re.search(
+            r"\b(?:ADDRESS|ADDR|STREET)\b[:\s]+(\d{1,6}\s+[A-Z0-9][A-Z0-9 .'#-]{2,60})",
+            raw or "",
+            re.I,
+        )
+        if labeled:
+            _split_street(parsed, labeled.group(1))
+    if parsed.get("zip_code") and not parsed.get("county"):
+        county = _ny_county(parsed.get("city") or "", parsed["zip_code"])
+        if county:
+            parsed["county"] = county
+    return parsed
+
+
+def _split_street(found, line):
+    text = re.sub(r"\s+", " ", (line or "").strip(" ,"))
+    if not re.search(r"\d", text):
+        return
+    apartment = ""
+    apt = re.search(r"(?i)\s+(APT|#|UNIT|STE|SUITE|APARTMENT)\s+(.+)$", text)
+    if apt:
+        apartment = f"{apt.group(1).upper()} {apt.group(2).strip()}"
+        text = text[: apt.start()].strip()
+    number = re.match(r"^(\d+[A-Za-z]?)\s+(.+)$", text)
+    if number:
+        if not found.get("building_no"):
+            found["building_no"] = number.group(1)
+        found["street_address"] = number.group(2).title()
+    else:
+        found["street_address"] = text.title()
+    if apartment and not found.get("apartment"):
+        found["apartment"] = apartment
+
+
+def _ny_county(city, zip_code):
+    city_name = (city or "").upper()
+    prefix = (zip_code or "")[:3]
+    if city_name == "YONKERS" or prefix in {"105", "106", "107", "108"}:
+        return "Westchester"
+    if prefix in {"100", "101", "102"}:
+        return "New York"
+    if prefix == "103":
+        return "Richmond"
+    if prefix == "104":
+        return "Bronx"
+    if prefix in {"110", "111", "113", "114", "116"}:
+        return "Queens"
+    if prefix == "112":
+        return "Kings"
+    return ""
 
 
 def extract_title_vin(raw):
