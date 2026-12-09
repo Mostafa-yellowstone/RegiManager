@@ -421,13 +421,29 @@ def insurance_progressive(request):
             .first()
         )
         if request.method == "POST":
+            if request.POST.get("unlock") == "1":
+                # A person looked at the login after the portal stopped a run. Nothing else is changed by this button.
+                if cred is not None:
+                    cred.status = CarrierCredential.Status.UNTESTED
+                    cred.consecutive_failures = 0
+                    cred.last_error = ""
+                    cred.enabled = True
+                    cred.save()
+                    CarrierCredentialLog.objects.create(
+                        credential=cred, action="enabled", actor=str(request.user)[:100],
+                        detail="turned back on by a person after the portal stopped a run",
+                    )
+                    messages.success(request, "The Progressive login is back on.")
+                return redirect("insurance-progressive")
             existed = cred is not None
             cred = cred or CarrierCredential(
                 organization=organization, carrier_key="progressive", line="auto", label=""
             )
             cred.username = (request.POST.get("username") or "").strip()[:200]
             portal_url = (request.POST.get("portal_url") or "").strip()
-            cred.portal_url = portal_url if portal_url.startswith(("http://", "https://")) else ""
+            # The portal is https only: the edge refuses a plain-HTTP request before any page loads.
+            cred.portal_url = ("https://" + portal_url[7:]) if portal_url.lower().startswith("http://") else (
+                portal_url if portal_url.startswith("https://") else "")
             cred.otp_email = (request.POST.get("otp_email") or "").strip()
             new_password = request.POST.get("new_password") or ""
             on_runner = request.POST.get("password_on_runner") == "1"

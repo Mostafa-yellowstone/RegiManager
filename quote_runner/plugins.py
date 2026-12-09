@@ -22,10 +22,13 @@ class ChallengeDetected(Exception):
     instead of a generic line.
     """
 
-    def __init__(self, message: str = "", safe: bool = False, rotate: bool = False):
+    def __init__(self, message: str = "", safe: bool = False, rotate: bool = False, locks_login: bool = True):
         super().__init__(message)
         self.safe = safe
         self.rotate = rotate
+        # False when nothing about the login was learned (a refused browser, a tab that needs a sign-in, the wrong
+        # page): the login is not turned off for those.
+        self.locks_login = locks_login
 
 
 class NeedsInput(Exception):

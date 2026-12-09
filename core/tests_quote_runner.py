@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from datetime import date, timedelta
 
 from cryptography.fernet import Fernet
@@ -785,3 +786,169 @@ class RefusedProfileTests(TestCase):
         profile2 = os.path.join(d2, "chrome-profile")
         self.assertEqual(self._run(ChallengeDetected("captcha"), profile2), "blocked")
         self.assertFalse(os.path.exists(refused_marker(profile2)))
+
+
+class AttachTests(TestCase):
+    """The runner attaches to the Chrome window the agent opened. Each way that can fail stops with one plain
+    sentence, and none of them turns the login off."""
+
+    def _fake_playwright(self, pages=(), error=None):
+        import types
+        from unittest.mock import patch
+
+        state = {"stopped": False, "closed": False}
+
+        class Browser:
+            def __init__(self, pages):
+                self.contexts = [types.SimpleNamespace(pages=list(pages))]
+            def close(self):
+                state["closed"] = True
+
+        class Chromium:
+            def __init__(self):
+                self.chromium = self  # PlaywrightPage reaches connect_over_cdp through .chromium
+            def connect_over_cdp(self, url):
+                if error:
+                    raise error
+                return Browser(pages)
+            def stop(self):
+                state["stopped"] = True
+            def start(self):
+                return self
+
+        mod = types.ModuleType("playwright")
+        sub = types.ModuleType("playwright.sync_api")
+        sub.sync_playwright = lambda: Chromium()
+        mod.sync_api = sub
+        return patch.dict(sys.modules, {"playwright": mod, "playwright.sync_api": sub}), state
+
+    def _tab(self, url):
+        import types
+        return types.SimpleNamespace(url=url, title=lambda: "Agent Home", inner_text=lambda sel: "Portfolio")
+
+    def test_nothing_listening_is_one_plain_sentence(self):
+        from core.quote_engine.adapters.playwright_page import ChromeNotListening, PlaywrightPage
+
+        patcher, _ = self._fake_playwright(error=Exception("connect ECONNREFUSED 127.0.0.1:9222"))
+        with patcher:
+            with self.assertRaises(ChromeNotListening):
+                PlaywrightPage(cdp_url="http://127.0.0.1:9222", portal_host="foragentsonly.com")
+
+    def test_chrome_without_a_portal_tab_is_one_plain_sentence(self):
+        from core.quote_engine.adapters.playwright_page import NoPortalTab, PlaywrightPage
+
+        patcher, _ = self._fake_playwright(pages=[self._tab("https://mail.google.com/")])
+        with patcher:
+            with self.assertRaises(NoPortalTab):
+                PlaywrightPage(cdp_url="http://127.0.0.1:9222", portal_host="foragentsonly.com")
+
+    def test_the_portal_tab_is_the_one_driven_and_the_window_is_left_open(self):
+        from core.quote_engine.adapters.playwright_page import PlaywrightPage
+
+        portal = self._tab("https://www.foragentsonly.com/Home/")
+        patcher, state = self._fake_playwright(pages=[self._tab("https://mail.google.com/"), portal])
+        with patcher:
+            page = PlaywrightPage(cdp_url="http://127.0.0.1:9222", portal_host="foragentsonly.com")
+            self.assertTrue(page.attached)
+            self.assertIs(page.page, portal)
+            page.close()
+        self.assertTrue(state["stopped"])       # disconnected
+        self.assertFalse(state["closed"])       # his window stays open
+
+    def _run(self, exc=None, stop=None):
+        from quote_runner.plugins import CarrierPlugin, ChallengeDetected, register
+        from quote_runner.regi_runner import RunnerStop, run_job
+
+        key = "att-" + str(id(exc) or id(stop))[-6:]
+
+        def run(page, req, u, p, otp, answers, spend, ask=None):
+            raise exc
+        register(CarrierPlugin(key, "Demo", "https://x", lambda r: (r, None), run))
+        c = FakeClient()
+
+        def factory():
+            if stop:
+                raise stop
+            return RunnerProgramTests.Page("")
+        return run_job(c, {"id": 21, "carrier": key, "username": "u", "request": {}}, factory, "",
+                       needs_password=False), c
+
+    def test_no_chrome_open_is_reported_as_failed_not_as_a_blocked_login(self):
+        from quote_runner.regi_runner import RunnerStop
+
+        state, c = self._run(stop=RunnerStop("Chrome is not open with the debugging port (http://127.0.0.1:9222)."))
+        self.assertEqual(state, "failed")
+        self.assertEqual(c.events[-1][0], "failed")
+        self.assertIn("Chrome is not open", c.events[-1][1])
+
+    def test_a_refused_browser_does_not_turn_the_login_off(self):
+        from quote_runner.plugins import ChallengeDetected
+
+        state, c = self._run(exc=ChallengeDetected("The portal refused this browser.", safe=True, locks_login=False))
+        self.assertEqual(state, "failed")
+        self.assertIn("refused this browser", c.events[-1][1])
+
+    def test_a_real_challenge_still_blocks_and_locks(self):
+        from quote_runner.plugins import ChallengeDetected
+
+        state, c = self._run(exc=ChallengeDetected("captcha"))
+        self.assertEqual(state, "blocked")
+        self.assertEqual(c.events[-1][0], "blocked")
+
+
+class ProgressiveUnlockTests(TestCase):
+    """The portal's stop can be cleared by a person from the Progressive page, and only that stop is cleared."""
+
+    def setUp(self):
+        from .models import OrganizationMembership, Space
+
+        self.org = Organization.objects.create(name="Unlock Org", city="NYC")
+        Space.objects.create(organization=self.org, key="insurance", label="Insurance")
+        self.owner = get_user_model().objects.create_user(username="unlock-owner", password="x")
+        OrganizationMembership.objects.create(user=self.owner, organization=self.org,
+                                              role=OrganizationMembership.Role.OWNER, is_active=True)
+        self.client.force_login(self.owner)
+        self.url = reverse("insurance-progressive")
+
+    def _locked_credential(self):
+        c = CarrierCredential.objects.create(organization=self.org, carrier_key="progressive", line="auto",
+                                             username="agent1", enabled=False)
+        c.set_password("pw")
+        c.status = CarrierCredential.Status.LOCKED
+        c.consecutive_failures = 3
+        c.last_error = "The portal showed a challenge or lockout. Stopped."
+        c.save()
+        return c
+
+    def test_a_person_can_turn_the_login_back_on(self):
+        cred = self._locked_credential()
+        r = self.client.post(self.url, {"unlock": "1"})
+        self.assertEqual(r.status_code, 302)
+        cred.refresh_from_db()
+        self.assertTrue(cred.enabled)
+        self.assertEqual(cred.status, CarrierCredential.Status.UNTESTED)
+        self.assertEqual(cred.consecutive_failures, 0)
+        self.assertEqual(cred.last_error, "")
+        self.assertEqual(cred.username, "agent1")  # nothing else touched
+        self.assertTrue(cred.has_password())
+
+    def test_the_page_offers_the_button_only_when_it_is_locked(self):
+        self.assertNotContains(self.client.get(self.url), "I checked the login, turn it back on")
+        self._locked_credential()
+        self.assertContains(self.client.get(self.url), "I checked the login, turn it back on")
+
+
+class ProgressivePortalAddressTests(ProgressiveUnlockTests):
+    """The stored portal address is https only: a plain-HTTP one is upgraded when it is saved."""
+
+    def test_an_http_address_is_saved_as_https(self):
+        self.client.post(self.url, {"username": "agent1", "portal_url": "http://www.foragentsonly.com/",
+                                    "new_password": "pw", "enabled": "1"})
+        cred = CarrierCredential.objects.get(organization=self.org, carrier_key="progressive")
+        self.assertEqual(cred.portal_url, "https://www.foragentsonly.com/")
+
+    def test_an_https_address_is_kept(self):
+        self.client.post(self.url, {"username": "agent1", "portal_url": "https://www.foragentsonly.com/",
+                                    "new_password": "pw", "enabled": "1"})
+        cred = CarrierCredential.objects.get(organization=self.org, carrier_key="progressive")
+        self.assertEqual(cred.portal_url, "https://www.foragentsonly.com/")

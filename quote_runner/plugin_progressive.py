@@ -15,11 +15,14 @@ def prepare(req: dict):
 
 
 def run(page, req, username, password, otp, answers, spend_approved, ask=None):
-    driver = ProgressiveBrowserDriver(page, username, password, ask=ask)
+    # A page attached to the window the agent opened by hand is signed in by that person, so the driver never types.
+    driver = ProgressiveBrowserDriver(page, username, password, ask=ask,
+                                      attended=bool(getattr(page, "attached", False)))
     try:
         return run_progressive(req, driver, otp, spend_approved, answers=answers)
     except PortalBlocked as exc:
-        raise ChallengeDetected(str(exc), safe=getattr(exc, "safe", True), rotate=getattr(exc, "rotate", False)) from exc
+        raise ChallengeDetected(str(exc), safe=getattr(exc, "safe", True), rotate=getattr(exc, "rotate", False),
+                                locks_login=getattr(exc, "locks_login", True)) from exc
 
 
 PLUGIN = register(CarrierPlugin(

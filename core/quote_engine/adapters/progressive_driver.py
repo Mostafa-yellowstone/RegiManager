@@ -27,10 +27,13 @@ class PortalBlocked(Exception):
     as it is instead of a generic line.
     """
 
-    def __init__(self, message: str = "", safe: bool = True, rotate: bool = False):
+    def __init__(self, message: str = "", safe: bool = True, rotate: bool = False, locks_login: bool = True):
         super().__init__(message)
         self.safe = safe
         self.rotate = rotate  # the saved browser profile itself was refused: it is thrown away before the next run
+        # False when the run stopped for something that says nothing about the login (a refused browser, a tab that
+        # needs a sign-in, the wrong page): nothing was typed, so the login is not turned off for it.
+        self.locks_login = locks_login
 
 
 class PortalValidation(Exception):
@@ -56,8 +59,10 @@ def _pause(lo=0.25, hi=0.9, sleep=time.sleep):
 
 class ProgressiveBrowserDriver:
     def __init__(self, page: Page, username: str, password: str, sleep: Callable[[float], None] = time.sleep,
-                 ask: Callable[[str, str, str], str | None] | None = None):
+                 ask: Callable[[str, str, str], str | None] | None = None, attended: bool = False):
         self.page, self._user, self._pw, self._sleep = page, username, password, sleep
+        # attended: driving a Chrome window a person opened and signed in to. Never type a password there.
+        self.attended = attended
         self.errors_seen: list[str] = []
         # ask(key, question, tried) -> a new answer for that key, or None (timeout/cancel). Only whitelisted keys are ever asked.
         self.ask = ask
@@ -94,7 +99,7 @@ class ProgressiveBrowserDriver:
             shot = " Screenshot: " + os.path.basename(self.page.screenshot()) + "."
         except Exception:
             pass
-        return PortalBlocked(f"{head}{where}." + (f" {tail}" if tail else "") + shot, rotate=rotate)
+        return PortalBlocked(f"{head}{where}." + (f" {tail}" if tail else "") + shot, rotate=rotate, locks_login=False)
 
     def _guard(self, signing_in: bool = False):
         """Stop before anything is typed when the page is a challenge, a lockout or the portal's refusal page."""
@@ -155,6 +160,14 @@ class ProgressiveBrowserDriver:
 
     # --- ProgressiveDriver protocol
     def login(self, otp: Callable[[], str]) -> None:
+        if self.attended:
+            # The window is the agent's own: it is signed in, or a person signs it in. Nothing is typed here, ever.
+            self._guard(signing_in=True)
+            if self._signed_in():
+                return
+            raise PortalBlocked("The Progressive tab in the window you opened is on the sign-in page. Sign in in that "
+                                "window, then run the quote again. Nothing was typed here.",
+                                safe=True, locks_login=False)
         # A browser the portal refuses never shows a sign-in form, so say that at once instead of waiting 20 seconds for
         # a field that will never appear. A profile that still holds the session is signed in already: nothing to type,
         # no login code to ask for, and no login attempt to spend.
@@ -253,6 +266,11 @@ class ProgressiveBrowserDriver:
         return head + said[:400] + shot
 
     def new_auto_quote(self, state: str) -> None:
+        self._guard()
+        if "select product" not in self.page.text().lower():
+            raise PortalBlocked("The Progressive tab is not on the page where a new quote starts. In that window, put it "
+                                "on the page with the State box and Select Product(s), then run the quote again.",
+                                safe=True, locks_login=False)
         self.page.select("State", state)
         self.page.click("Select Product(s)")
         self.page.click("AUTO")

@@ -72,6 +72,9 @@
       {% else %}
       <span class="prg-pill is-off">Login is off</span>
       {% endif %}
+      {% if progressive_login and progressive_login.status == 'locked' %}
+      <span class="prg-pill is-off">Stopped by the portal: a person must check it</span>
+      {% endif %}
     </div>
     <p>A quote run opens the Progressive portal with this login. When Progressive emails a code, the run page asks you to type it. Nothing reads the mailbox. The run never binds a policy or takes a payment. Point of Sale still needs the approval on the run page, because it can order reports that cost money.</p>
   </article>
@@ -113,5 +116,18 @@
     </article>
     <button type="submit" class="prg-save">Save Progressive login</button>
   </form>
+
+  {% if progressive_login and progressive_login.status == 'locked' %}
+  <form method="post" class="prg">
+    {% csrf_token %}
+    <input type="hidden" name="unlock" value="1">
+    <article class="prg-card">
+      <h2>The portal stopped the last run</h2>
+      <p>Sign in to the portal by hand in the Chrome window the runner uses. When the login works there, turn it back on here.
+        This only clears the stop; it does not change the username, the password or the code email.</p>
+      <button type="submit" class="prg-save">I checked the login, turn it back on</button>
+    </article>
+  </form>
+  {% endif %}
 </section>
 {% endblock %}

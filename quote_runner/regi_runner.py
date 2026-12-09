@@ -21,10 +21,15 @@ import time
 import urllib.error
 import urllib.request
 
+CDP_URL = "http://127.0.0.1:9222"  # the debugging port the Progressive shortcut opens
 POLL_SECONDS = 15
 OTP_WAIT_SECONDS = 600
 PAUSE_MAX_SECONDS = 600  # a paused session stays open at most 10 minutes, then it is closed and reported
 CONTROL_POLL_SECONDS = 3
+
+
+class RunnerStop(Exception):
+    """The run stopped before the portal was touched. The message is one sentence saying what to do."""
 
 
 class RegiHTTPError(Exception):
@@ -85,7 +90,7 @@ def result_to_payload(res) -> dict:
 
 
 def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=time.sleep, clock=time.monotonic,
-            profile_dir: str = "") -> str:
+            profile_dir: str = "", needs_password: bool = True) -> str:
     """Run one job with the plugin for its carrier. Returns the final state label. Never raises: a failure is reported to Regi."""
     from core.quote_engine.otp import OtpNotFound
 
@@ -99,7 +104,7 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
         if plugin is None:
             client.event(jid, "failed", "This runner has no plugin for that carrier.")
             return "failed"
-        if not password:
+        if needs_password and not password:
             client.event(jid, "failed", f"The {plugin.name} password is not saved on this PC yet.")
             return "failed"
         ctl = client.control(jid)
@@ -158,8 +163,14 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
                 open(refused_marker(profile_dir), "w").close()  # next run starts from a clean browser profile
             except OSError:
                 pass
-        client.event(jid, "blocked", detail if ours else "The portal showed a challenge or lockout. Stopped. A person must check the login.", steps)
-        return "blocked"
+        # "blocked" is the portal's verdict and turns the login off until a person checks it. A stop that says nothing
+        # about the login (a refused browser, a tab that needs a sign-in, the wrong page) is reported as "failed".
+        state = "blocked" if getattr(exc, "locks_login", True) else "failed"
+        client.event(jid, state, detail if ours else "The portal showed a challenge or lockout. Stopped. A person must check the login.", steps)
+        return state
+    except RunnerStop as exc:
+        client.event(jid, "failed", str(exc)[:300], steps)  # one plain sentence, already written for the office
+        return "failed"
     except Exception as exc:  # report the kind of failure only: messages can contain customer data
         if type(exc).__name__ == "PortalValidation":
             client.result(jid, [{"carrier": job.get("carrier", ""), "status": "needs_input", "detail": ("The portal rejected a field: " + "; ".join(getattr(exc, "errors", [])))[:300]}])
@@ -213,11 +224,32 @@ def rotate_refused_profile(profile_dir: str) -> bool:
     return True
 
 
-def make_page(cfg: dict, shots_dir: str):
-    """The PC's own Chrome, a real window, the saved profile in %APPDATA%\\regi-runner.
+def attach_page(cfg: dict, shots_dir: str, portal_url: str = ""):
+    """Drive the Chrome window the agent opens by hand from the Progressive shortcut (debugging port open).
 
-    The saved profile is what keeps the portal session between runs, so most runs need no login and no code.
-    `locale` and `timezone` may be set in config.json; the defaults match a US office.
+    That window is a browser a person started and signed in to, so the portal does not see an automated one, and the
+    session is his own. Nothing is launched and no password is ever typed by the runner.
+    """
+    from urllib.parse import urlparse
+
+    from core.quote_engine.adapters.playwright_page import ChromeNotListening, NoPortalTab, PlaywrightPage
+
+    url = (cfg.get("cdp_url") or CDP_URL).strip()
+    host = urlparse(portal_url).netloc.lower() if portal_url else ""
+    try:
+        return PlaywrightPage(cdp_url=url, portal_host=host, shots_dir=shots_dir)
+    except ChromeNotListening:
+        raise RunnerStop(f"Chrome is not open with the debugging port ({url}). Open the Progressive shortcut, sign in "
+                         "in that window, then run the quote again.") from None
+    except NoPortalTab:
+        raise RunnerStop("Chrome is open but it has no Progressive tab. Open the Progressive tab in that window, then "
+                         "run the quote again.") from None
+
+
+def make_page(cfg: dict, shots_dir: str):
+    """The launch path, kept for a PC that has no hand-opened window: the PC's own Chrome with the saved profile.
+
+    The office runner now attaches instead (see attach_page), because the portal refuses a browser it starts itself.
     """
     from core.quote_engine.adapters.playwright_page import PlaywrightPage
 
@@ -272,12 +304,11 @@ def main() -> int:  # pragma: no cover - needs a real PC and portal
             continue
 
         def factory():
-            page = make_page(cfg, os.path.join(os.path.dirname(cfg_path), "screenshots"))  # the PC's own Chrome, visible
-            page.goto(job.get("portal_url") or (get_plugin(job["carrier"]).portal_url if get_plugin(job["carrier"]) else ""))
-            return page
+            plugin = get_plugin(job["carrier"])
+            return attach_page(cfg, os.path.join(os.path.dirname(cfg_path), "screenshots"),
+                               job.get("portal_url") or (plugin.portal_url if plugin else ""))
 
-        state = run_job(client, job, factory, get_secret("regi-runner", "progressive-" + job["username"]),
-                        profile_dir=profile_path(cfg))
+        state = run_job(client, job, factory, "", needs_password=False)  # the window is signed in by hand: no password
         print(time.strftime("%H:%M:%S"), "job", job["id"], state)
 
 

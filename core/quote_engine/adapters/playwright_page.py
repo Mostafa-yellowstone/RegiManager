@@ -21,6 +21,31 @@ import time
 AUTOMATION_ARGS = ("--enable-automation",)
 
 
+def https_url(url: str) -> str:
+    """Every navigation to the portal goes over https.
+
+    The edge answers a plain-HTTP request with its own "Access Denied" page, before any page script runs, so an
+    http:// portal address (typed into the carrier login screen, or a bare host) is upgraded here, not followed.
+    """
+    u = (url or "").strip()
+    if not u:
+        return u
+    low = u.lower()
+    if low.startswith("http://"):
+        return "https://" + u[7:]
+    if not low.startswith("https://"):
+        return "https://" + u.lstrip("/")
+    return u
+
+
+class ChromeNotListening(Exception):
+    """Nothing is listening on the debugging port: the Chrome window the agent opens by hand is not running."""
+
+
+class NoPortalTab(Exception):
+    """Chrome is listening, but it has no tab on the portal."""
+
+
 def launch_options(headless: bool = True, channel: str | None = None, locale: str = "en-US",
                    timezone_id: str = "America/New_York", user_agent: str | None = None) -> dict:
     """Options for the persistent context. Pure, so a test can check them without a browser."""
@@ -43,26 +68,51 @@ def launch_options(headless: bool = True, channel: str | None = None, locale: st
 
 
 class PlaywrightPage:
-    def __init__(self, profile_dir: str, headless: bool = True, channel: str | None = None,
+    def __init__(self, profile_dir: str | None = None, headless: bool = True, channel: str | None = None,
                  shots_dir: str | None = None, wait_seconds: float = 20.0, action_seconds: float = 15.0,
-                 locale: str = "en-US", timezone_id: str = "America/New_York", user_agent: str | None = None):
+                 locale: str = "en-US", timezone_id: str = "America/New_York", user_agent: str | None = None,
+                 cdp_url: str | None = None, portal_host: str = ""):
         self.shots_dir, self.wait_seconds, self.action_ms = shots_dir, wait_seconds, int(action_seconds * 1000)
+        self.attached = bool(cdp_url)  # driving a window a person opened, not a browser we started
         from playwright.sync_api import sync_playwright  # imported late: optional dependency
         self._pw = sync_playwright().start()
         try:
-            os.makedirs(profile_dir, exist_ok=True)
-            self._ctx = self._pw.chromium.launch_persistent_context(
-                profile_dir, **launch_options(headless=headless, channel=channel, locale=locale,
-                                              timezone_id=timezone_id, user_agent=user_agent))
-            self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
+            if self.attached:
+                self._attach(cdp_url, portal_host)
+            else:
+                os.makedirs(profile_dir, exist_ok=True)
+                self._ctx = self._pw.chromium.launch_persistent_context(
+                    profile_dir, **launch_options(headless=headless, channel=channel, locale=locale,
+                                                  timezone_id=timezone_id, user_agent=user_agent))
+                self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
         except Exception:
             # start() keeps an event loop in this thread. Stop it before the error leaves,
             # or the next database call in the same request fails.
             self._pw.stop()
             raise
 
+    def _attach(self, cdp_url: str, portal_host: str) -> None:
+        """Drive the Chrome window the agent opened by hand and signed in to, over the DevTools port.
+
+        Nothing is launched and nothing is typed at the sign-in form: the window already holds the session, and the
+        portal sees the browser a person started.
+        """
+        try:
+            self._browser = self._pw.chromium.connect_over_cdp(cdp_url)
+        except Exception as exc:
+            if "ECONNREFUSED" in str(exc) or "connect" in str(exc).lower():
+                raise ChromeNotListening(cdp_url) from exc
+            raise
+        pages = [p for ctx in self._browser.contexts for p in ctx.pages]
+        host = (portal_host or "").strip().lower()
+        self.page = next((p for p in pages if host and host in (p.url or "").lower()), None)
+        if self.page is None and not host and pages:
+            self.page = pages[0]
+        if self.page is None:
+            raise NoPortalTab(host or "the portal")
+
     def goto(self, url: str) -> None:
-        self.page.goto(url, wait_until="domcontentloaded")
+        self.page.goto(https_url(url), wait_until="domcontentloaded")
 
     def title(self) -> str:
         """The page title: the portal's refusal page says what it is right there (for example 'Access Denied')."""
@@ -114,7 +164,7 @@ class PlaywrightPage:
         try:
             from urllib.parse import urlparse
             u = urlparse(self.page.url)
-            where = f" Page: {u.netloc}{u.path} (title: {self.page.title()[:60]})."
+            where = f" Page: {u.scheme}://{u.netloc}{u.path} (title: {self.page.title()[:60]})."
         except Exception:
             where = ""
         return f"{head}{where}{shot}"
@@ -213,6 +263,8 @@ class PlaywrightPage:
 
     def close(self) -> None:
         try:
-            self._ctx.close()
+            if not self.attached:
+                self._ctx.close()
         finally:
+            # Attached: only disconnect. The window and the tab are the agent's and stay open, signed in.
             self._pw.stop()

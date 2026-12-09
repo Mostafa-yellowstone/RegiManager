@@ -377,3 +377,99 @@ class BrowserRefusalTests(SimpleTestCase):
         p = self.Portal(text="Please verify you are human", title="Verification")
         with self.assertRaises(PortalBlocked):
             drv(p).new_auto_quote("New York")
+
+
+class AttachModeTests(SimpleTestCase):
+    """The runner drives the Chrome window a person opened and signed in to. It never types a password there, and a
+    tab on the wrong page stops with one plain sentence that does not turn the login off."""
+
+    class Tab(FakePage):
+        def __init__(self, text="", title="Agent Home", url="https://www.foragentsonly.com/Home/"):
+            super().__init__(text)
+            self._title, self._url = title, url
+
+        def title(self): return self._title
+
+        def url(self): return self._url
+
+    def drv(self, page):
+        return ProgressiveBrowserDriver(page, "u", "p", sleep=lambda s: None, attended=True)
+
+    def test_signed_in_window_is_used_as_it_is(self):
+        p = self.Tab(text="Agent Home\nStart a quote\nPortfolio\nLog Out")
+        asked = []
+        self.drv(p).login(lambda: asked.append(1) or "1")
+        self.assertEqual(asked, [])
+        self.assertEqual(p.vals, {})
+        self.assertEqual(p.clicks, [])
+
+    def test_a_tab_on_the_sign_in_page_asks_the_person_to_sign_in(self):
+        p = self.Tab(text="Sign In\nUser ID\nUser Password\nLog In", title="Sign In",
+                     url="https://www.foragentsonly.com/Login/")
+        with self.assertRaises(PortalBlocked) as cm:
+            self.drv(p).login(lambda: "1")
+        msg = str(cm.exception)
+        self.assertIn("sign-in page", msg)
+        self.assertIn("Nothing was typed here", msg)
+        self.assertFalse(cm.exception.locks_login)   # the login is not turned off for this
+        self.assertEqual(p.vals, {})
+        self.assertEqual(p.clicks, [])
+
+    def test_a_tab_that_is_not_on_the_quote_start_page_says_so(self):
+        p = self.Tab(text="Portfolio\nTotal Premium: $1,234.00\nLog Out")
+        with self.assertRaises(PortalBlocked) as cm:
+            self.drv(p).new_auto_quote("New York")
+        self.assertIn("not on the page where a new quote starts", str(cm.exception))
+        self.assertFalse(cm.exception.locks_login)
+
+    def test_the_quote_start_page_is_used(self):
+        p = self.Tab(text="State\nSelect Product(s)\nLog Out")
+        self.drv(p).new_auto_quote("New York")
+        self.assertIn("Select Product(s)", p.clicks)
+        self.assertIn("AUTO", p.clicks)
+
+
+class HttpsOnlyTests(SimpleTestCase):
+    """The portal's edge refuses a plain-HTTP request outright, so every navigation is https and a failure message
+    names the scheme, which is what made the first diagnosis slow."""
+
+    def test_an_http_address_is_upgraded_not_followed(self):
+        from core.quote_engine.adapters.playwright_page import https_url
+
+        self.assertEqual(https_url("http://www.foragentsonly.com/"), "https://www.foragentsonly.com/")
+        self.assertEqual(https_url("HTTP://www.foragentsonly.com/"), "https://www.foragentsonly.com/")
+        self.assertEqual(https_url("https://www.foragentsonly.com/"), "https://www.foragentsonly.com/")
+        self.assertEqual(https_url("www.foragentsonly.com/"), "https://www.foragentsonly.com/")
+        self.assertEqual(https_url(""), "")
+
+    def test_goto_never_sends_a_plain_http_request(self):
+        from core.quote_engine.adapters.playwright_page import PlaywrightPage
+
+        seen = []
+
+        class Pg:
+            def goto(self, url, wait_until=None): seen.append(url)
+
+        pp = PlaywrightPage.__new__(PlaywrightPage)
+        pp.page = Pg()
+        pp.goto("http://www.foragentsonly.com/")
+        self.assertEqual(seen, ["https://www.foragentsonly.com/"])
+
+    def test_a_failure_message_names_the_scheme_and_the_title(self):
+        import tempfile
+        from core.quote_engine.adapters.playwright_page import PlaywrightPage
+
+        class Pg:
+            url = "http://www.foragentsonly.com/"
+
+            def title(self): return "Access Denied"
+
+            def screenshot(self, path): open(path, "wb").write(b"x")
+
+            def evaluate(self, js): return {}
+
+        pp = PlaywrightPage.__new__(PlaywrightPage)
+        pp.page, pp.shots_dir, pp.wait_seconds, pp.action_ms = Pg(), tempfile.mkdtemp(), 1, 1000
+        msg = pp._problem("Could not find 'User ID' on the page", "missing")
+        self.assertIn("http://www.foragentsonly.com/", msg)
+        self.assertIn("Access Denied", msg)
