@@ -149,8 +149,99 @@ class ProgressiveBrowserDriver:
                     out.append(msg)
         return out
 
+    def _follow_page(self, seconds: float = 0.0) -> str:
+        """Move to the window the last click opened. Progressive puts the quote in its own window."""
+        follow = getattr(self.page, "follow_new_page", None)
+        if callable(follow):
+            try:
+                return follow(seconds) or ""
+            except Exception:
+                return ""
+        return ""
+
+    def _quote_page(self, words: tuple[str, ...], seconds: float = 10.0) -> None:
+        """Land on the window that shows the next step's wording, waiting for a window that is slow to open."""
+        self._follow_page(seconds)
+        switch = getattr(self.page, "switch_to_page_with", None)
+        if callable(switch):
+            try:
+                switch(words, seconds)
+            except Exception:
+                pass
+
+    def _product_state(self, name: str) -> dict:
+        """What the Select Product(s) modal says about this tile, or {} on a page that cannot report it."""
+        reader = getattr(self.page, "product_state", None)
+        if not callable(reader):
+            return {}
+        try:
+            return reader(name) or {}
+        except Exception:
+            return {}
+
+    def _pick_product(self, name: str) -> bool:
+        picker = getattr(self.page, "pick_product", None)
+        if callable(picker):
+            try:
+                if picker(name):
+                    return True
+            except Exception:
+                pass
+        self.page.click(name)  # the tile was not found as an element: try the label as before
+        return True
+
+    def _select_product(self, name: str = "AUTO") -> None:
+        """Click the tile itself and check it took: Add Products is refused while nothing is selected."""
+        for _ in (1, 2):
+            self._pick_product(name)
+            self._sleep(1)
+            self._guard()
+            st = self._product_state(name)
+            if not st:
+                return  # this page cannot report the selection: the click is all that can be done
+            if st.get("checked") or st.get("selected") or st.get("red") is False:
+                return
+        raise PortalBlocked(f"'{name}' could not be selected in the Select Product(s) window, so the quote was not "
+                            "started. A person must pick the product in that window.", safe=True, locks_login=False)
+
+    def _wait_quote_page(self, words: tuple[str, ...], seconds: float = 20.0) -> bool:
+        """Wait for the quote to be open: its window (or the same tab, moved on) showing the next step."""
+        try:
+            seconds = float(getattr(self.page, "quote_wait_seconds"))  # a page may ask for a shorter wait
+        except Exception:
+            pass
+        switch = getattr(self.page, "switch_to_page_with", None)
+        if not callable(switch):
+            return True  # a page that cannot tell us; carry on as before
+        deadline = time.time() + seconds
+        while True:
+            self._follow_page(0.5)
+            switch = getattr(self.page, "switch_to_page_with", None)
+            if callable(switch):
+                try:
+                    if switch(words, 0.5):
+                        return True
+                except Exception:
+                    return True
+            if time.time() >= deadline:
+                return False
+            self._sleep(0.5)
+
+    def _refusal_line(self) -> str:
+        """The page's own short message about the selection, so the stop repeats it instead of guessing."""
+        import re
+        try:
+            lines = [x.strip() for x in self.page.text().splitlines() if x.strip()]
+        except Exception:
+            return ""
+        for ln in lines:
+            if len(ln) <= 160 and re.search(r"please .{0,40}(select|choose)|to continue|required", ln, re.I):
+                return ln
+        return ""
+
     def _next(self, step: str):
         self.page.click(spec.NEXT_BUTTON[step])
+        self._follow_page(2)  # a Continue can open the next step in its own window
         _pause(1.0, 2.0, sleep=self._sleep)
         self._guard()
         errs = self._errors()
@@ -346,6 +437,34 @@ class ProgressiveBrowserDriver:
             self.page.click("Select Product(s)")
             return
         el.click(timeout=int(getattr(self.page, "action_ms", 15000) or 15000))
+        self._follow_page()
+
+    def _add_products(self) -> None:
+        """Click Add Products to Quote, then wait for the quote itself to open. A refusal is reported, not walked past."""
+        el = None
+        finder = getattr(self.page, "find_control", None)
+        if callable(finder):
+            try:
+                el = finder(("add products", "add to quote"))
+            except Exception:
+                el = None
+        if el is not None:
+            try:
+                el.click(timeout=int(getattr(self.page, "action_ms", 15000) or 15000))
+            except Exception:
+                self.page.click("Add Products to Quote")
+        else:
+            self.page.click("Add Products to Quote")
+        self._follow_page(10)  # the note beside the button says the quote opens in another application
+        if self._wait_quote_page(("first name", "named insured", "date of birth"), 20):
+            return
+        said = self._refusal_line()
+        st = self._product_state("AUTO")
+        if said:
+            raise PortalBlocked(f"The quote did not open. The page says: {said}", safe=True, locks_login=False)
+        raise PortalBlocked("The quote did not open after Add Products to Quote. The Select Product(s) window is "
+                            f"still there (AUTO selected: {bool(st.get('checked') or st.get('selected'))}).",
+                            safe=True, locks_login=False)
 
     def new_auto_quote(self, state: str) -> None:
         self._guard()
@@ -366,13 +485,14 @@ class ProgressiveBrowserDriver:
                                 f"and the page text has no 'Select Product'. Controls seen: {seen}.{frames}",
                                 safe=True, locks_login=False)
         self._choose_state(found, state)
-        self._click_product(found)
-        self.page.click("AUTO")
-        self.page.click("Add Products to Quote")
+        self._click_product(found)              # opens the Select Product(s) window
+        self._select_product("AUTO")            # the tile itself, checked before going on
+        self._add_products()                    # Add Products to Quote, then the quote window must open
         _pause(3, 5, sleep=self._sleep)
         self._guard()
 
     def enter_drivers(self, drivers: list[dict], answers: dict) -> None:  # Named insured + household
+        self._quote_page(("first name", "named insured"))
         d, ni = drivers[0], spec.NAMED_INSURED
         a = d.get("address") or {}
         self._set(ni["first_name"], d["first_name"]); self._set(ni["last_name"], d["last_name"])

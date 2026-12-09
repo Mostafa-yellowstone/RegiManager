@@ -570,7 +570,7 @@ class FrameTests(SimpleTestCase):
         self.assertIn("Hello, Ashraf", pp.text())
 
     def test_the_state_box_and_the_button_are_found_in_the_frame(self):
-        pp = self.page(main="Hello, Ashraf A. Hanno", frame="State\nSelect Product(s)\nAUTO\nAdd Products to Quote")
+        pp = self.page(main="Hello, Ashraf A. Hanno", frame="State\nSelect Product(s)\nAUTO\nAdd Products to Quote\nFirst Name:")
         drv(pp).new_auto_quote("New York")           # no stop: the frame is read
         self.assertEqual(pp.page.frame.selected, [("State", "New York")])
         self.assertIn("Select Product(s)", pp.page.frame.clicks)
@@ -704,3 +704,159 @@ class ElementLookupTests(SimpleTestCase):
         found = self.page([Broken(), ok]).start_controls()
         self.assertIsNotNone(found["state"])
         self.assertIsNotNone(found["product"])
+
+
+class WindowPage:
+    """The portal home tab, plus the quote window a click opens. Only one of them is driven at a time."""
+    action_ms, wait_seconds = 1000, 1
+
+    def __init__(self, pages):
+        self.pages, self.active, self.opened = pages, pages[0], 0
+
+    def follow_new_page(self, seconds=0.0):
+        if len(self.pages) > 1:
+            self.active, self.opened = self.pages[-1], self.opened + 1
+            return "https://www.foragentsonly.com/quote/"
+        return ""
+
+    def switch_to_page_with(self, words, seconds=0.0):
+        for p in self.pages:
+            if any(w in p.text().lower() for w in words):
+                self.active = p
+                return True
+        return False
+
+    def text(self): return self.active.text()
+    def fill(self, label, value): self.active.fill(label, value)
+    def read(self, label): return self.active.read(label)
+    def select(self, label, option): self.active.select(label, option)
+    def click(self, label): self.active.click(label)
+    def pick_suggestion(self, text): self.active.suggestions.append(text)
+    def screenshot(self): return "/tmp/x.png"
+    def close(self): self.active.close()
+
+
+class NewWindowTests(SimpleTestCase):
+    """Progressive opens the quote in its own window: the runner must move to it before typing anything."""
+
+    def test_the_driver_form_is_typed_in_the_quote_window_not_the_home_tab(self):
+        home = FakePage(text="Hello, Ashraf A. Hanno\nNew Quote\nState")
+        quote = FakePage(text="First Name:\nLast Name:\nDate of Birth:")
+        w = WindowPage([home, quote])
+        drv(w).enter_drivers([DRIVER], {})
+        self.assertEqual(quote.vals[spec.NAMED_INSURED["first_name"]], "Test")
+        self.assertEqual(home.vals, {})           # nothing typed into the home tab
+        self.assertGreaterEqual(w.opened, 1)      # the quote window was followed
+
+    def test_a_single_tab_keeps_working(self):
+        only = FakePage(text="First Name:\nLast Name:")
+        w = WindowPage([only])
+        drv(w).enter_drivers([DRIVER], {})
+        self.assertEqual(only.vals[spec.NAMED_INSURED["last_name"]], "Quoteqa")
+
+
+class FollowWindowAdapterTests(SimpleTestCase):
+    """The adapter records the tabs the portal opens and can pick the tab that shows the next step."""
+
+    class Tab:
+        def __init__(self, url, text):
+            self.url, self._text, self.frames = url, text, []
+
+        def inner_text(self, sel): return self._text
+        def wait_for_load_state(self, *a, **k): return None
+
+    class Ctx:
+        def __init__(self, pages): self.pages, self.handler = pages, None
+        def on(self, event, fn): self.handler = fn
+
+    def page(self, tabs):
+        from core.quote_engine.adapters.playwright_page import PlaywrightPage
+        pp = PlaywrightPage.__new__(PlaywrightPage)
+        pp.page, pp.attached, pp.action_ms, pp.wait_seconds = tabs[0], False, 1000, 1
+        pp.portal_host, pp._new_pages = "foragentsonly.com", []
+        pp._ctx = self.Ctx(tabs)
+        return pp
+
+    def test_a_new_tab_is_recorded_and_followed(self):
+        home = self.Tab("https://www.foragentsonly.com/home/", "Home")
+        pp = self.page([home])
+        pp._watch_pages()
+        quote = self.Tab("https://www.foragentsonly.com/quote/", "First Name:")
+        pp._ctx.handler(quote)                    # the browser reports the new window
+        self.assertEqual(pp.follow_new_page(), "https://www.foragentsonly.com/quote/")
+        self.assertIs(pp.page, quote)
+
+    def test_the_tab_showing_the_next_step_is_chosen(self):
+        home = self.Tab("https://www.foragentsonly.com/home/", "Hello, Ashraf A. Hanno")
+        quote = self.Tab("https://www.foragentsonly.com/quote/", "First Name:\nLast Name:")
+        pp = self.page([home, quote])
+        self.assertTrue(pp.switch_to_page_with(("first name",)))
+        self.assertIs(pp.page, quote)
+        self.assertFalse(pp.switch_to_page_with(("Point of Sale",)))
+
+    def test_a_click_follows_the_window_it_opens(self):
+        home = self.Tab("https://www.foragentsonly.com/home/", "Home")
+        pp = self.page([home])
+        quote = self.Tab("https://www.foragentsonly.com/quote/", "First Name:")
+        pp._new_pages.append(quote)
+        pp._act = lambda label, what, fn: None   # the click itself needs a browser; the follow does not
+        pp.click("Add Products to Quote")
+        self.assertIs(pp.page, quote)
+
+
+class ProductTiles:
+    """The Select Product(s) window: tiles to click, a red refusal line, and Add Products that may be refused."""
+    action_ms, wait_seconds, quote_wait_seconds = 1000, 1, 0.2
+
+    def __init__(self, takes_after=1, quote_opens=False, refusal="Please select a product(s) to continue"):
+        self.picks, self.takes_after, self.quote_opens = 0, takes_after, quote_opens
+        self._refusal, self.clicks, self.selected = refusal, [], []
+
+    def start_controls(self):
+        return {"state": El("state", self), "product": El("product", self), "seen": []}
+
+    def pick_product(self, name):
+        self.picks += 1
+        return self.picks >= self.takes_after
+
+    def product_state(self, name):
+        took = self.picks >= self.takes_after
+        return {"checked": took, "selected": False, "red": not took, "add": took}
+
+    def find_control(self, words): return None
+    def follow_new_page(self, seconds=0.0): return ""
+    def switch_to_page_with(self, words, seconds=0.0): return self.quote_opens
+
+    def text(self):
+        return "First Name:" if self.quote_opens else self._refusal
+
+    def click(self, label): self.clicks.append(label)
+    def select(self, label, option): self.selected.append((label, option))
+    def screenshot(self): return "/tmp/x.png"
+
+
+class ProductModalTests(SimpleTestCase):
+    """AUTO is picked on the tile itself, checked before Add Products, and a refusal stops the run with the page's line."""
+
+    def test_the_tile_is_clicked_again_when_the_first_click_does_not_take(self):
+        p = ProductTiles(takes_after=2)
+        drv(p)._select_product("AUTO")
+        self.assertEqual(p.picks, 2)              # the first click missed, the second registered
+
+    def test_a_tile_that_never_registers_stops_the_run(self):
+        p = ProductTiles(takes_after=99)
+        with self.assertRaises(PortalBlocked) as cm:
+            drv(p)._select_product("AUTO")
+        self.assertIn("could not be selected", str(cm.exception))
+        self.assertFalse(cm.exception.locks_login)
+
+    def test_a_refused_add_products_stops_with_the_pages_own_line(self):
+        p = ProductTiles(takes_after=1, quote_opens=False)
+        with self.assertRaises(PortalBlocked) as cm:
+            drv(p)._add_products()
+        self.assertIn("Please select a product(s) to continue", str(cm.exception))
+
+    def test_the_quote_opening_ends_the_step(self):
+        p = ProductTiles(takes_after=1, quote_opens=True)
+        drv(p)._add_products()                    # no stop: the quote page is there
+        self.assertIn("First Name:", p.text())

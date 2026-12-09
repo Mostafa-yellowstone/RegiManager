@@ -74,6 +74,8 @@ class PlaywrightPage:
                  cdp_url: str | None = None, portal_host: str = "", ready_markers: tuple[str, ...] = ()):
         self.shots_dir, self.wait_seconds, self.action_ms = shots_dir, wait_seconds, int(action_seconds * 1000)
         self.attached = bool(cdp_url)  # driving a window a person opened, not a browser we started
+        self.portal_host = (portal_host or "").strip().lower()
+        self._new_pages: list = []  # tabs and windows the portal opened after a click
         from playwright.sync_api import sync_playwright  # imported late: optional dependency
         self._pw = sync_playwright().start()
         try:
@@ -85,6 +87,7 @@ class PlaywrightPage:
                     profile_dir, **launch_options(headless=headless, channel=channel, locale=locale,
                                                   timezone_id=timezone_id, user_agent=user_agent))
                 self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
+            self._watch_pages()
         except Exception:
             # start() keeps an event loop in this thread. Stop it before the error leaves,
             # or the next database call in the same request fails.
@@ -113,6 +116,7 @@ class PlaywrightPage:
         # Prefer a tab that is already past the sign-in form: a stale portal tab left open must not win over the one
         # the person just signed in on. Nothing else about a tab is remembered between runs.
         self.page = next((p for p in portal_tabs if self._looks_signed_in(p, ready_markers)), None) or portal_tabs[-1]
+        self._watch_pages()
 
     @staticmethod
     def _looks_signed_in(page, markers: tuple[str, ...]) -> bool:
@@ -197,6 +201,195 @@ class PlaywrightPage:
             for d in (found.get("seen") or []):
                 if len(out["seen"]) < 12 and d not in out["seen"]:
                     out["seen"].append(d)
+        return out
+
+    def _pages(self) -> list:
+        """Every tab and window open in this browser, the one we drive included."""
+        try:
+            ctxs = list(self._browser.contexts) if self.attached else [self._ctx]
+            pages = [p for c in ctxs for p in (c.pages or [])]
+        except Exception:
+            pages = []
+        return pages or [self.page]
+
+    def _watch_pages(self) -> None:
+        """Record every tab the portal opens. Progressive puts the quote in its own window after Add Products."""
+        try:
+            ctxs = list(self._browser.contexts) if self.attached else [self._ctx]
+        except Exception:
+            ctxs = []
+        for ctx in ctxs:
+            try:
+                ctx.on("page", lambda p: self._new_pages.append(p))
+            except Exception:
+                pass
+
+    def follow_new_page(self, seconds: float = 0.0) -> str:
+        """Move to the tab the last click opened and make it the page we drive. Returns its URL, or "" if none opened.
+
+        A click that opens a new window leaves the old page where it was, so staying on it means typing into the wrong
+        document: this is how the quote window is picked up. `seconds` waits for a window that is slow to appear.
+        """
+        deadline = time.time() + max(0.0, seconds)
+        while True:
+            queue = [p for p in list(getattr(self, "_new_pages", [])) if p is not self.page]
+            if queue:
+                new = queue[-1]
+                getattr(self, "_new_pages", []).clear()
+                try:
+                    new.wait_for_load_state("domcontentloaded", timeout=self.action_ms)
+                except Exception:
+                    pass
+                self.page = new
+                return getattr(new, "url", "") or ""
+            if time.time() >= deadline:
+                return ""
+            time.sleep(0.4)
+
+    def switch_to_page_with(self, words, seconds: float = 0.0) -> bool:
+        """Make the tab that shows one of these words the page we drive, across all its frames."""
+        deadline = time.time() + max(0.0, seconds)
+        low = tuple(str(w).lower() for w in words)
+        while True:
+            for p in self._pages():
+                docs = [p] + list(getattr(p, "frames", []) or [])
+                try:
+                    txt = " ".join((d.inner_text("body") or "") for d in docs).lower()
+                except Exception:
+                    continue
+                if any(w in txt for w in low):
+                    self.page = p
+                    return True
+            if time.time() >= deadline:
+                return False
+            time.sleep(0.5)
+
+    PICK_PRODUCT_JS = r"""(name) => {
+      // The Select Product(s) modal is a grid of tiles; the clickable thing is the card, not the label text inside it.
+      const clean = (x) => (x || '').trim().replace(/\s+/g, ' ');
+      const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+      const inDialog = (e) => !!(e.closest && e.closest('[role=dialog],[aria-modal=true],.modal,.dialog'));
+      const want = String(name || '').trim().toLowerCase();
+      document.querySelectorAll('[data-regi-product]').forEach(e => e.removeAttribute('data-regi-product'));
+      let hits = [];
+      for (const e of Array.from(document.querySelectorAll('*'))) {
+        if (!vis(e)) continue;
+        if (clean(e.textContent).toLowerCase() !== want) continue;
+        if (!e.children.length) hits.push(e);
+      }
+      if (!hits.length) {  // a tile whose text sits in a child element
+        for (const e of Array.from(document.querySelectorAll('*'))) {
+          if (!vis(e)) continue;
+          if (clean(e.textContent).toLowerCase() !== want) continue;
+          hits.push(e);
+        }
+      }
+      if (!hits.length) return {found: false};
+      hits.sort((a, b) => (inDialog(b) ? 1 : 0) - (inDialog(a) ? 1 : 0));  // the modal's tile first
+      const card = (e) => {
+        for (let n = e; n && n !== document.body; n = n.parentElement) {
+          const tag = n.tagName.toLowerCase();
+          if (tag === 'button' || tag === 'a' || tag === 'label' || tag === 'li') return n;
+          if ((n.getAttribute('role') || '').toLowerCase() === 'button') return n;
+          if (n.hasAttribute('onclick')) return n;
+          if (n.querySelector('input[type=checkbox],input[type=radio]')) return n;
+        }
+        return e;
+      };
+      const target = card(hits[0]);
+      target.setAttribute('data-regi-product', '1');
+      return {found: true, tag: target.tagName.toLowerCase()};
+    }"""
+
+    PRODUCT_STATE_JS = r"""(name) => {
+      // Did the tile take? The modal refuses Add Products with a red line while nothing is selected.
+      const clean = (x) => (x || '').trim().replace(/\s+/g, ' ').toLowerCase();
+      const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+      const want = String(name || '').trim().toLowerCase();
+      let checked = false, selected = false;
+      for (const e of Array.from(document.querySelectorAll('*'))) {
+        if (!vis(e) || e.children.length) continue;
+        if (clean(e.textContent) !== want) continue;
+        for (let n = e; n && n !== document.body; n = n.parentElement) {
+          const cb = n.querySelector ? n.querySelector('input[type=checkbox],input[type=radio]') : null;
+          if (cb && cb.checked) { checked = true; break; }
+          const cls = String((n.className && n.className.baseVal !== undefined) ? n.className.baseVal : (n.className || ''));
+          if (/\b(selected|active|checked)\b/i.test(cls)) { selected = true; break; }
+        }
+        break;
+      }
+      const add = Array.from(document.querySelectorAll('input[type=submit],button,[role=button]'))
+        .find(e => /add products/i.test(e.value || e.innerText || ''));
+      const body = clean(document.body ? document.body.innerText : '');
+      return {checked: checked, selected: selected, add: add ? !add.disabled : null,
+              red: /please .{0,40}select/.test(body)};
+    }"""
+
+    CONTROL_JS = r"""(words) => {
+      // Mark the first visible control whose value, text, alt, name or id contains one of these words.
+      const clean = (x) => (x || '').trim().replace(/\s+/g, ' ').toLowerCase();
+      const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+      document.querySelectorAll('[data-regi-control]').forEach(e => e.removeAttribute('data-regi-control'));
+      const want = (words || []).map(w => String(w).toLowerCase());
+      for (const e of Array.from(document.querySelectorAll('input[type=submit],input[type=button],input[type=image],button,[role=button],a'))) {
+        if (!vis(e)) continue;
+        const hay = clean([e.value, e.innerText, e.alt, e.getAttribute('aria-label'), e.name, e.id].join(' '));
+        if (want.some(w => hay.includes(w))) { e.setAttribute('data-regi-control', '1'); return {found: true}; }
+      }
+      return {found: false};
+    }"""
+
+    def find_control(self, words):
+        """The first control whose value or text contains one of these words, in the main document or a frame."""
+        for doc in self._frames():
+            try:
+                found = doc.evaluate(self.CONTROL_JS, list(words)) or {}
+            except Exception:
+                continue
+            if found.get("found"):
+                try:
+                    return doc.locator('[data-regi-control="1"]').first
+                except Exception:
+                    continue
+        return None
+
+    def pick_product(self, name: str) -> bool:
+        """Click the product tile itself, in whichever document shows it. True when a tile was clicked."""
+        for doc in self._frames():
+            try:
+                found = doc.evaluate(self.PICK_PRODUCT_JS, name) or {}
+            except Exception:
+                continue
+            if not found.get("found"):
+                continue
+            try:
+                el = doc.locator('[data-regi-product="1"]').first
+                try:
+                    el.scroll_into_view_if_needed(timeout=self.action_ms)
+                except Exception:
+                    pass
+                el.click(timeout=self.action_ms)
+                return True
+            except Exception:
+                continue
+        return False
+
+    def product_state(self, name: str) -> dict:
+        """Whether the tile reads as selected, whether Add Products is enabled, and whether the red refusal is showing.
+
+        Each document is asked separately and the answers are combined, so a modal in a frame is read too.
+        """
+        out = {"checked": False, "selected": False, "add": None, "red": False}
+        for doc in self._frames():
+            try:
+                got = doc.evaluate(self.PRODUCT_STATE_JS, name) or {}
+            except Exception:
+                continue
+            out["checked"] = out["checked"] or bool(got.get("checked"))
+            out["selected"] = out["selected"] or bool(got.get("selected"))
+            out["red"] = out["red"] or bool(got.get("red"))
+            if out["add"] is None and got.get("add") is not None:
+                out["add"] = bool(got.get("add"))
         return out
 
     def frames_report(self) -> str:
@@ -349,6 +542,7 @@ class PlaywrightPage:
 
     def click(self, label: str) -> None:
         self._act(label, "click", lambda el: el.click(timeout=self.action_ms))
+        self.follow_new_page()  # a click can open the quote in its own window
 
     def pick_suggestion(self, text: str) -> None:
         try:
