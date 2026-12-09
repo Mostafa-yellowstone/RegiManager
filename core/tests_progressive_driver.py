@@ -570,7 +570,7 @@ class FrameTests(SimpleTestCase):
         self.assertIn("Hello, Ashraf", pp.text())
 
     def test_the_state_box_and_the_button_are_found_in_the_frame(self):
-        pp = self.page(main="Hello, Ashraf A. Hanno", frame="State\nSelect Product(s)\nAUTO\nAdd Products to Quote\nFirst Name:")
+        pp = self.page(main="Hello, Ashraf A. Hanno", frame="State\nSelect Product(s)\nAUTO\nAdd Products to Quote\nPRODUCT(S) SELECTED: Auto\nFirst Name:")
         drv(pp).new_auto_quote("New York")           # no stop: the frame is read
         self.assertEqual(pp.page.frame.selected, [("State", "New York")])
         self.assertIn("Select Product(s)", pp.page.frame.clicks)
@@ -860,3 +860,83 @@ class ProductModalTests(SimpleTestCase):
         p = ProductTiles(takes_after=1, quote_opens=True)
         drv(p)._add_products()                    # no stop: the quote page is there
         self.assertIn("First Name:", p.text())
+
+
+class QuoteTabTests(SimpleTestCase):
+    """After Add Products the quote opens in its own window. The home tab must never be mistaken for it."""
+
+    class Tab:
+        def __init__(self, url, text):
+            self.url, self._text, self.frames = url, text, []
+
+        def inner_text(self, sel): return self._text
+
+    class Ctx:
+        def __init__(self, pages): self.pages, self.handler = pages, None
+
+        def on(self, event, fn): self.handler = fn
+
+    def page(self, tabs):
+        from core.quote_engine.adapters.playwright_page import PlaywrightPage
+        pp = PlaywrightPage.__new__(PlaywrightPage)
+        pp.page, pp.attached, pp.action_ms, pp.wait_seconds = tabs[0], False, 1000, 1
+        pp.portal_host, pp._new_pages = "foragentsonly.com", []
+        pp._ctx = self.Ctx(tabs)
+        return pp
+
+    def test_the_home_tab_never_wins_over_the_quote_tab(self):
+        home = self.Tab("https://www.foragentsonly.com/Home/", "Named Insured\nDate of Birth\nStart a quote")
+        quote = self.Tab("https://www.foragentsonly.com/Quote/Start", "First Name:\nLast Name:")
+        pp = self.page([home, quote])
+        self.assertTrue(pp.switch_to_page_with(("first name", "named insured"), 0.2))
+        self.assertIs(pp.page, quote)
+
+    def test_the_home_tab_alone_is_not_taken_for_the_quote(self):
+        home = self.Tab("https://www.foragentsonly.com/Home/", "Named Insured\nDate of Birth")
+        pp = self.page([home])
+        self.assertFalse(pp.switch_to_page_with(("first name", "named insured"), 0.2))
+        self.assertIs(pp.page, home)
+        self.assertIn("foragentsonly.com/Home", pp.tabs_report())
+
+    def test_a_wording_only_a_quote_shows_is_accepted(self):
+        home = self.Tab("https://www.foragentsonly.com/Home/", "PRODUCT(S) SELECTED: Auto")
+        pp = self.page([home])
+        self.assertTrue(pp.switch_to_page_with(("first name", "product(s) selected"), 0.2))
+
+    def test_a_tab_that_cannot_be_read_does_not_hide_the_one_that_can(self):
+        class Broken:
+            url = "about:blank"
+
+            def inner_text(self, sel): raise RuntimeError("frame is gone")
+        quote = self.Tab("https://www.foragentsonly.com/Quote/Start", "First Name:")
+        pp = self.page([Broken(), quote])
+        self.assertTrue(pp.switch_to_page_with(("first name",), 0.2))
+        self.assertIs(pp.page, quote)
+
+
+class DriversPageGuardTests(SimpleTestCase):
+    """enter_drivers re-resolves the quote window and refuses to type into anything else."""
+
+    class Home:
+        action_ms, wait_seconds = 1000, 1
+
+        def __init__(self): self.clicks = []
+
+        def text(self): return "Hello, Ashraf A. Hanno\nNew Quote"
+        def url(self): return "https://www.foragentsonly.com/home/"
+        def tabs_report(self): return "https://www.foragentsonly.com/home/"
+        def switch_to_page_with(self, words, seconds=0.0): return False
+        def follow_new_page(self, seconds=0.0): return ""
+        def fill(self, label, value): self.clicks.append(label)
+        def select(self, label, option): self.clicks.append(label)
+        def read(self, label): return ""
+        def click(self, label): self.clicks.append(label)
+        def screenshot(self): return "/tmp/x.png"
+
+    def test_it_stops_instead_of_typing_into_the_home_tab(self):
+        p = self.Home()
+        with self.assertRaises(PortalBlocked) as cm:
+            drv(p).enter_drivers([DRIVER], {})
+        self.assertIn("quote window is not open", str(cm.exception))
+        self.assertIn("Open tabs:", str(cm.exception))
+        self.assertEqual(p.clicks, [])            # nothing was typed anywhere

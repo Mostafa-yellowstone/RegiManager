@@ -246,23 +246,70 @@ class PlaywrightPage:
                 return ""
             time.sleep(0.4)
 
+    QUOTE_ONLY_WORDS = ("product(s) selected", "principal named insured", "pgr agent code")
+
+    @staticmethod
+    def _is_home(url) -> bool:
+        u = str(url or "").lower().rstrip("/")
+        return u.endswith("/home") or u.endswith("foragentsonly.com")
+
+    def _tab_text(self, p) -> str:
+        """The tab's text, each document read on its own: one bad frame must not hide the tab that holds the quote."""
+        parts = []
+        for d in [p] + list(getattr(p, "frames", []) or []):
+            try:
+                parts.append(d.inner_text("body") or "")
+            except Exception:
+                continue
+        return " ".join(parts).lower()
+
+    def tabs_report(self) -> str:
+        """Every open tab's address, for a stop message: it says where the runner looked."""
+        urls = []
+        for p in self._pages():
+            try:
+                u = p.url or ""
+                if callable(u):
+                    u = u() or ""
+            except Exception:
+                u = ""
+            if u:
+                urls.append(str(u)[:120])
+        return "; ".join(urls[:6]) or "none"
+
     def switch_to_page_with(self, words, seconds: float = 0.0) -> bool:
-        """Make the tab that shows one of these words the page we drive, across all its frames."""
+        """Make the tab that shows one of these words the page we drive, across all its frames.
+
+        The portal home tab carries "Named Insured" and "Date of Birth" in its own panels, so it is never chosen on
+        that wording alone: a tab that is not the home page wins, and the home tab only wins on wording only a quote
+        shows (Product(s) Selected, Principal Named Insured, PGR Agent Code).
+        """
         deadline = time.time() + max(0.0, seconds)
         low = tuple(str(w).lower() for w in words)
         while True:
+            best = None
             for p in self._pages():
-                docs = [p] + list(getattr(p, "frames", []) or [])
-                try:
-                    txt = " ".join((d.inner_text("body") or "") for d in docs).lower()
-                except Exception:
+                txt = self._tab_text(p)
+                if not any(w in txt for w in low):
                     continue
-                if any(w in txt for w in low):
-                    self.page = p
-                    return True
+                try:
+                    url = p.url or ""
+                    if callable(url):
+                        url = url() or ""
+                except Exception:
+                    url = ""
+                strong = any(s in txt for s in self.QUOTE_ONLY_WORDS)
+                score = (2 if strong else 0) + (0 if self._is_home(url) else 1)
+                if score <= 0:
+                    continue
+                if best is None or score > best[0]:
+                    best = (score, p)
+            if best is not None:
+                self.page = best[1]
+                return True
             if time.time() >= deadline:
                 return False
-            time.sleep(0.5)
+            time.sleep(0.25)
 
     PICK_PRODUCT_JS = r"""(name) => {
       // The Select Product(s) modal is a grid of tiles; the clickable thing is the card, not the label text inside it.

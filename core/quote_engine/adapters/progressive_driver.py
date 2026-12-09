@@ -222,10 +222,28 @@ class ProgressiveBrowserDriver:
                     if switch(words, 0.5):
                         return True
                 except Exception:
-                    return True
+                    pass  # a failed look is not a page that opened: keep waiting
             if time.time() >= deadline:
                 return False
             self._sleep(0.5)
+
+    def _where_message(self) -> str:
+        """Where the runner is and every tab it can see, so a stop says where it looked."""
+        url = ""
+        url_fn = getattr(self.page, "url", None)
+        if callable(url_fn):
+            try:
+                url = (url_fn() or "")[:120]
+            except Exception:
+                url = ""
+        report = getattr(self.page, "tabs_report", None)
+        tabs = ""
+        if callable(report):
+            try:
+                tabs = report()
+            except Exception:
+                tabs = ""
+        return f" The runner is on {url or 'an unknown page'}." + (f" Open tabs: {tabs}." if tabs else "")
 
     def _refusal_line(self) -> str:
         """The page's own short message about the selection, so the stop repeats it instead of guessing."""
@@ -493,6 +511,13 @@ class ProgressiveBrowserDriver:
 
     def enter_drivers(self, drivers: list[dict], answers: dict) -> None:  # Named insured + household
         self._quote_page(("first name", "named insured"))
+        if callable(getattr(self.page, "switch_to_page_with", None)):
+            # Re-resolved above: if the drivers form is still not on the page we drive, stop instead of typing nowhere.
+            t = self.page.text().lower()
+            if "first name" not in t and "named insured" not in t:
+                raise PortalBlocked("The quote window is not open, so the driver form was not typed. The quote opens "
+                                    "in its own window after Add Products to Quote." + self._where_message(),
+                                    safe=True, locks_login=False)
         d, ni = drivers[0], spec.NAMED_INSURED
         a = d.get("address") or {}
         self._set(ni["first_name"], d["first_name"]); self._set(ni["last_name"], d["last_name"])
