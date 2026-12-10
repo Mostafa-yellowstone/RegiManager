@@ -41,12 +41,12 @@ def to_driver_input(req: dict) -> tuple[list[dict], list[dict], str | None]:
         if len(dob) == 10 and dob[4] == "-":
             dob = f"{dob[5:7]}/{dob[8:10]}/{dob[:4]}"
         gender = {"m": "M", "male": "M", "f": "F", "female": "F"}.get(str(d.get("gender") or "").strip().lower())
-        if i == 0 and not gender:
-            return [], [], "The portal requires the driver's gender and the lead does not have it. Add it, then run again."
+        # A missing gender is not filled in here: the driver stops on the field and says which options the page offers,
+        # so a person answers once for that customer and the answer is used for that run only.
         drivers.append({"first_name": d.get("first_name", ""), "last_name": d.get("last_name", ""),
                         "middle": str(d.get("middle_name") or "").strip()[:1],
                         "suffix": str(d.get("suffix") or "").strip(),
-                        "dob": dob, "gender": gender or "M",
+                        "dob": dob, "gender": gender or "",
                         "phone": contact.get("phone", "") if i == 0 else "",
                         "address": {"line1": g.get("street", ""), "city": g.get("city", ""), "state": g.get("state", ""),
                                     "zip": g.get("zip", "")}})

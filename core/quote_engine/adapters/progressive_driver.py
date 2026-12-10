@@ -73,6 +73,8 @@ class ProgressiveBrowserDriver:
         a = str(answer).strip()
         if key in ("marital_status", "residence"):
             return a.capitalize() if a else None
+        if key == "gender":
+            return {"male": "Male", "m": "Male", "female": "Female", "f": "Female"}.get(a.lower())
         if key == "vehicle_use":
             return {"personal": "Pleasure/Personal", "commute": "Commute"}.get(a.lower())
         if key == "annual_miles":
@@ -653,10 +655,19 @@ class ProgressiveBrowserDriver:
         # The date box is masked: both recorded quotes typed MM/DD/YYYY into it.
         self._set(ni["dob"], self._us_date(d["dob"]))
         gender = str(d.get("gender") or "").strip()
-        if not gender:
-            self.notes.append("Gender was not on the customer record: used Male.")
-            gender = "M"
-        self._set(ni["gender"], {"M": "Male", "F": "Female"}.get(gender.upper(), gender.capitalize()), "select")
+        given = str(answers.get("gender") or "").strip()  # a value a person gave for this one customer
+        portal_gender = {"M": "Male", "F": "Female"}.get(gender.upper(), gender.capitalize() if gender else "")
+        if not portal_gender and given:
+            portal_gender = self._answer_to_portal("gender", given) or ""
+            if portal_gender:
+                self.notes.append(f"Gender was not on the customer record: used {portal_gender}, "
+                                  "given by a person for this run.")
+        if not portal_gender:
+            # No standing default: Male was an answer for one customer, not a rule for every quote.
+            raise PortalQuestion("Gender is not on the customer record and the portal requires it. "
+                                 f"{self._options_line(spec.NAMED_INSURED['gender'])} "
+                                 "Give the gender for this customer and it will be used for this run.")
+        self._set(ni["gender"], portal_gender, "select", "gender", given)
         if d.get("phone"):
             self._set(ni["phone"], "".join(c for c in d["phone"] if c.isdigit())[-10:])
         self._set(ni["zip"], a.get("zip", "")); self._set(ni["city"], a.get("city", ""))
@@ -667,6 +678,17 @@ class ProgressiveBrowserDriver:
         self._set(ni["moved"], "No", "select"); self._set(ni["disclosure"], "Yes", "select")
         self._next("Named Insured")
         self._pending_drivers = drivers
+
+    def _options_line(self, label: str) -> str:
+        """The dropdown's own option list, for a stop that says what the page offers instead of guessing."""
+        reader = getattr(self.page, "options", None)
+        opts = []
+        if callable(reader):
+            try:
+                opts = [str(o).strip() for o in (reader(label) or []) if str(o).strip()]
+            except Exception:
+                opts = []
+        return f"The dropdown offers: {', '.join(opts[:12])}." if opts else ""
 
     def _confirm_select(self, label: str, want: str) -> str:
         """Leave a dropdown alone when it already shows a value, set it only when it is blank.

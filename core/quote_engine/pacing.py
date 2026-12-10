@@ -18,6 +18,8 @@ OVERRIDE_OPTIONS = {
     "residence": ["own", "rent", "other"],
     "annual_miles": None,  # integer 1000..50000
     "owned_for": ["Less than 1 month", "1 month to less than 1 year", "1 year or more"],
+    # Gender is answered per run when the customer record does not carry one. It is never assumed.
+    "gender": ["male", "female"],
 }
 
 

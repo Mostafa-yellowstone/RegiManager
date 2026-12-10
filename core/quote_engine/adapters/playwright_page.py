@@ -709,6 +709,11 @@ class PlaywrightPage:
             pass
         return self._read_value(el, label)
 
+    def options(self, label: str) -> list:
+        """The dropdown's own option labels, in page order. Read only, for a stop that names what the page offers."""
+        el = self._loc(label)
+        return [o["label"] for o in self._options_of(el) if o.get("label")]
+
     def select(self, label: str, option: str) -> None:
         """Choose an option in a dropdown. Never typed into: by label, then by value, then by a case-insensitive match.
 

@@ -8,10 +8,16 @@ from core.quote_engine.adapters.progressive_driver import PortalBlocked, PortalV
 
 
 class FakePage:
-    def __init__(self, text="", reset_once=None, errors_on=None, vin_verified=True):
+    def __init__(self, text="", reset_once=None, errors_on=None, vin_verified=True, gender_options=None):
         self.vals, self.clicks, self._text = {}, [], text
         self.reset_once, self.errors_on, self.vin_verified = set(reset_once or []), errors_on, vin_verified
         self.suggestions = []
+        self.gender_options = gender_options
+
+    def options(self, label):
+        if label == spec.NAMED_INSURED["gender"] and self.gender_options:
+            return list(self.gender_options)
+        return []
 
     def text(self):
         t = self._text
@@ -194,12 +200,15 @@ class WiringTests(SimpleTestCase):
         self.assertEqual(d[0]["address"]["line1"], "1 Centre Street")
         self.assertEqual(v[0]["effective_date"], "01/01/2099")
 
-    def test_missing_gender_is_asked_not_guessed(self):
+    def test_a_missing_gender_is_not_invented_and_the_driver_stops_on_the_field(self):
         from core.quote_engine.adapters import progressive_wiring as w
         req = {**REQ, "drivers": [{**REQ["drivers"][0], "gender": ""}]}
-        r = w.make_quote_fn(page_factory=lambda: FakePage())({**req, "_credential": FakeCred(), "otp_provider": lambda: "1"})
-        self.assertEqual(r.status, "needs_input")
-        self.assertIn("gender", r.detail)
+        d, _v, why = w.to_driver_input(req)
+        self.assertIsNone(why)                 # the run is not refused here
+        self.assertEqual(d[0]["gender"], "")  # and nothing is assumed on the way
+        with self.assertRaises(PortalQuestion) as cm:
+            drv(FakePage(gender_options=["Male", "Female"])).enter_drivers(d, {})
+        self.assertIn("Male, Female", str(cm.exception))
 
     def test_needs_credential_and_otp_provider(self):
         from core.quote_engine.adapters import progressive_wiring as w
@@ -1121,14 +1130,27 @@ class SelectOptionTests(SimpleTestCase):
 class GenderFallbackTests(SimpleTestCase):
     """Gender comes from the customer record; when it is missing, Male is used and the run says so."""
 
-    def test_male_is_used_and_noted_when_the_record_has_no_gender(self):
+    def test_a_missing_gender_stops_and_names_the_field_and_the_options(self):
         d = dict(DRIVER)
         d.pop("gender", None)
-        p = FakePage()
+        p = FakePage(gender_options=["Male", "Female"])
         driver = drv(p)
-        driver.enter_drivers([d], {})
-        self.assertEqual(p.vals[spec.NAMED_INSURED["gender"]], "Male")
-        self.assertTrue(any("Gender was not on the customer record" in n for n in driver.notes))
+        with self.assertRaises(PortalQuestion) as cm:
+            driver.enter_drivers([d], {})
+        msg = str(cm.exception)
+        self.assertIn("Gender", msg)
+        self.assertIn("Male, Female", msg)          # the options the page itself offers
+        self.assertNotIn(spec.NAMED_INSURED["gender"], p.vals)  # nothing was chosen for him
+        self.assertFalse(any("used Male" in n for n in driver.notes))
+
+    def test_a_gender_given_for_one_run_is_used_and_noted_as_his(self):
+        d = dict(DRIVER)
+        d.pop("gender", None)
+        p = FakePage(gender_options=["Male", "Female"])
+        driver = drv(p)
+        driver.enter_drivers([d], {"gender": "female"})
+        self.assertEqual(p.vals[spec.NAMED_INSURED["gender"]], "Female")
+        self.assertTrue(any("given" in n and "Female" in n for n in driver.notes))
 
     def test_the_records_gender_is_used_when_it_has_one(self):
         d = dict(DRIVER, gender="F")

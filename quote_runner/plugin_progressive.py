@@ -27,7 +27,7 @@ def run(page, req, username, password, otp, answers, spend_approved, ask=None):
 
 PLUGIN = register(CarrierPlugin(
     key="progressive", name="Progressive", portal_url=LOGIN_URL, prepare=prepare, run=run,
-    answer_keys=("marital_status", "vehicle_use", "residence", "annual_miles"),
+    answer_keys=("marital_status", "vehicle_use", "residence", "annual_miles", "gender"),
     signed_in_markers=spec.SIGNED_IN_MARKERS,
     challenge_markers=spec.CHALLENGE_MARKERS,
 ))

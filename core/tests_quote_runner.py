@@ -290,14 +290,14 @@ class RunnerProgramTests(TestCase):
         self.assertEqual(run_job(c, self.JOB, lambda: opened.append(1), "pw"), "failed")
         self.assertEqual(opened, [])
 
-    def test_missing_gender_stops_before_portal(self):
-        from quote_runner.regi_runner import run_job
-        job = json.loads(json.dumps(self.JOB))
-        del job["request"]["drivers"][0]["gender"]
-        c, opened = FakeClient(), []
-        self.assertEqual(run_job(c, job, lambda: opened.append(1), "pw"), "needs_input")
-        self.assertEqual(opened, [])
-        self.assertEqual(c.results[0][0]["status"], "needs_input")
+    def test_a_missing_gender_is_answered_for_that_run_not_assumed(self):
+        from quote_runner.plugins import get_plugin
+        p = get_plugin("progressive")
+        self.assertIn("gender", p.answer_keys)  # a person can answer it once for this customer
+        from .quote_engine.pacing import OVERRIDE_OPTIONS, validate_override
+        self.assertEqual(OVERRIDE_OPTIONS["gender"], ["male", "female"])
+        self.assertIsNone(validate_override("gender", "female"))
+        self.assertIsNotNone(validate_override("gender", "unknown"))
 
     def test_runner_error_reports_type_only_not_message(self):
         from quote_runner.regi_runner import run_job
