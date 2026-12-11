@@ -12,6 +12,7 @@ from django.views.decorators.http import require_POST
 
 from .voice_desk import VoiceDeskError, handoff_call, lookup_call, match_payload, save_call, start_call, voice_organization
 from .voice_models import PhoneCall
+from .voice_tools import agent_brief, arguments_of, dispatch_tool, tool_calls_from
 
 
 def _authorized(request) -> tuple[bool, str]:
@@ -129,3 +130,36 @@ def call_handoff(request, call_id: int):
     except VoiceDeskError as exc:
         return JsonResponse({"error": str(exc)}, status=exc.status)
     return JsonResponse(payload)
+
+
+@csrf_exempt
+@require_POST
+def agent_spec(request):
+    """The speech platform reads this once, then calls /api/voice/tool/ during the call."""
+    denied = _guard(request)
+    if denied is not None:
+        return denied
+    return JsonResponse(agent_brief())
+
+
+@csrf_exempt
+@require_POST
+def tool_call(request):
+    denied = _guard(request)
+    if denied is not None:
+        return denied
+    body = _body(request)
+    rows, platform_call_id = tool_calls_from(body)
+    if not rows:
+        return JsonResponse({"error": "no tool call"}, status=400)
+    results = []
+    for row in rows:
+        name, arguments, tool_id = arguments_of(row)
+        try:
+            result = dispatch_tool(name, arguments, platform_call_id)
+        except VoiceDeskError as exc:
+            result = {"error": str(exc)}
+        results.append({"toolCallId": tool_id, "name": name, "result": result})
+    if len(results) == 1 and not body.get("message"):
+        return JsonResponse(results[0]["result"])
+    return JsonResponse({"results": results})

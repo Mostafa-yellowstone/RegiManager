@@ -202,6 +202,40 @@ class VoiceCallApiTests(TestCase):
         self.assertEqual(insurance["missing"], [])
         self.assertEqual(ClientIntake.objects.count(), 0)
 
+    def test_tool_url_starts_and_hands_off_from_one_payload(self):
+        started = self._post(
+            reverse("voice-tool"),
+            {
+                "message": {
+                    "type": "tool-calls",
+                    "call": {"id": "platform-1"},
+                    "toolCallList": [
+                        {
+                            "id": "tc-start",
+                            "function": {"name": "start_call", "arguments": {"caller_number": "7186230134"}},
+                        }
+                    ],
+                }
+            },
+        )
+        self.assertEqual(started.status_code, 200)
+        result = started.json()["results"][0]["result"]
+        self.assertEqual(result["match"], "one")
+        self.assertEqual(result["client"]["first_name"], "Ahmed")
+        call = PhoneCall.objects.get(pk=result["call_id"])
+        self.assertEqual(call.zoom_call_id, "platform-1")
+        handed = self._post(
+            reverse("voice-tool"),
+            {"name": "handoff_call", "arguments": {"call_id": call.id, "reason": "Caller asked for a person."}},
+        )
+        self.assertEqual(handed.status_code, 200)
+        body = handed.json()
+        self.assertTrue(body["transfer"])
+        self.assertEqual(body["transfer_number"], "+17185550102")
+        self.assertEqual(body["assignee"], "Sam Owner")
+        self.assertIn("Transfer the live call", body["say"])
+        self.assertEqual(ServiceRecord.objects.count(), 0)
+
     def test_short_number_and_bad_intent(self):
         started = self._post(reverse("voice-call-start"), {"caller_number": "555"}).json()
         self.assertEqual(started["match"], "none")

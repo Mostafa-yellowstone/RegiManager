@@ -347,6 +347,7 @@ VOICE_ORGANIZATION_ID = os.getenv("VOICE_ORGANIZATION_ID", "").strip()
 VOICE_QUEUE_DMV = os.getenv("VOICE_QUEUE_DMV", "").strip()
 VOICE_QUEUE_INSURANCE = os.getenv("VOICE_QUEUE_INSURANCE", "").strip()
 VOICE_QUEUE_OWNER = os.getenv("VOICE_QUEUE_OWNER", "").strip()
+ZOOM_WEBHOOK_SECRET_TOKEN = os.getenv("ZOOM_WEBHOOK_SECRET_TOKEN", "").strip()
 GEMINI_MODELS = os.getenv("GEMINI_MODELS", "gemini-3.8-flash,gemini-flash-latest")
 GEMINI_GROUNDING = os.getenv("GEMINI_GROUNDING", "False").lower() in {"1", "true", "yes"}
 ASSISTANT_DAILY_LIMIT = int(os.getenv("ASSISTANT_DAILY_LIMIT", "1000"))

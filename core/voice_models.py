@@ -17,6 +17,7 @@ class PhoneCall(models.Model):
         OPEN = "open", "Open"
         SAVED = "saved", "Saved"
         HANDED_OFF = "handed_off", "Handed off"
+        CLOSED = "closed", "Closed"
 
     organization = models.ForeignKey(
         "Organization",
@@ -48,6 +49,11 @@ class PhoneCall(models.Model):
     summary = models.TextField(blank=True, default="")
     handoff_queue = models.CharField(max_length=32, blank=True, default="")
     transfer_number = models.CharField(max_length=40, blank=True, default="")
+    zoom_log_id = models.CharField(max_length=128, blank=True, default="")
+    zoom_result = models.CharField(max_length=40, blank=True, default="")
+    recording_id = models.CharField(max_length=128, blank=True, default="")
+    duration_seconds = models.PositiveIntegerField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
     intake = models.ForeignKey(
         "ClientIntake",
         on_delete=models.SET_NULL,
