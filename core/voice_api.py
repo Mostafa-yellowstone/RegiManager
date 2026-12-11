@@ -182,14 +182,23 @@ def retell_webhook(request):
     if denied is not None and not _query_key_ok(request):
         return denied
     body = _body(request)
-    event = str(body.get("event") or "")
-    if event not in {"call_ended", "call_analyzed"}:
+    event = str(body.get("event") or body.get("event_type") or "").strip().lower()
+    if event in {"call_started", "call_start"}:
         return JsonResponse({"ok": True, "ignored": True})
     call = body.get("call") if isinstance(body.get("call"), dict) else {}
+    if not call and body.get("call_id"):
+        call = body
+    status = str(call.get("call_status") or call.get("status") or "").strip().lower()
+    ended = event in {"call_ended", "call_analyzed"} or status in {"ended", "analyzed", "completed"} or bool(
+        call.get("disconnection_reason")
+    )
+    if not ended:
+        return JsonResponse({"ok": True, "ignored": True})
+    number = str(call.get("from_number") or call.get("from") or call.get("caller_number") or "")
     try:
         payload = finish_call(
-            str(call.get("call_id") or ""),
-            str(call.get("from_number") or ""),
+            str(call.get("call_id") or call.get("id") or ""),
+            number,
             str(call.get("transcript") or ""),
             call.get("transcript_object") if isinstance(call.get("transcript_object"), list) else None,
         )

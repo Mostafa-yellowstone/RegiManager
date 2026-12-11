@@ -7,6 +7,8 @@ import json
 from .voice_desk import (
     VoiceDeskError,
     account_lookup,
+    add_vehicle,
+    client_file,
     confirm_license,
     handoff_call,
     match_payload,
@@ -18,10 +20,11 @@ from .voice_models import PhoneCall
 INSTRUCTIONS = (
     "You are the receptionist for Xpress Business Group. Speak the caller's language. "
     "Say once, at the start, that the call may be recorded. "
-    "Your first tool call is start_call. Finish the name before you ask about the service. "
-    "If match is one, greet them by first name and ask if that is who is calling. "
-    "If match is many, ask for the last name. Do not guess. "
-    "If match is none, ask for their first and last name and wait. "
+    "Your first tool call is start_call. Do what the ask field says before anything else. "
+    "If match is none, ask for the first and last name and wait. Then call save_call with first_name and last_name. "
+    "If match is one, ask if that is who is calling. After they say yes, call client_file. "
+    "Read the vehicles and the driver license from client_file and ask them to confirm. "
+    "If they want another vehicle, call add_vehicle with the VIN, year, make, model, and plate. "
     "Then ask which service they need. "
     "Plates, registration, title, duplicate title, new plates, duplicate plates, surrender plates, "
     "and plate transfer go to Xpress Plates and Registration at 800 Yonkers Ave, Yonkers, NY. "
@@ -68,6 +71,16 @@ def agent_brief() -> dict:
                 "parameters": {"call_id": "number from start_call"},
             },
             {
+                "name": "client_file",
+                "description": "After the caller confirms their name, read the vehicles and driver license on the file.",
+                "parameters": {"call_id": "number from start_call"},
+            },
+            {
+                "name": "add_vehicle",
+                "description": "Add a vehicle to the confirmed client's file. Needs a VIN. Does not finish a registration.",
+                "parameters": {"call_id": "number from start_call", "vin": "string", "year": "string", "make": "string", "model": "string", "plate_number": "string"},
+            },
+            {
                 "name": "confirm_license",
                 "description": "Check a spoken driver license against the file. Never call it fake.",
                 "parameters": {"call_id": "number from start_call", "driver_license": "string"},
@@ -102,6 +115,10 @@ def dispatch_tool(name: str, arguments: dict, platform_call_id: str = "") -> dic
         )
     if tool == "account_lookup":
         return account_lookup(call)
+    if tool == "client_file":
+        return client_file(call)
+    if tool == "add_vehicle":
+        return add_vehicle(call, fields_from_tool_args(args))
     if tool == "confirm_license":
         return confirm_license(call, str(args.get("driver_license") or args.get("license_number") or ""))
     if tool == "handoff_call":

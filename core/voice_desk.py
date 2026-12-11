@@ -22,6 +22,7 @@ from .models import (
     Notification,
     Organization,
     OrganizationMembership,
+    Vehicle,
 )
 from .owner_notifications import _owner_manager_memberships
 from .push_notifications import send_push
@@ -142,6 +143,7 @@ def phone_digits(value: str) -> str:
 
 
 def voice_organization() -> Organization:
+    """The office this call belongs to. Never refuse a call only because several offices exist."""
     raw = str(getattr(settings, "VOICE_ORGANIZATION_ID", "") or "").strip()
     if raw:
         try:
@@ -152,10 +154,16 @@ def voice_organization() -> Organization:
         if org is None:
             raise VoiceDeskError("VOICE_ORGANIZATION_ID does not match an office.")
         return org
-    rows = list(Organization.objects.order_by("id")[:2])
-    if len(rows) == 1:
-        return rows[0]
-    raise VoiceDeskError("Set VOICE_ORGANIZATION_ID. More than one office is on this server.")
+    from django.db.models import Count
+
+    rows = Organization.objects.filter(is_active=True).annotate(client_count=Count("clients"))
+    xpress = rows.filter(name__icontains="xpress").order_by("-client_count", "id").first()
+    if xpress is not None:
+        return xpress
+    org = rows.order_by("-client_count", "id").first() or Organization.objects.order_by("id").first()
+    if org is None:
+        raise VoiceDeskError("No office is on this server.")
+    return org
 
 
 def start_call(caller_number: str, zoom_call_id: str = "") -> tuple[PhoneCall, bool]:
@@ -222,7 +230,7 @@ def save_call(call: PhoneCall, intent: str, summary: str, fields: dict) -> dict:
         call.outcome = PhoneCall.Outcome.SAVED
     call.save(update_fields=["collected", "intent", "summary", "outcome", "updated_at"])
 
-    profile = _ensure_profile(call, force=True)
+    profile = _ensure_profile(call, force=False)
     note_id = _upsert_note(call)
     intake_id = _maybe_intake(call)
     _notify_inquiry(call, created=profile == "created")
@@ -320,24 +328,32 @@ def match_payload(call: PhoneCall) -> dict:
             "detail": "Need a 10-digit caller number before looking up the office file.",
         }
     rows = clients_for_digits(call.organization, digits)
-    if call.client_id and len(rows) == 1:
-        client = rows[0]
-    elif len(rows) == 1:
-        client = rows[0]
-    else:
-        client = None
-    if len(rows) == 1:
+    real = [row for row in rows if (row.first_name or "").strip().lower() != "caller"]
+    if len(real) == 1:
+        client = real[0]
         kind = "one"
-    elif len(rows) > 1:
+    elif len(real) > 1:
+        client = None
         kind = "many"
     else:
+        client = None
         kind = "none"
+    if kind == "one":
+        ask = (
+            f"Ask if you are speaking with {client.first_name} {client.last_name}. "
+            "After they say yes, call client_file and read their vehicles and driver license."
+        )
+    elif kind == "many":
+        ask = "Ask for the last name. Do not guess which file is theirs."
+    else:
+        ask = "Ask for their first and last name and wait. Do not open a profile until you have both."
     return {
         "call_id": call.id,
         "caller_digits": digits,
         "match": kind,
         "client": _public_client(client) if kind == "one" else None,
-        "candidates": [_public_client(row) for row in rows[:5]] if kind == "many" else [],
+        "candidates": [_public_client(row) for row in real[:5]] if kind == "many" else [],
+        "ask": ask,
     }
 
 
@@ -926,9 +942,109 @@ def _office_card(call: PhoneCall) -> dict:
     }
 
 
+def client_file(call: PhoneCall) -> dict:
+    """The cars and driver license on the confirmed client's file."""
+    _ensure_profile(call, force=False)
+    call.refresh_from_db()
+    if call.client_id is None or (call.client.first_name or "").strip().lower() == "caller":
+        return {
+            "client_id": call.client_id,
+            "driver_license": "",
+            "vehicles": [],
+            "say": "Ask for their first and last name before you read a file.",
+        }
+    client = call.client
+    vehicles = [
+        {
+            "id": row.id,
+            "year": row.year,
+            "make": row.make,
+            "model": row.model,
+            "plate_number": row.plate_number,
+            "vin": row.vin,
+        }
+        for row in client.vehicles.all().order_by("id")
+    ]
+    cars = []
+    for row in vehicles:
+        cars.append(
+            " ".join(
+                part
+                for part in (str(row["year"] or ""), row["make"], row["model"], row["plate_number"])
+                if part
+            )
+        )
+    car_say = "The file has these vehicles: " + "; ".join(cars) + "." if cars else "The file has no vehicles yet."
+    license_number = (client.driver_license or "").strip()
+    license_say = (
+        f"The driver license on the file is {license_number}."
+        if license_number
+        else "There is no driver license on the file yet."
+    )
+    return {
+        "client_id": client.id,
+        "first_name": client.first_name,
+        "last_name": client.last_name,
+        "driver_license": license_number,
+        "vehicles": vehicles,
+        "say": f"{car_say} {license_say} Ask them to confirm.",
+    }
+
+
+def add_vehicle(call: PhoneCall, fields: dict) -> dict:
+    """Put a vehicle on the client file. Staff still process the registration or the endorsement."""
+    if not isinstance(fields, dict):
+        fields = {}
+    cleaned = _clean_fields(fields)
+    merged = dict(call.collected or {})
+    merged.update(cleaned)
+    merged["office"] = "plates"
+    merged["service"] = "add_vehicle"
+    call.collected = merged
+    if call.intent == PhoneCall.Intent.UNKNOWN:
+        call.intent = PhoneCall.Intent.REGISTRATION
+    call.save(update_fields=["collected", "intent", "updated_at"])
+    _ensure_profile(call, force=False)
+    call.refresh_from_db()
+    if call.client_id is None or (call.client.first_name or "").strip().lower() == "caller":
+        return {"added": False, "say": "Ask for their first and last name before adding a vehicle."}
+    vin = (cleaned.get("vin") or "").strip().upper()
+    if len(vin) < 5:
+        return {"added": False, "say": "Ask for the VIN before adding the vehicle."}
+    existing = call.client.vehicles.filter(vin__iexact=vin).first()
+    if existing is not None:
+        return {
+            "added": False,
+            "vehicle_id": existing.id,
+            "say": "That vehicle is already on the file.",
+        }
+    vehicle = Vehicle.objects.create(
+        client=call.client,
+        vin=vin[:50],
+        is_legacy_vin=len(vin) != 17,
+        year=cleaned.get("year"),
+        make=(cleaned.get("make") or "")[:100],
+        model=(cleaned.get("model") or "")[:100],
+        plate_number=(cleaned.get("plate_number") or "")[:50],
+        color=(cleaned.get("color") or "")[:50],
+    )
+    label = " ".join(part for part in (str(vehicle.year or ""), vehicle.make, vehicle.model) if part) or vin
+    ClientNote.objects.create(
+        client=call.client,
+        created_by=None,
+        content=f"Phone call #{call.id} added vehicle {label}, VIN {vin}. Staff still process it.",
+    )
+    _notify_inquiry(call, created=False)
+    return {
+        "added": True,
+        "vehicle_id": vehicle.id,
+        "say": f"I added {label} to the file. The office still has to process it. I did not give a price.",
+    }
+
+
 def account_lookup(call: PhoneCall) -> dict:
     """Read the payment already posted on the file. This is not a quote."""
-    _ensure_profile(call, force=True)
+    _ensure_profile(call, force=False)
     call.refresh_from_db()
     payload = {
         "call_id": call.id,
@@ -964,7 +1080,7 @@ def account_lookup(call: PhoneCall) -> dict:
 
 def confirm_license(call: PhoneCall, spoken: str) -> dict:
     """Compare a spoken license with the file. Never call a license fake."""
-    _ensure_profile(call, force=True)
+    _ensure_profile(call, force=False)
     call.refresh_from_db()
     given = _license_key(spoken)
     if len(given) < 5:

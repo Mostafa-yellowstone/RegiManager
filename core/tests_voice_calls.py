@@ -17,6 +17,7 @@ from core.models import (
     Organization,
     OrganizationMembership,
     ServiceRecord,
+    Vehicle,
 )
 from core.voice_models import PhoneCall
 
@@ -437,6 +438,44 @@ class VoiceCallApiTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ["owner@xpress.test"])
         self.assertIn("Omar Said", mail.outbox[0].body)
+
+    def test_a_call_still_lands_when_several_offices_exist(self):
+        xpress = Organization.objects.create(name="Xpress Business Group", city="Yonkers", state="NY")
+        started = self._post(reverse("voice-call-start"), {"caller_number": "9175550122"})
+        self.assertEqual(started.status_code, 201)
+        call = PhoneCall.objects.get(pk=started.json()["call_id"])
+        self.assertEqual(call.organization_id, xpress.id)
+
+    def test_unknown_number_without_a_name_does_not_open_a_caller_profile(self):
+        call_id = self._post(reverse("voice-call-start"), {"caller_number": "9175550133"}).json()["call_id"]
+        saved = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {"intent": "registration", "fields": {"vin": "1HGCM82633A004352"}},
+        )
+        self.assertEqual(saved.status_code, 200)
+        self.assertIsNone(saved.json()["client_id"])
+        self.assertFalse(Client.objects.filter(first_name="Caller").exists())
+
+    def test_known_client_file_lists_cars_and_license_and_can_add_one(self):
+        self.client_row.driver_license = "D1234567"
+        self.client_row.save(update_fields=["driver_license"])
+        Vehicle.objects.create(client=self.client_row, vin="1HGCM82633A004352", year=2018, make="Honda", model="Civic", plate_number="ABC1234")
+        call_id = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()["call_id"]
+        opened = self._post(reverse("voice-tool"), {"name": "client_file", "arguments": {"call_id": call_id}})
+        body = opened.json()
+        self.assertEqual(body["driver_license"], "D1234567")
+        self.assertEqual(body["vehicles"][0]["make"], "Honda")
+        self.assertIn("ABC1234", body["say"])
+        added = self._post(
+            reverse("voice-tool"),
+            {
+                "name": "add_vehicle",
+                "arguments": {"call_id": call_id, "vin": "2HGCM82633A004353", "year": "2020", "make": "Toyota", "model": "Camry"},
+            },
+        )
+        self.assertTrue(added.json()["added"])
+        self.assertTrue(self.client_row.vehicles.filter(vin="2HGCM82633A004353").exists())
+        self.assertEqual(ServiceRecord.objects.count(), 0)
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, VOICE_AGENT_API_KEY="")
