@@ -143,7 +143,7 @@ def save_call(call: PhoneCall, intent: str, summary: str, fields: dict) -> dict:
         call.outcome = PhoneCall.Outcome.SAVED
     call.save(update_fields=["collected", "intent", "summary", "outcome", "updated_at"])
 
-    profile = _ensure_profile(call)
+    profile = _ensure_profile(call, force=True)
     note_id = _upsert_note(call)
     intake_id = _maybe_intake(call)
     _notify_inquiry(call, created=profile == "created")
@@ -186,14 +186,14 @@ def handoff_call(call: PhoneCall, reason: str = "") -> dict:
     if reason and not call.summary:
         call.summary = str(reason).strip()[:4000]
     call.save(update_fields=["task", "handoff_queue", "transfer_number", "outcome", "summary", "updated_at"])
-    created = _ensure_profile(call) == "created"
+    created = _ensure_profile(call, force=True) == "created"
     if call.client_id:
         _notify_inquiry(call, created=created)
     return _handoff_payload(call)
 
 
 def finish_call(platform_call_id: str, caller_number: str, transcript: str = "", turns: list | None = None) -> dict:
-    """Open the client profile when the live call ends, using the spoken name if the tool never stored it."""
+    """When the agent is done, the caller has a client profile."""
     org = voice_organization()
     token = (platform_call_id or "").strip()[:128]
     call = PhoneCall.objects.filter(organization=org, zoom_call_id=token).first() if token else None
@@ -204,14 +204,19 @@ def finish_call(platform_call_id: str, caller_number: str, transcript: str = "",
         first, last = name_from_speech(transcript, turns)
     intent = call.intent if call.intent != PhoneCall.Intent.UNKNOWN else intent_from_speech(transcript, turns)
     if not intent or intent == PhoneCall.Intent.UNKNOWN:
-        intent = PhoneCall.Intent.OTHER if first and last else ""
-    if not intent or not (first and last or call.client_id):
-        return {"call_id": call.id, "client_id": call.client_id, "profile_created": False}
+        intent = PhoneCall.Intent.OTHER
     fields = {}
     if first and last:
         fields["first_name"] = first
         fields["last_name"] = last
-    return save_call(call, intent, call.summary or "Caller finished the phone call.", fields)
+    payload = save_call(call, intent, call.summary or "Caller finished the phone call.", fields)
+    call.refresh_from_db()
+    if call.client_id is None:
+        created = _ensure_profile(call, force=True) == "created"
+        _notify_inquiry(call, created=created)
+        payload["client_id"] = call.client_id
+        payload["profile_created"] = created
+    return payload
 
 
 def match_payload(call: PhoneCall) -> dict:
@@ -276,8 +281,8 @@ def _same_name(client: Client, first: str, last: str) -> bool:
     ).strip().lower() == last.strip().lower()
 
 
-def _ensure_profile(call: PhoneCall) -> str:
-    """Attach the caller to a client. Create one when the phone and name are not already on file."""
+def _ensure_profile(call: PhoneCall, force: bool = False) -> str:
+    """Attach the caller to a client. A finished call always gets a profile."""
     data = call.collected or {}
     first = (data.get("first_name") or "").strip()
     last = (data.get("last_name") or "").strip()
@@ -288,12 +293,31 @@ def _ensure_profile(call: PhoneCall) -> str:
             return _link_client(call, named[0], "existing")
         if len(named) > 1:
             return ""
+        if len(rows) == 1 and _is_phone_placeholder(rows[0], call):
+            return _rename_placeholder(call, rows[0], first, last)
         return _create_client(call, first, last)
     if len(rows) == 1:
         return _link_client(call, rows[0], "existing")
     if call.client_id:
         return "existing"
+    if force:
+        phone = (call.caller_digits or call.caller_number or "Unknown")[:100]
+        return _create_client(call, "Caller", phone)
     return ""
+
+
+def _is_phone_placeholder(client: Client, call: PhoneCall) -> bool:
+    if (client.first_name or "").strip().lower() != "caller":
+        return False
+    last = (client.last_name or "").strip()
+    return last in {(call.caller_digits or ""), (call.caller_number or "")[:100]}
+
+
+def _rename_placeholder(call: PhoneCall, client: Client, first: str, last: str) -> str:
+    client.first_name = first[:100]
+    client.last_name = last[:100]
+    client.save(update_fields=["first_name", "last_name"])
+    return _link_client(call, client, "existing")
 
 
 def _link_client(call: PhoneCall, client: Client, status: str) -> str:

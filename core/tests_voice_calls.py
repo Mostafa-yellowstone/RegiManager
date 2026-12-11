@@ -332,7 +332,7 @@ class VoiceCallApiTests(TestCase):
         self.assertEqual(Notification.objects.get(user=self.owner, client=profile).title, "DMV service")
         self.assertEqual(ServiceRecord.objects.count(), 0)
 
-    def test_finished_call_without_a_name_does_not_invent_a_profile(self):
+    def test_finished_call_without_a_name_still_opens_a_profile(self):
         ended = self.client.post(
             reverse("voice-retell") + f"?key={KEY}",
             data=json.dumps(
@@ -348,8 +348,11 @@ class VoiceCallApiTests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(ended.status_code, 200)
-        self.assertFalse(ended.json()["profile_created"])
-        self.assertFalse(Client.objects.filter(phone_number__contains="0177").exists())
+        self.assertTrue(ended.json()["profile_created"])
+        profile = Client.objects.get(last_name="9175550177")
+        self.assertEqual(profile.first_name, "Caller")
+        self.assertEqual(Notification.objects.get(user=self.owner, client=profile).title, "DMV service")
+        self.assertEqual(ServiceRecord.objects.count(), 0)
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, VOICE_AGENT_API_KEY="")
