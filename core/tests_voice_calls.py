@@ -7,7 +7,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from core.agent_portal_models import AgentTask
-from core.models import Client, ClientIntake, ClientNote, Organization, OrganizationMembership, ServiceRecord
+from core.models import Client, ClientIntake, ClientNote, Notification, Organization, OrganizationMembership, ServiceRecord
 from core.voice_models import PhoneCall
 
 User = get_user_model()
@@ -135,16 +135,25 @@ class VoiceCallApiTests(TestCase):
         self.assertNotIn("ssn", call.collected)
         self.assertEqual(ClientIntake.objects.count(), 0)
         self.assertEqual(ServiceRecord.objects.count(), 0)
+        note_row = Notification.objects.get(user=self.owner, event_type="phone_inquiry")
+        self.assertEqual(note_row.title, "DMV service")
+        self.assertIn("requesting", note_row.message)
+        self.assertEqual(note_row.client_id, self.client_row.id)
 
-    def test_unknown_caller_becomes_pending_intake_only_with_a_vin(self):
+    def test_unknown_caller_becomes_a_profile_and_a_dmv_notification(self):
         call_id = self._post(reverse("voice-call-start"), {"caller_number": "9175550100"}).json()["call_id"]
         early = self._post(
             reverse("voice-call-save", args=[call_id]),
             {"intent": "plate_transfer", "fields": {"first_name": "Lina", "last_name": "Costa"}},
         )
+        self.assertTrue(early.json()["profile_created"])
         self.assertIsNone(early.json()["intake_id"])
-        self.assertIn("vin", early.json()["missing"])
-        self.assertIn("plate_to_transfer", early.json()["missing"])
+        profile = Client.objects.get(last_name="Costa")
+        self.assertEqual(profile.first_name, "Lina")
+        self.assertEqual(profile.phone_number, "9175550100")
+        alert = Notification.objects.get(user=self.owner, client=profile)
+        self.assertEqual(alert.title, "DMV service")
+        self.assertIn("new caller", alert.message)
         done = self._post(
             reverse("voice-call-save", args=[call_id]),
             {
@@ -153,20 +162,32 @@ class VoiceCallApiTests(TestCase):
             },
         )
         self.assertEqual(done.status_code, 200)
-        intake = ClientIntake.objects.get(pk=done.json()["intake_id"])
-        self.assertEqual(intake.status, ClientIntake.Status.PENDING)
-        self.assertEqual(intake.first_name, "Lina")
-        self.assertEqual(intake.vin, "1HGCM82633A004352")
-        self.assertEqual(intake.plate_to_transfer, "OLD123")
-        self.assertEqual(intake.ssn_last_4, "")
-        self.assertEqual(Client.objects.filter(last_name="Costa").count(), 0)
+        self.assertFalse(done.json()["profile_created"])
+        self.assertEqual(done.json()["client_id"], profile.id)
+        self.assertEqual(Client.objects.filter(last_name="Costa").count(), 1)
+        self.assertEqual(Notification.objects.filter(user=self.owner, client=profile).count(), 1)
         self.assertEqual(ServiceRecord.objects.count(), 0)
+
+    def test_same_phone_different_name_opens_a_new_profile_and_notifies(self):
+        call_id = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()["call_id"]
+        saved = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {"intent": "insurance", "fields": {"first_name": "Nora", "last_name": "Ali"}},
+        )
+        self.assertEqual(saved.status_code, 200)
+        self.assertTrue(saved.json()["profile_created"])
+        profile = Client.objects.get(last_name="Ali")
+        self.assertNotEqual(profile.id, self.client_row.id)
+        alert = Notification.objects.get(user=self.owner, client=profile)
+        self.assertEqual(alert.title, "Insurance service")
+        self.assertIn("new caller", alert.message)
         again = self._post(
             reverse("voice-call-save", args=[call_id]),
-            {"intent": "plate_transfer", "fields": {"make": "Honda"}},
+            {"intent": "insurance", "fields": {"make": "Toyota"}},
         )
-        self.assertEqual(again.json()["intake_id"], intake.id)
-        self.assertEqual(ClientIntake.objects.count(), 1)
+        self.assertEqual(Notification.objects.filter(user=self.owner, client=profile).count(), 1)
+        self.assertFalse(again.json()["profile_created"])
+        self.assertEqual(ServiceRecord.objects.count(), 0)
 
     def test_handoff_assigns_the_desk_and_does_not_open_a_service(self):
         reg_id = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()["call_id"]

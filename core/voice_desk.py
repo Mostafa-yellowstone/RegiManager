@@ -1,7 +1,7 @@
 """Lookup, intake draft, and staff handoff for one phone call.
 
-The voice agent never creates a finished service or a bound policy.
-A known client keeps the file they already have. A new caller stays a pending intake.
+The voice agent matches a caller by phone and name. A new caller becomes a client profile.
+The inquiry shows up as a notification. It never opens a finished service or binds a policy.
 """
 
 from __future__ import annotations
@@ -9,10 +9,13 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from django.conf import settings
+from django.urls import reverse
 from django.utils import timezone
 
 from .agent_portal_models import AgentTask
-from .models import Client, ClientIntake, ClientNote, Organization, OrganizationMembership
+from .models import Client, ClientIntake, ClientNote, Notification, Organization, OrganizationMembership
+from .owner_notifications import _owner_manager_memberships
+from .push_notifications import send_push
 from .voice_models import PhoneCall
 
 class VoiceDeskError(Exception):
@@ -140,12 +143,15 @@ def save_call(call: PhoneCall, intent: str, summary: str, fields: dict) -> dict:
         call.outcome = PhoneCall.Outcome.SAVED
     call.save(update_fields=["collected", "intent", "summary", "outcome", "updated_at"])
 
+    profile = _ensure_profile(call)
     note_id = _upsert_note(call)
     intake_id = _maybe_intake(call)
+    _notify_inquiry(call, created=profile == "created")
     return {
         "call_id": call.id,
         "intent": call.intent,
         "client_id": call.client_id,
+        "profile_created": profile == "created",
         "intake_id": intake_id,
         "note_id": note_id,
         "missing": missing_fields(call),
@@ -237,6 +243,120 @@ def missing_fields(call: PhoneCall) -> list[str]:
         if not has_vehicle:
             missing.append("vehicle")
     return missing
+
+
+def _same_name(client: Client, first: str, last: str) -> bool:
+    return (client.first_name or "").strip().lower() == first.strip().lower() and (
+        client.last_name or ""
+    ).strip().lower() == last.strip().lower()
+
+
+def _ensure_profile(call: PhoneCall) -> str:
+    """Attach the caller to a client. Create one when the phone and name are not already on file."""
+    data = call.collected or {}
+    first = (data.get("first_name") or "").strip()
+    last = (data.get("last_name") or "").strip()
+    rows = clients_for_digits(call.organization, call.caller_digits) if len(call.caller_digits) == 10 else []
+    if first and last:
+        named = [row for row in rows if _same_name(row, first, last)]
+        if len(named) == 1:
+            return _link_client(call, named[0], "existing")
+        if len(named) > 1:
+            return ""
+        return _create_client(call, first, last)
+    if len(rows) == 1:
+        return _link_client(call, rows[0], "existing")
+    if call.client_id:
+        return "existing"
+    return ""
+
+
+def _link_client(call: PhoneCall, client: Client, status: str) -> str:
+    if call.client_id != client.id:
+        call.client = client
+        call.save(update_fields=["client", "updated_at"])
+    return status
+
+
+def _create_client(call: PhoneCall, first: str, last: str) -> str:
+    data = call.collected or {}
+    phone = (call.caller_number or call.caller_digits or "")[:20]
+    client = Client.objects.create(
+        organization=call.organization,
+        first_name=first[:100],
+        last_name=last[:100],
+        middle_name=(data.get("middle_name") or "")[:100],
+        phone_number=phone,
+        email=data.get("email") or None,
+        source="other",
+        driver_license=(data.get("driver_license") or "")[:50],
+        dob=_date_or_none(data.get("dob")),
+        building_no=(data.get("building_no") or "")[:20],
+        street_address=(data.get("street_address") or "")[:200],
+        apartment=(data.get("apartment") or "")[:50],
+        city=(data.get("city") or "")[:100],
+        state=((data.get("state") or "NY")[:2] or "NY"),
+        zip_code=(data.get("zip_code") or "")[:10],
+    )
+    call.client = client
+    call.save(update_fields=["client", "updated_at"])
+    return "created"
+
+
+def _notify_inquiry(call: PhoneCall, created: bool) -> None:
+    if call.client_id is None:
+        return
+    kind, title = _inquiry_label(call.intent)
+    stamp = f"{call.client_id}:{kind}"
+    if (call.collected or {}).get("notified_inquiry") == stamp:
+        return
+    person = f"{call.client.first_name} {call.client.last_name}".strip()
+    service = call.get_intent_display()
+    if created:
+        message = f"{person} is a new caller and needs a {title.lower()}: {service}."
+    else:
+        message = f"{person} is requesting a {title.lower()}: {service}."
+    recipients = list(_owner_manager_memberships(call.organization))
+    assignee = _assignee(call)
+    seen = {membership.user_id for membership in recipients}
+    if assignee is not None and assignee.user_id not in seen:
+        recipients.append(assignee)
+    if not recipients:
+        recipients = list(
+            OrganizationMembership.objects.filter(organization=call.organization, is_active=True).select_related("user")
+        )
+    url = reverse("client-detail", args=[call.client_id])
+    for membership in recipients:
+        Notification.objects.create(
+            user=membership.user,
+            organization=call.organization,
+            client=call.client,
+            event_type="phone_inquiry",
+            level=Notification.Level.INFO,
+            title=title,
+            message=message,
+            action_url=url,
+            data={"call_id": call.id, "kind": kind, "intent": call.intent},
+        )
+    send_push(
+        [membership.user_id for membership in recipients],
+        organization_id=call.organization_id,
+        title=title,
+        body=message,
+        data={"type": "phone_inquiry", "client_id": call.client_id, "call_id": call.id},
+    )
+    collected = dict(call.collected or {})
+    collected["notified_inquiry"] = stamp
+    call.collected = collected
+    call.save(update_fields=["collected", "updated_at"])
+
+
+def _inquiry_label(intent: str) -> tuple[str, str]:
+    if intent == PhoneCall.Intent.INSURANCE:
+        return "insurance", "Insurance service"
+    if intent in {PhoneCall.Intent.REGISTRATION, PhoneCall.Intent.PLATE_TRANSFER}:
+        return "dmv", "DMV service"
+    return "inquiry", "Service inquiry"
 
 
 def _attach_match(call: PhoneCall, digits: str) -> None:
