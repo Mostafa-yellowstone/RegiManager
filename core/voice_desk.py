@@ -456,15 +456,9 @@ def _notify_inquiry(call: PhoneCall, created: bool) -> None:
         message = f"{person} is a new caller and needs {label}. Process this for {office_name}."
     else:
         message = f"{person} is requesting {label}. Process this for {office_name}."
-    recipients = list(_owner_manager_memberships(call.organization))
-    assignee = _assignee(call)
-    seen = {membership.user_id for membership in recipients}
-    if assignee is not None and assignee.user_id not in seen:
-        recipients.append(assignee)
-    if not recipients:
-        recipients = list(
-            OrganizationMembership.objects.filter(organization=call.organization, is_active=True).select_related("user")
-        )
+    recipients = list(
+        OrganizationMembership.objects.filter(organization=call.organization, is_active=True).select_related("user")
+    )
     url = reverse("client-detail", args=[call.client_id])
     for membership in recipients:
         Notification.objects.create(
@@ -485,10 +479,26 @@ def _notify_inquiry(call: PhoneCall, created: bool) -> None:
         body=message,
         data={"type": "phone_inquiry", "client_id": call.client_id, "call_id": call.id},
     )
+    _email_inquiry(recipients, title, message, url)
     collected = dict(call.collected or {})
     collected["notified_inquiry"] = stamp
     call.collected = collected
     call.save(update_fields=["collected", "updated_at"])
+
+
+def _email_inquiry(recipients, title: str, message: str, path: str) -> None:
+    from django.core.mail import EmailMessage
+
+    addresses = []
+    for membership in recipients:
+        email = (getattr(membership.user, "email", "") or "").strip()
+        if email and email not in addresses:
+            addresses.append(email)
+    if not addresses:
+        return
+    base = str(getattr(settings, "SEO_SITE_URL", "https://www.regimanager.com")).rstrip("/")
+    link = path if str(path).startswith("http") else f"{base}{path}"
+    EmailMessage(subject=f"Regi: {title}", body=f"{message}\n\n{link}", to=addresses).send(fail_silently=True)
 
 
 def _inquiry_label(call: PhoneCall) -> tuple[str, str]:

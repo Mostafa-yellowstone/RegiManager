@@ -3,6 +3,7 @@
 import json
 
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -423,6 +424,19 @@ class VoiceCallApiTests(TestCase):
         self.assertEqual(handed.json()["queue"], "hamza")
         self.assertEqual(handed.json()["transfer_to"], "Xpress Insurance Solutions")
         self.assertEqual(handed.json()["transfer_number"], "+17185550101")
+
+    def test_inquiry_email_goes_to_the_office(self):
+        self.owner.email = "owner@xpress.test"
+        self.owner.save(update_fields=["email"])
+        call_id = self._post(reverse("voice-call-start"), {"caller_number": "9175550166"}).json()["call_id"]
+        saved = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {"intent": "registration", "fields": {"first_name": "Omar", "last_name": "Said"}},
+        )
+        self.assertTrue(saved.json()["profile_created"])
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["owner@xpress.test"])
+        self.assertIn("Omar Said", mail.outbox[0].body)
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, VOICE_AGENT_API_KEY="")
