@@ -13,7 +13,16 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .agent_portal_models import AgentTask
-from .models import Client, ClientIntake, ClientNote, Notification, Organization, OrganizationMembership
+from .models import (
+    Client,
+    ClientIntake,
+    ClientNote,
+    DailyPaymentTransaction,
+    InsurancePolicyDriver,
+    Notification,
+    Organization,
+    OrganizationMembership,
+)
 from .owner_notifications import _owner_manager_memberships
 from .push_notifications import send_push
 from .voice_models import PhoneCall
@@ -24,7 +33,6 @@ class VoiceDeskError(Exception):
         self.status = status
 
 
-_INTENTS = {choice.value for choice in PhoneCall.Intent}
 _DROPPED = {"ssn", "social_security", "social", "card_number", "cvv", "payment", "password"}
 _TEXT_FIELDS = {
     "first_name": 100,
@@ -54,6 +62,74 @@ _QUEUE_FOR = {
     PhoneCall.Intent.PLATE_TRANSFER: "dmv",
     PhoneCall.Intent.INSURANCE: "insurance",
 }
+_SERVICES = {
+    "registration": ("plates", PhoneCall.Intent.REGISTRATION, "registration"),
+    "new_registration": ("plates", PhoneCall.Intent.REGISTRATION, "new_registration"),
+    "title": ("plates", PhoneCall.Intent.REGISTRATION, "title"),
+    "duplicate_title": ("plates", PhoneCall.Intent.REGISTRATION, "duplicate_title"),
+    "new_plates": ("plates", PhoneCall.Intent.REGISTRATION, "new_plates"),
+    "duplicate_plates": ("plates", PhoneCall.Intent.REGISTRATION, "duplicate_plates"),
+    "surrender_plates": ("plates", PhoneCall.Intent.REGISTRATION, "surrender_plates"),
+    "plates": ("plates", PhoneCall.Intent.REGISTRATION, "plates"),
+    "plate_transfer": ("plates", PhoneCall.Intent.PLATE_TRANSFER, "plate_transfer"),
+    "transfer_plates": ("plates", PhoneCall.Intent.PLATE_TRANSFER, "plate_transfer"),
+    "insurance": ("insurance", PhoneCall.Intent.INSURANCE, "insurance"),
+    "quote": ("insurance", PhoneCall.Intent.INSURANCE, "quote"),
+    "insurance_quote": ("insurance", PhoneCall.Intent.INSURANCE, "quote"),
+    "auto": ("insurance", PhoneCall.Intent.INSURANCE, "auto"),
+    "motorcycle": ("insurance", PhoneCall.Intent.INSURANCE, "motorcycle"),
+    "commercial_auto": ("insurance", PhoneCall.Intent.INSURANCE, "commercial_auto"),
+    "general_liability": ("insurance", PhoneCall.Intent.INSURANCE, "general_liability"),
+    "business": ("insurance", PhoneCall.Intent.INSURANCE, "business"),
+    "business_insurance": ("insurance", PhoneCall.Intent.INSURANCE, "business"),
+    "life": ("declined", PhoneCall.Intent.OTHER, "life"),
+    "life_insurance": ("declined", PhoneCall.Intent.OTHER, "life"),
+    "billing": ("hamza", PhoneCall.Intent.OTHER, "payment_due"),
+    "payment": ("hamza", PhoneCall.Intent.OTHER, "payment_due"),
+    "payment_due": ("hamza", PhoneCall.Intent.OTHER, "payment_due"),
+    "monthly_payment": ("hamza", PhoneCall.Intent.OTHER, "monthly_payment"),
+    "endorsement": ("hamza", PhoneCall.Intent.OTHER, "endorsement"),
+    "add_vehicle": ("hamza", PhoneCall.Intent.OTHER, "add_vehicle"),
+    "add_driver": ("hamza", PhoneCall.Intent.OTHER, "add_driver"),
+    "remove_driver": ("hamza", PhoneCall.Intent.OTHER, "remove_driver"),
+    "remove_vehicle": ("hamza", PhoneCall.Intent.OTHER, "remove_vehicle"),
+    "replace_vehicle": ("hamza", PhoneCall.Intent.OTHER, "replace_vehicle"),
+    "address_change": ("hamza", PhoneCall.Intent.OTHER, "address_change"),
+    "coverage_change": ("hamza", PhoneCall.Intent.OTHER, "coverage_change"),
+    "other": ("owner", PhoneCall.Intent.OTHER, "other"),
+}
+_SERVICE_LABELS = {
+    "registration": "a new registration",
+    "new_registration": "a new registration",
+    "title": "a title",
+    "duplicate_title": "a duplicate title",
+    "new_plates": "new plates",
+    "duplicate_plates": "duplicate plates",
+    "surrender_plates": "surrendered plates",
+    "plates": "plates",
+    "plate_transfer": "a plate transfer",
+    "insurance": "insurance",
+    "quote": "an insurance quote",
+    "auto": "auto insurance",
+    "motorcycle": "motorcycle insurance",
+    "commercial_auto": "commercial auto insurance",
+    "general_liability": "general liability insurance",
+    "business": "business insurance",
+    "life": "life insurance",
+    "payment_due": "the payment due",
+    "monthly_payment": "the monthly payment",
+    "endorsement": "an endorsement",
+    "add_vehicle": "an endorsement to add a vehicle",
+    "add_driver": "an endorsement to add a driver",
+    "remove_driver": "an endorsement to remove a driver",
+    "remove_vehicle": "an endorsement to remove a vehicle",
+    "replace_vehicle": "an endorsement to replace a vehicle",
+    "address_change": "an endorsement to change the address",
+    "coverage_change": "an endorsement to change the coverage",
+    "other": "help",
+}
+_PLATES_ADDRESS = "800 Yonkers Ave, Yonkers, NY"
+_INSURANCE_ADDRESS = "787 Yonkers Ave, Yonkers, NY"
 
 
 def phone_digits(value: str) -> str:
@@ -127,18 +203,21 @@ def clients_for_digits(organization, digits: str) -> list[Client]:
 
 
 def save_call(call: PhoneCall, intent: str, summary: str, fields: dict) -> dict:
-    intent = (intent or "").strip().lower()
-    if intent not in _INTENTS or intent == PhoneCall.Intent.UNKNOWN:
-        raise VoiceDeskError("intent must be registration, plate_transfer, insurance, or other.")
+    office, stored_intent, service = classify_service(intent)
     if not isinstance(fields, dict):
         raise VoiceDeskError("fields must be an object.")
     cleaned = _clean_fields(fields)
     merged = dict(call.collected or {})
     merged.update(cleaned)
+    merged["office"] = office
+    merged["service"] = service
     call.collected = merged
-    call.intent = intent
+    call.intent = stored_intent
     if summary:
         call.summary = str(summary).strip()[:4000]
+    if office == "declined":
+        if not call.summary:
+            call.summary = "Asked about life insurance. Xpress Insurance Solutions does not write life insurance."
     if call.outcome != PhoneCall.Outcome.HANDED_OFF:
         call.outcome = PhoneCall.Outcome.SAVED
     call.save(update_fields=["collected", "intent", "summary", "outcome", "updated_at"])
@@ -147,16 +226,26 @@ def save_call(call: PhoneCall, intent: str, summary: str, fields: dict) -> dict:
     note_id = _upsert_note(call)
     intake_id = _maybe_intake(call)
     _notify_inquiry(call, created=profile == "created")
-    return {
+    payload = {
         "call_id": call.id,
         "intent": call.intent,
+        "service": service,
         "client_id": call.client_id,
         "profile_created": profile == "created",
         "intake_id": intake_id,
         "note_id": note_id,
         "missing": missing_fields(call),
         "service_record_created": False,
+        "office": _office_card(call),
+        "prices": "Do not give a price, a fee, a premium, a quote, or an estimate.",
     }
+    if office == "declined":
+        payload["accepted"] = False
+        payload["say"] = (
+            "Xpress Insurance Solutions does not write life insurance. "
+            "I can help with auto, motorcycle, commercial auto, general liability, or business insurance."
+        )
+    return payload
 
 
 def handoff_call(call: PhoneCall, reason: str = "") -> dict:
@@ -168,7 +257,7 @@ def handoff_call(call: PhoneCall, reason: str = "") -> dict:
     if assignee is None:
         raise VoiceDeskError("No staff member is available to take this call.", status=409)
 
-    queue = _QUEUE_FOR.get(call.intent, "owner")
+    queue = _queue_for_call(call)
     number = _queue_number(queue)
     title = _task_title(call)
     description = _task_body(call, reason)
@@ -355,16 +444,18 @@ def _create_client(call: PhoneCall, first: str, last: str) -> str:
 def _notify_inquiry(call: PhoneCall, created: bool) -> None:
     if call.client_id is None:
         return
-    kind, title = _inquiry_label(call.intent)
-    stamp = f"{call.client_id}:{kind}"
+    kind, title = _inquiry_label(call)
+    stamp = f"{call.client_id}:{kind}:{(call.collected or {}).get('service') or ''}"
     if (call.collected or {}).get("notified_inquiry") == stamp:
         return
     person = f"{call.client.first_name} {call.client.last_name}".strip()
-    service = call.get_intent_display()
+    service = (call.collected or {}).get("service") or call.intent
+    label = _SERVICE_LABELS.get(service, service.replace("_", " "))
+    office_name = _office_card(call)["name"]
     if created:
-        message = f"{person} is a new caller and needs a {title.lower()}: {service}."
+        message = f"{person} is a new caller and needs {label}. Process this for {office_name}."
     else:
-        message = f"{person} is requesting a {title.lower()}: {service}."
+        message = f"{person} is requesting {label}. Process this for {office_name}."
     recipients = list(_owner_manager_memberships(call.organization))
     assignee = _assignee(call)
     seen = {membership.user_id for membership in recipients}
@@ -385,7 +476,7 @@ def _notify_inquiry(call: PhoneCall, created: bool) -> None:
             title=title,
             message=message,
             action_url=url,
-            data={"call_id": call.id, "kind": kind, "intent": call.intent},
+            data={"call_id": call.id, "kind": kind, "intent": call.intent, "service": service, "office": (call.collected or {}).get("office") or ""},
         )
     send_push(
         [membership.user_id for membership in recipients],
@@ -400,12 +491,21 @@ def _notify_inquiry(call: PhoneCall, created: bool) -> None:
     call.save(update_fields=["collected", "updated_at"])
 
 
-def _inquiry_label(intent: str) -> tuple[str, str]:
-    if intent == PhoneCall.Intent.INSURANCE:
-        return "insurance", "Insurance service"
-    if intent in {PhoneCall.Intent.REGISTRATION, PhoneCall.Intent.PLATE_TRANSFER}:
-        return "dmv", "DMV service"
-    return "inquiry", "Service inquiry"
+def _inquiry_label(call: PhoneCall) -> tuple[str, str]:
+    office = (call.collected or {}).get("office") or ""
+    if office == "plates":
+        return "dmv", "Xpress Plates"
+    if office == "insurance":
+        return "insurance", "Xpress Insurance"
+    if office == "hamza":
+        return "hamza", "Xpress Insurance"
+    if office == "declined":
+        return "life", "Life insurance"
+    if call.intent == PhoneCall.Intent.INSURANCE:
+        return "insurance", "Xpress Insurance"
+    if call.intent in {PhoneCall.Intent.REGISTRATION, PhoneCall.Intent.PLATE_TRANSFER}:
+        return "dmv", "Xpress Plates"
+    return "inquiry", "Xpress Business Group"
 
 
 def _stored_name(call: PhoneCall) -> tuple[str, str]:
@@ -463,12 +563,32 @@ def intent_from_speech(transcript: str = "", turns: list | None = None) -> str:
         if role != "user":
             continue
         low = text.lower()
-        if "plate transfer" in low or ("transfer" in low and "plate" in low):
-            found = PhoneCall.Intent.PLATE_TRANSFER
-        elif "insurance" in low:
-            found = PhoneCall.Intent.INSURANCE
-        elif any(word in low for word in ("registration", "register", "title", "dmv")):
-            found = PhoneCall.Intent.REGISTRATION
+        if "life insurance" in low or "life policy" in low:
+            found = "life_insurance"
+        elif any(phrase in low for phrase in ("payment due", "monthly payment", "how much do i owe", "balance due")):
+            found = "payment_due"
+        elif "add a driver" in low or "add driver" in low:
+            found = "add_driver"
+        elif "add a vehicle" in low or "add vehicle" in low:
+            found = "add_vehicle"
+        elif "endorsement" in low:
+            found = "endorsement"
+        elif "plate transfer" in low or ("transfer" in low and "plate" in low):
+            found = "plate_transfer"
+        elif "surrender" in low:
+            found = "surrender_plates"
+        elif "duplicate title" in low:
+            found = "duplicate_title"
+        elif "duplicate plate" in low:
+            found = "duplicate_plates"
+        elif "new plate" in low:
+            found = "new_plates"
+        elif "title" in low:
+            found = "title"
+        elif "insurance" in low or "quote" in low:
+            found = "insurance"
+        elif any(word in low for word in ("registration", "register", "dmv")):
+            found = "registration"
     return found
 
 
@@ -655,15 +775,27 @@ def _date_or_none(value):
 
 def _assignee(call: PhoneCall):
     qs = OrganizationMembership.objects.filter(organization=call.organization, is_active=True).select_related("user")
-    if call.intent == PhoneCall.Intent.INSURANCE:
+    office = (call.collected or {}).get("office") or ""
+    if office in {"insurance", "hamza"} or call.intent == PhoneCall.Intent.INSURANCE:
         agent = qs.filter(can_deal_with_insurance=True).order_by("id").first()
         if agent is not None:
             return agent
-    if call.intent in {PhoneCall.Intent.REGISTRATION, PhoneCall.Intent.PLATE_TRANSFER}:
+    if office == "plates" or call.intent in {PhoneCall.Intent.REGISTRATION, PhoneCall.Intent.PLATE_TRANSFER}:
         agent = qs.filter(role=OrganizationMembership.Role.AGENT, can_use_psb_portal=True).order_by("id").first()
         if agent is not None:
             return agent
     return qs.filter(role=OrganizationMembership.Role.OWNER).order_by("id").first() or qs.order_by("id").first()
+
+
+def _queue_for_call(call: PhoneCall) -> str:
+    office = (call.collected or {}).get("office") or ""
+    if office == "plates":
+        return "dmv"
+    if office == "hamza":
+        return "hamza"
+    if office == "insurance":
+        return "insurance"
+    return _QUEUE_FOR.get(call.intent, "owner")
 
 
 def _queue_number(queue: str) -> str:
@@ -671,8 +803,12 @@ def _queue_number(queue: str) -> str:
         "dmv": "VOICE_QUEUE_DMV",
         "insurance": "VOICE_QUEUE_INSURANCE",
         "owner": "VOICE_QUEUE_OWNER",
+        "hamza": "VOICE_QUEUE_HAMZA",
     }[queue]
-    return str(getattr(settings, setting, "") or "").strip()[:40]
+    number = str(getattr(settings, setting, "") or "").strip()[:40]
+    if queue == "hamza" and not number:
+        number = str(getattr(settings, "VOICE_QUEUE_INSURANCE", "") or "").strip()[:40]
+    return number
 
 
 def _person_name(membership) -> str:
@@ -697,7 +833,13 @@ def _task_body(call: PhoneCall, reason: str) -> str:
         f"Phone call #{call.id}.",
         f"Caller: {call.caller_number or call.caller_digits or 'unknown'}.",
         f"Intent: {call.get_intent_display()}.",
+        f"Service: {(data.get('service') or call.intent).replace('_', ' ')}.",
     ]
+    card = _office_card(call)
+    lines.append(f"Office: {card['name']}.")
+    lines.append(f"Address: {card['address']}.")
+    if card.get("intake_url"):
+        lines.append(f"Intake: {card['intake_url']}")
     if call.summary:
         lines.append(f"Summary: {call.summary}")
     if reason:
@@ -733,4 +875,151 @@ def _handoff_payload(call: PhoneCall) -> dict:
         "assignee": _person_name(assignee),
         "missing": missing_fields(call),
         "service_record_created": False,
+        "office": _office_card(call),
+        "transfer_to": _office_card(call)["name"],
     }
+
+
+def classify_service(raw: str) -> tuple[str, str, str]:
+    key = (raw or "").strip().lower().replace("-", " ").replace(" ", "_")
+    found = _SERVICES.get(key)
+    if found is None:
+        raise VoiceDeskError(
+            "intent must be a plates service, an insurance service other than life, a payment, an endorsement, or other."
+        )
+    return found
+
+
+def _office_card(call: PhoneCall) -> dict:
+    office = (call.collected or {}).get("office") or ""
+    base = str(getattr(settings, "SEO_SITE_URL", "https://www.regimanager.com")).rstrip("/")
+    token = call.organization.portal_token or ""
+    insurance = office in {"insurance", "hamza", "declined"}
+    if insurance:
+        path = f"/insurance-intake/{token}/" if token else "/insurance-intake/"
+        name = "Xpress Insurance Solutions"
+        address = _INSURANCE_ADDRESS
+    elif office == "owner":
+        path = f"/intake/{token}/" if token else "/intake/"
+        name = "Xpress Business Group"
+        address = _PLATES_ADDRESS
+    else:
+        path = f"/intake/{token}/" if token else "/intake/"
+        name = "Xpress Plates and Registration"
+        address = _PLATES_ADDRESS
+    return {
+        "company": "Xpress Business Group",
+        "name": name,
+        "address": address,
+        "intake_url": f"{base}{path}",
+        "agent": "",
+    }
+
+
+def account_lookup(call: PhoneCall) -> dict:
+    """Read the payment already posted on the file. This is not a quote."""
+    _ensure_profile(call, force=True)
+    call.refresh_from_db()
+    payload = {
+        "call_id": call.id,
+        "client_id": call.client_id,
+        "company": "Xpress Business Group",
+        "office": _office_card(call),
+        "amount_on_file": None,
+        "payment_due": None,
+        "say": "Nothing is posted on the file yet. A staff member will confirm it. Do not estimate.",
+    }
+    if call.client_id is None:
+        return payload
+    payment = (
+        DailyPaymentTransaction.objects.filter(organization=call.organization, client_id=call.client_id)
+        .order_by("-transaction_date", "-id")
+        .first()
+    )
+    if payment is not None:
+        if payment.next_payment_due:
+            payload["payment_due"] = payment.next_payment_due.isoformat()
+        if payment.next_payment_amount is not None:
+            payload["amount_on_file"] = f"{payment.next_payment_amount:.2f}"
+    due = payload["payment_due"]
+    amount = payload["amount_on_file"]
+    if amount and due:
+        payload["say"] = f"The file shows {amount} due on {due}. This amount is already posted. It is not a new quote."
+    elif due:
+        payload["say"] = f"The file shows a payment due on {due}. A staff member will confirm the amount. Do not estimate."
+    elif amount:
+        payload["say"] = f"The file shows {amount} already posted. A staff member will confirm the due date. It is not a new quote."
+    return payload
+
+
+def confirm_license(call: PhoneCall, spoken: str) -> dict:
+    """Compare a spoken license with the file. Never call a license fake."""
+    _ensure_profile(call, force=True)
+    call.refresh_from_db()
+    given = _license_key(spoken)
+    if len(given) < 5:
+        return {"match": "incomplete", "say": "Ask for the full driver license number again."}
+    stored = _licenses_on_file(call)
+    if not stored:
+        _flag_license(call, "The driver license is not on the file yet. Confirm it before processing.")
+        return {
+            "match": "not_on_file",
+            "say": "That license is not on the file yet. A staff member will confirm it.",
+        }
+    if given in stored:
+        return {"match": "matches", "say": "That driver license matches the file."}
+    _flag_license(call, "The driver license the caller read does not match the file. Confirm it before processing.")
+    return {
+        "match": "does_not_match",
+        "say": "That driver license does not match the file. A staff member will confirm it.",
+    }
+
+
+def _license_key(value: str) -> str:
+    return "".join(ch for ch in (value or "").upper() if ch.isalnum())
+
+
+def _licenses_on_file(call: PhoneCall) -> set[str]:
+    if call.client_id is None:
+        return set()
+    found = set()
+    if call.client.driver_license:
+        key = _license_key(call.client.driver_license)
+        if key:
+            found.add(key)
+    for row in InsurancePolicyDriver.objects.filter(policy__client_id=call.client_id).only("license_number"):
+        key = _license_key(row.license_number)
+        if key:
+            found.add(key)
+    return found
+
+
+def _flag_license(call: PhoneCall, message: str) -> None:
+    if call.client_id is None:
+        return
+    stamp = f"license:{call.client_id}"
+    collected = dict(call.collected or {})
+    if collected.get("notified_license") == stamp:
+        return
+    url = reverse("client-detail", args=[call.client_id])
+    recipients = list(_owner_manager_memberships(call.organization))
+    assignee = _assignee(call)
+    seen = {membership.user_id for membership in recipients}
+    if assignee is not None and assignee.user_id not in seen:
+        recipients.append(assignee)
+    for membership in recipients:
+        Notification.objects.create(
+            user=membership.user,
+            organization=call.organization,
+            client=call.client,
+            event_type="phone_inquiry",
+            level=Notification.Level.INFO,
+            title="Confirm driver license",
+            message=message,
+            action_url=url,
+            data={"call_id": call.id, "kind": "license"},
+        )
+    ClientNote.objects.create(client=call.client, created_by=None, content=message)
+    collected["notified_license"] = stamp
+    call.collected = collected
+    call.save(update_fields=["collected", "updated_at"])

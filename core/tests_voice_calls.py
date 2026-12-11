@@ -7,7 +7,16 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from core.agent_portal_models import AgentTask
-from core.models import Client, ClientIntake, ClientNote, Notification, Organization, OrganizationMembership, ServiceRecord
+from core.models import (
+    Client,
+    ClientIntake,
+    ClientNote,
+    DailyPaymentTransaction,
+    Notification,
+    Organization,
+    OrganizationMembership,
+    ServiceRecord,
+)
 from core.voice_models import PhoneCall
 
 User = get_user_model()
@@ -136,7 +145,7 @@ class VoiceCallApiTests(TestCase):
         self.assertEqual(ClientIntake.objects.count(), 0)
         self.assertEqual(ServiceRecord.objects.count(), 0)
         note_row = Notification.objects.get(user=self.owner, event_type="phone_inquiry")
-        self.assertEqual(note_row.title, "DMV service")
+        self.assertEqual(note_row.title, "Xpress Plates")
         self.assertIn("requesting", note_row.message)
         self.assertEqual(note_row.client_id, self.client_row.id)
 
@@ -152,7 +161,7 @@ class VoiceCallApiTests(TestCase):
         self.assertEqual(profile.first_name, "Lina")
         self.assertEqual(profile.phone_number, "9175550100")
         alert = Notification.objects.get(user=self.owner, client=profile)
-        self.assertEqual(alert.title, "DMV service")
+        self.assertEqual(alert.title, "Xpress Plates")
         self.assertIn("new caller", alert.message)
         done = self._post(
             reverse("voice-call-save", args=[call_id]),
@@ -179,7 +188,7 @@ class VoiceCallApiTests(TestCase):
         profile = Client.objects.get(last_name="Ali")
         self.assertNotEqual(profile.id, self.client_row.id)
         alert = Notification.objects.get(user=self.owner, client=profile)
-        self.assertEqual(alert.title, "Insurance service")
+        self.assertEqual(alert.title, "Xpress Insurance")
         self.assertIn("new caller", alert.message)
         again = self._post(
             reverse("voice-call-save", args=[call_id]),
@@ -305,7 +314,7 @@ class VoiceCallApiTests(TestCase):
         self.assertTrue(saved.json()["profile_created"])
         profile = Client.objects.get(last_name="Costa")
         self.assertEqual(profile.first_name, "Lina")
-        self.assertEqual(Notification.objects.get(user=self.owner, client=profile).title, "DMV service")
+        self.assertEqual(Notification.objects.get(user=self.owner, client=profile).title, "Xpress Plates")
 
     def test_finished_call_opens_a_profile_from_the_transcript(self):
         ended = self.client.post(
@@ -329,7 +338,7 @@ class VoiceCallApiTests(TestCase):
         self.assertEqual(ended.status_code, 200)
         profile = Client.objects.get(last_name="Farouk")
         self.assertEqual(profile.first_name, "Mina")
-        self.assertEqual(Notification.objects.get(user=self.owner, client=profile).title, "DMV service")
+        self.assertEqual(Notification.objects.get(user=self.owner, client=profile).title, "Xpress Plates")
         self.assertEqual(ServiceRecord.objects.count(), 0)
 
     def test_finished_call_without_a_name_still_opens_a_profile(self):
@@ -351,8 +360,69 @@ class VoiceCallApiTests(TestCase):
         self.assertTrue(ended.json()["profile_created"])
         profile = Client.objects.get(last_name="9175550177")
         self.assertEqual(profile.first_name, "Caller")
-        self.assertEqual(Notification.objects.get(user=self.owner, client=profile).title, "DMV service")
+        self.assertEqual(Notification.objects.get(user=self.owner, client=profile).title, "Xpress Plates")
         self.assertEqual(ServiceRecord.objects.count(), 0)
+
+    def test_life_insurance_is_refused_and_plates_go_to_the_plates_office(self):
+        call_id = self._post(reverse("voice-call-start"), {"caller_number": "9175550144"}).json()["call_id"]
+        life = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {"intent": "life_insurance", "fields": {"first_name": "Nora", "last_name": "Life"}},
+        )
+        self.assertEqual(life.status_code, 200)
+        self.assertFalse(life.json()["accepted"])
+        self.assertIn("does not write life insurance", life.json()["say"])
+        self.assertNotIn("$", life.json()["say"])
+        plates = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {"intent": "duplicate_title", "fields": {"first_name": "Nora", "last_name": "Life"}},
+        )
+        card = plates.json()["office"]
+        self.assertEqual(card["name"], "Xpress Plates and Registration")
+        self.assertIn("800 Yonkers Ave", card["address"])
+        self.assertIn("/intake/", card["intake_url"])
+        note = Notification.objects.get(user=self.owner, client_id=plates.json()["client_id"], title="Xpress Plates")
+        self.assertIn("duplicate title", note.message)
+
+    def test_hamza_reads_the_posted_payment_and_checks_the_license(self):
+        self.client_row.driver_license = "123456789"
+        self.client_row.save(update_fields=["driver_license"])
+        DailyPaymentTransaction.objects.create(
+            organization=self.org,
+            client=self.client_row,
+            transaction_date="2026-12-01",
+            amount="120.00",
+            payment_type=DailyPaymentTransaction.PaymentType.MONTHLY_PAYMENT,
+            payment_method=DailyPaymentTransaction.PaymentMethod.CASH,
+            next_payment_due="2026-12-20",
+            next_payment_amount="95.50",
+        )
+        call_id = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()["call_id"]
+        self._post(reverse("voice-call-save", args=[call_id]), {"intent": "payment_due", "fields": {}})
+        looked = self._post(reverse("voice-tool"), {"name": "account_lookup", "arguments": {"call_id": call_id}})
+        self.assertEqual(looked.status_code, 200)
+        self.assertEqual(looked.json()["amount_on_file"], "95.50")
+        self.assertEqual(looked.json()["payment_due"], "2026-12-20")
+        self.assertIn("not a new quote", looked.json()["say"])
+        self.assertEqual(looked.json()["office"]["address"], "787 Yonkers Ave, Yonkers, NY")
+        matched = self._post(
+            reverse("voice-tool"),
+            {"name": "confirm_license", "arguments": {"call_id": call_id, "driver_license": "123 456 789"}},
+        )
+        self.assertEqual(matched.json()["match"], "matches")
+        missed = self._post(
+            reverse("voice-tool"),
+            {"name": "confirm_license", "arguments": {"call_id": call_id, "driver_license": "999888777"}},
+        )
+        self.assertEqual(missed.json()["match"], "does_not_match")
+        self.assertNotIn("fake", missed.json()["say"])
+        self.assertTrue(
+            Notification.objects.filter(user=self.owner, client=self.client_row, title="Confirm driver license").exists()
+        )
+        handed = self._post(reverse("voice-call-handoff", args=[call_id]), {"reason": "Payment question."})
+        self.assertEqual(handed.json()["queue"], "hamza")
+        self.assertEqual(handed.json()["transfer_to"], "Xpress Insurance Solutions")
+        self.assertEqual(handed.json()["transfer_number"], "+17185550101")
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, VOICE_AGENT_API_KEY="")

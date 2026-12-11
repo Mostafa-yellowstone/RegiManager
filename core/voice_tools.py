@@ -4,24 +4,42 @@ from __future__ import annotations
 
 import json
 
-from .voice_desk import VoiceDeskError, handoff_call, match_payload, save_call, start_call
+from .voice_desk import (
+    VoiceDeskError,
+    account_lookup,
+    confirm_license,
+    handoff_call,
+    match_payload,
+    save_call,
+    start_call,
+)
 from .voice_models import PhoneCall
 
 INSTRUCTIONS = (
-    "You are the office receptionist on a live phone call. Speak the caller's language. "
+    "You are the receptionist for Xpress Business Group. Speak the caller's language. "
     "Say once, at the start, that the call may be recorded. "
-    "Your first tool call is start_call with the caller's number. "
-    "If match is one, greet them by first name and ask if that is who is calling. Do not read any other file data. "
-    "If match is many, ask for the last name. Do not guess which file is theirs. "
-    "If match is none, ask for their first and last name. "
-    "Decide the intent: registration, plate_transfer, insurance, or other. "
-    "Call save_call as you learn fields. Ask only for the names in missing. "
-    "Never ask for a full social security number. "
-    "Do not give a final price, do not say a policy is bound, and do not say a DMV transaction is finished. "
-    "When they ask for a person, or the missing list is empty, call handoff_call. "
-    "If transfer is true, transfer the live call to transfer_number. "
-    "If transfer is false, tell them someone from the office will call them back. "
-    "Then stop."
+    "Your first tool call is start_call. Finish the name before you ask about the service. "
+    "If match is one, greet them by first name and ask if that is who is calling. "
+    "If match is many, ask for the last name. Do not guess. "
+    "If match is none, ask for their first and last name and wait. "
+    "Then ask which service they need. "
+    "Plates, registration, title, duplicate title, new plates, duplicate plates, surrender plates, "
+    "and plate transfer go to Xpress Plates and Registration at 800 Yonkers Ave, Yonkers, NY. "
+    "Insurance quotes and every insurance type except life insurance go to Xpress Insurance Solutions "
+    "at 787 Yonkers Ave, Yonkers, NY. Life insurance is not offered. "
+    "Monthly payment, payment due, and endorsements stay on this same agent. "
+    "Do not transfer to another AI agent. "
+    "Endorsements include adding or removing a vehicle, replacing a vehicle, adding or removing a driver, "
+    "an address change, and a coverage change. "
+    "Call save_call with the service name. "
+    "Call confirm_license when they give a driver license. If it matches, say it matches the file. "
+    "If it does not, say a staff member will confirm it. Never say a license is fake. "
+    "Call account_lookup for a payment that is already on the file. "
+    "Never say a price, a fee, a premium, a quote, or an estimate. "
+    "If they ask what a new registration or a new policy will cost, say a staff member will confirm the total. "
+    "If the call gets difficult, give the intake_url for that office and say the office can also finish it by phone. "
+    "Leave the note and the notification for the office. Do not say a service or a policy is finished. "
+    "Call handoff_call only when they agree to speak with a person at the office."
 )
 
 
@@ -36,13 +54,23 @@ def agent_brief() -> dict:
             },
             {
                 "name": "save_call",
-                "description": "Store the intent and the fields the caller just said. Does not create a finished service.",
+                "description": "Store the service and the fields the caller just said. Adds the client to the CRM. Does not quote a price or finish a service.",
                 "parameters": {
                     "call_id": "number from start_call",
-                    "intent": "registration | plate_transfer | insurance | other",
+                    "intent": "registration, plate_transfer, title, duplicate_title, new_plates, duplicate_plates, surrender_plates, insurance, quote, payment_due, monthly_payment, endorsement, add_vehicle, add_driver, or other",
                     "summary": "string",
                     "fields": "object of name, vin, plate, and similar",
                 },
+            },
+            {
+                "name": "account_lookup",
+                "description": "Read the payment already posted on the client file. Not a quote.",
+                "parameters": {"call_id": "number from start_call"},
+            },
+            {
+                "name": "confirm_license",
+                "description": "Check a spoken driver license against the file. Never call it fake.",
+                "parameters": {"call_id": "number from start_call", "driver_license": "string"},
             },
             {
                 "name": "handoff_call",
@@ -72,10 +100,15 @@ def dispatch_tool(name: str, arguments: dict, platform_call_id: str = "") -> dic
             str(args.get("summary") or ""),
             fields_from_tool_args(args),
         )
+    if tool == "account_lookup":
+        return account_lookup(call)
+    if tool == "confirm_license":
+        return confirm_license(call, str(args.get("driver_license") or args.get("license_number") or ""))
     if tool == "handoff_call":
         payload = handoff_call(call, str(args.get("reason") or ""))
         if payload.get("transfer"):
-            payload["say"] = f"Transfer the live call to {payload['transfer_number']} now."
+            who = payload.get("transfer_to") or "the office"
+            payload["say"] = f"Transfer the live call to {who} at {payload['transfer_number']} now."
         else:
             payload["say"] = "Tell the caller someone from the office will call them back. Do not transfer."
         return payload
