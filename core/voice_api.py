@@ -10,7 +10,16 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from .voice_desk import VoiceDeskError, handoff_call, lookup_call, match_payload, save_call, start_call, voice_organization
+from .voice_desk import (
+    VoiceDeskError,
+    finish_call,
+    handoff_call,
+    lookup_call,
+    match_payload,
+    save_call,
+    start_call,
+    voice_organization,
+)
 from .voice_models import PhoneCall
 from .voice_tools import agent_brief, arguments_of, dispatch_tool, tool_calls_from
 
@@ -163,3 +172,35 @@ def tool_call(request):
     if len(results) == 1 and not body.get("message"):
         return JsonResponse(results[0]["result"])
     return JsonResponse({"results": results})
+
+
+@csrf_exempt
+@require_POST
+def retell_webhook(request):
+    """Retell posts this when the call ends. The name in the transcript opens the client profile."""
+    denied = _guard(request)
+    if denied is not None and not _query_key_ok(request):
+        return denied
+    body = _body(request)
+    event = str(body.get("event") or "")
+    if event not in {"call_ended", "call_analyzed"}:
+        return JsonResponse({"ok": True, "ignored": True})
+    call = body.get("call") if isinstance(body.get("call"), dict) else {}
+    try:
+        payload = finish_call(
+            str(call.get("call_id") or ""),
+            str(call.get("from_number") or ""),
+            str(call.get("transcript") or ""),
+            call.get("transcript_object") if isinstance(call.get("transcript_object"), list) else None,
+        )
+    except VoiceDeskError as exc:
+        return JsonResponse({"error": str(exc)}, status=exc.status)
+    return JsonResponse(payload)
+
+
+def _query_key_ok(request) -> bool:
+    expected = str(getattr(settings, "VOICE_AGENT_API_KEY", "") or "").strip()
+    given = str(request.GET.get("key") or "").strip()
+    if not expected or not given or len(given) != len(expected):
+        return False
+    return hmac.compare_digest(given.encode(), expected.encode())

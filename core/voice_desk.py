@@ -186,7 +186,32 @@ def handoff_call(call: PhoneCall, reason: str = "") -> dict:
     if reason and not call.summary:
         call.summary = str(reason).strip()[:4000]
     call.save(update_fields=["task", "handoff_queue", "transfer_number", "outcome", "summary", "updated_at"])
+    created = _ensure_profile(call) == "created"
+    if call.client_id:
+        _notify_inquiry(call, created=created)
     return _handoff_payload(call)
+
+
+def finish_call(platform_call_id: str, caller_number: str, transcript: str = "", turns: list | None = None) -> dict:
+    """Open the client profile when the live call ends, using the spoken name if the tool never stored it."""
+    org = voice_organization()
+    token = (platform_call_id or "").strip()[:128]
+    call = PhoneCall.objects.filter(organization=org, zoom_call_id=token).first() if token else None
+    if call is None:
+        call, _created = start_call(caller_number, token)
+    first, last = _stored_name(call)
+    if not (first and last):
+        first, last = name_from_speech(transcript, turns)
+    intent = call.intent if call.intent != PhoneCall.Intent.UNKNOWN else intent_from_speech(transcript, turns)
+    if not intent or intent == PhoneCall.Intent.UNKNOWN:
+        intent = PhoneCall.Intent.OTHER if first and last else ""
+    if not intent or not (first and last or call.client_id):
+        return {"call_id": call.id, "client_id": call.client_id, "profile_created": False}
+    fields = {}
+    if first and last:
+        fields["first_name"] = first
+        fields["last_name"] = last
+    return save_call(call, intent, call.summary or "Caller finished the phone call.", fields)
 
 
 def match_payload(call: PhoneCall) -> dict:
@@ -357,6 +382,114 @@ def _inquiry_label(intent: str) -> tuple[str, str]:
     if intent in {PhoneCall.Intent.REGISTRATION, PhoneCall.Intent.PLATE_TRANSFER}:
         return "dmv", "DMV service"
     return "inquiry", "Service inquiry"
+
+
+def _stored_name(call: PhoneCall) -> tuple[str, str]:
+    data = call.collected or {}
+    return (data.get("first_name") or "").strip(), (data.get("last_name") or "").strip()
+
+
+_NOT_A_NAME = {
+    "registration",
+    "register",
+    "insurance",
+    "transfer",
+    "plate",
+    "plates",
+    "title",
+    "dmv",
+    "yes",
+    "no",
+    "yeah",
+    "yep",
+    "hello",
+    "hi",
+    "okay",
+    "ok",
+    "honda",
+    "toyota",
+    "ford",
+    "nissan",
+    "please",
+    "thanks",
+    "thank",
+    "you",
+}
+
+
+def name_from_speech(transcript: str = "", turns: list | None = None) -> tuple[str, str]:
+    spoken = _speech_turns(transcript, turns)
+    for index, (role, text) in enumerate(spoken):
+        if role == "agent" and "name" in text.lower() and index + 1 < len(spoken) and spoken[index + 1][0] == "user":
+            found = _spoken_person_name(spoken[index + 1][1])
+            if found[0]:
+                return found
+    for role, text in spoken:
+        if role != "user":
+            continue
+        found = _spoken_person_name(text)
+        if found[0]:
+            return found
+    return "", ""
+
+
+def intent_from_speech(transcript: str = "", turns: list | None = None) -> str:
+    found = ""
+    for role, text in _speech_turns(transcript, turns):
+        if role != "user":
+            continue
+        low = text.lower()
+        if "plate transfer" in low or ("transfer" in low and "plate" in low):
+            found = PhoneCall.Intent.PLATE_TRANSFER
+        elif "insurance" in low:
+            found = PhoneCall.Intent.INSURANCE
+        elif any(word in low for word in ("registration", "register", "title", "dmv")):
+            found = PhoneCall.Intent.REGISTRATION
+    return found
+
+
+def _speech_turns(transcript: str, turns: list | None) -> list[tuple[str, str]]:
+    spoken = []
+    if isinstance(turns, list):
+        for row in turns:
+            if not isinstance(row, dict):
+                continue
+            role = str(row.get("role") or "").strip().lower()
+            content = str(row.get("content") or "").strip()
+            if role in {"agent", "user"} and content:
+                spoken.append((role, content))
+    if spoken:
+        return spoken
+    for line in (transcript or "").splitlines():
+        text = line.strip()
+        lower = text.lower()
+        if lower.startswith("agent:"):
+            spoken.append(("agent", text.split(":", 1)[1].strip()))
+        elif lower.startswith("user:"):
+            spoken.append(("user", text.split(":", 1)[1].strip()))
+    return spoken
+
+
+def _spoken_person_name(text: str) -> tuple[str, str]:
+    raw = text.strip()
+    lower = raw.lower()
+    for marker in ("my name is ", "this is ", "i am ", "i'm "):
+        if marker in lower:
+            raw = raw[lower.index(marker) + len(marker) :]
+            break
+    words = []
+    for piece in raw.replace(",", " ").split():
+        word = "".join(ch for ch in piece if ch.isalpha() or ch in "'-")
+        if len(word) < 2 or word.lower() in _NOT_A_NAME:
+            if words:
+                break
+            continue
+        words.append(word[:100])
+        if len(words) == 3:
+            break
+    if len(words) < 2:
+        return "", ""
+    return words[0], " ".join(words[1:])
 
 
 def _attach_match(call: PhoneCall, digits: str) -> None:

@@ -279,6 +279,78 @@ class VoiceCallApiTests(TestCase):
         self.assertEqual(saved.status_code, 400)
         self.assertEqual(ServiceRecord.objects.count(), 0)
 
+    def test_retell_flat_name_opens_a_profile_without_our_call_id(self):
+        self._post(
+            reverse("voice-tool"),
+            {
+                "name": "start_call",
+                "args": {},
+                "call": {"call_id": "retell-new", "from_number": "+1 (917) 555-0199"},
+            },
+        )
+        saved = self._post(
+            reverse("voice-tool"),
+            {
+                "name": "save_call",
+                "args": {
+                    "intent": "registration",
+                    "first_name": "Lina",
+                    "last_name": "Costa",
+                    "fields": "not-json",
+                },
+                "call": {"call_id": "retell-new", "from_number": "+19175550199"},
+            },
+        )
+        self.assertEqual(saved.status_code, 200)
+        self.assertTrue(saved.json()["profile_created"])
+        profile = Client.objects.get(last_name="Costa")
+        self.assertEqual(profile.first_name, "Lina")
+        self.assertEqual(Notification.objects.get(user=self.owner, client=profile).title, "DMV service")
+
+    def test_finished_call_opens_a_profile_from_the_transcript(self):
+        ended = self.client.post(
+            reverse("voice-retell") + f"?key={KEY}",
+            data=json.dumps(
+                {
+                    "event": "call_ended",
+                    "call": {
+                        "call_id": "retell-end",
+                        "from_number": "+19175550188",
+                        "transcript": (
+                            "Agent: What is your first and last name?\n"
+                            "User: Mina Farouk\n"
+                            "User: I need registration\n"
+                        ),
+                    },
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(ended.status_code, 200)
+        profile = Client.objects.get(last_name="Farouk")
+        self.assertEqual(profile.first_name, "Mina")
+        self.assertEqual(Notification.objects.get(user=self.owner, client=profile).title, "DMV service")
+        self.assertEqual(ServiceRecord.objects.count(), 0)
+
+    def test_finished_call_without_a_name_does_not_invent_a_profile(self):
+        ended = self.client.post(
+            reverse("voice-retell") + f"?key={KEY}",
+            data=json.dumps(
+                {
+                    "event": "call_ended",
+                    "call": {
+                        "call_id": "retell-noname",
+                        "from_number": "+19175550177",
+                        "transcript": "Agent: How can I help?\nUser: registration\nUser: Honda\n",
+                    },
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(ended.status_code, 200)
+        self.assertFalse(ended.json()["profile_created"])
+        self.assertFalse(Client.objects.filter(phone_number__contains="0177").exists())
+
 
 @override_settings(SECURE_SSL_REDIRECT=False, VOICE_AGENT_API_KEY="")
 class VoiceCallLockedTests(TestCase):

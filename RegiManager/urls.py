@@ -791,6 +791,7 @@ urlpatterns = [
     path("api/voice/calls/<int:call_id>/handoff/", voice_api.call_handoff, name="voice-call-handoff"),
     path("api/voice/agent/", voice_api.agent_spec, name="voice-agent-spec"),
     path("api/voice/tool/", voice_api.tool_call, name="voice-tool"),
+    path("api/voice/retell/", voice_api.retell_webhook, name="voice-retell"),
     path("api/zoom/phone/webhook/", zoom_phone_api.zoom_phone_webhook, name="zoom-phone-webhook"),
     path("api/quote-runner/ping/", quote_runner_api.ping, name="quote-runner-ping"),
     path("api/quote-runner/claim/", quote_runner_api.claim, name="quote-runner-claim"),

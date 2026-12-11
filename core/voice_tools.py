@@ -64,13 +64,13 @@ def dispatch_tool(name: str, arguments: dict, platform_call_id: str = "") -> dic
         payload = match_payload(call)
         payload["created"] = created
         return payload
-    call = _call(args.get("call_id"))
+    call = _open_for_tool(args, platform_call_id)
     if tool == "save_call":
         return save_call(
             call,
             str(args.get("intent") or ""),
             str(args.get("summary") or ""),
-            args.get("fields") if isinstance(args.get("fields"), dict) else {},
+            fields_from_tool_args(args),
         )
     if tool == "handoff_call":
         payload = handoff_call(call, str(args.get("reason") or ""))
@@ -117,18 +117,76 @@ def arguments_of(row: dict) -> tuple[str, dict, str]:
     return name, raw, tool_id
 
 
-def _call(call_id) -> PhoneCall:
+def fields_from_tool_args(args: dict) -> dict:
+    """Retell often sends the name beside `fields`, or `fields` as a JSON string."""
+    raw = args.get("fields")
+    if isinstance(raw, str):
+        text = raw.strip()
+        try:
+            parsed = json.loads(text or "{}")
+        except ValueError:
+            parsed = {"name": text} if text else {}
+        raw = parsed if isinstance(parsed, dict) else {}
+    merged = dict(raw) if isinstance(raw, dict) else {}
+    for key, value in args.items():
+        if key in {"call_id", "intent", "summary", "fields", "caller_number", "zoom_call_id"}:
+            continue
+        if value not in (None, "") and key not in merged:
+            merged[key] = value
+    _split_spoken_name(merged)
+    return merged
+
+
+def _split_spoken_name(merged: dict) -> None:
+    if merged.get("first_name") and merged.get("last_name"):
+        return
+    blob = merged.get("full_name") or merged.get("caller_name") or merged.get("name") or ""
+    parts = [part for part in str(blob).replace(",", " ").split() if part]
+    if len(parts) < 2:
+        return
+    merged.setdefault("first_name", parts[0])
+    merged.setdefault("last_name", " ".join(parts[1:]))
+
+
+def _open_for_tool(args: dict, platform_call_id: str) -> PhoneCall:
     try:
-        pk = int(call_id)
-    except (TypeError, ValueError) as exc:
-        raise VoiceDeskError("call_id is required.") from exc
+        return _call(args.get("call_id"), platform_call_id)
+    except VoiceDeskError:
+        number = str(args.get("caller_number") or "")
+        if not platform_call_id and not number:
+            raise
+        call, _created = start_call(number, platform_call_id)
+        return call
+
+
+def _call(call_id, platform_call_id: str = "") -> PhoneCall:
     from .voice_desk import voice_organization
 
-    call = (
-        PhoneCall.objects.filter(pk=pk, organization=voice_organization())
-        .select_related("client", "task__assigned_to__user")
-        .first()
-    )
+    org = voice_organization()
+    call = None
+    try:
+        pk = int(call_id)
+    except (TypeError, ValueError):
+        pk = None
+    if pk is not None:
+        call = (
+            PhoneCall.objects.filter(pk=pk, organization=org)
+            .select_related("client", "task__assigned_to__user")
+            .first()
+        )
+    token = str(call_id or platform_call_id or "").strip()
+    if call is None and token:
+        call = (
+            PhoneCall.objects.filter(organization=org, zoom_call_id=token[:128])
+            .select_related("client", "task__assigned_to__user")
+            .first()
+        )
+    if call is None and platform_call_id and platform_call_id != token:
+        call = (
+            PhoneCall.objects.filter(organization=org, zoom_call_id=platform_call_id[:128])
+            .select_related("client", "task__assigned_to__user")
+            .first()
+        )
     if call is None:
         raise VoiceDeskError("call not found", status=404)
     return call
