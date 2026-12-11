@@ -88,12 +88,17 @@ def tool_calls_from(body: dict) -> tuple[list[dict], str]:
     platform_call = ""
     call = message.get("call") if isinstance(message.get("call"), dict) else body.get("call")
     if isinstance(call, dict):
-        platform_call = str(call.get("id") or "")
+        platform_call = str(call.get("call_id") or call.get("id") or "")
     raw = message.get("toolCallList") or body.get("toolCallList") or body.get("tools")
     if isinstance(raw, list) and raw:
         return [row for row in raw if isinstance(row, dict)], platform_call
     if body.get("name"):
-        return [{"name": body.get("name"), "arguments": body.get("arguments") or body.get("parameters") or {}}], platform_call
+        arguments = body.get("arguments") or body.get("parameters") or body.get("args") or {}
+        if not isinstance(arguments, dict):
+            arguments = {}
+        if not arguments.get("caller_number") and isinstance(call, dict) and call.get("from_number"):
+            arguments = {**arguments, "caller_number": call.get("from_number")}
+        return [{"name": body.get("name"), "arguments": arguments}], platform_call
     return [], platform_call
 
 
@@ -101,7 +106,7 @@ def arguments_of(row: dict) -> tuple[str, dict, str]:
     tool_id = str(row.get("id") or row.get("toolCallId") or "")
     function = row.get("function") if isinstance(row.get("function"), dict) else {}
     name = str(function.get("name") or row.get("name") or "")
-    raw = function.get("arguments", row.get("arguments", row.get("parameters", {})))
+    raw = function.get("arguments", row.get("arguments", row.get("parameters", row.get("args", {}))))
     if isinstance(raw, str):
         try:
             raw = json.loads(raw or "{}")

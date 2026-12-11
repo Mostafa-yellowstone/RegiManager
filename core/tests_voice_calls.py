@@ -236,6 +236,21 @@ class VoiceCallApiTests(TestCase):
         self.assertIn("Transfer the live call", body["say"])
         self.assertEqual(ServiceRecord.objects.count(), 0)
 
+    def test_retell_sends_args_and_the_caller_number_on_the_call(self):
+        started = self._post(
+            reverse("voice-tool"),
+            {
+                "name": "start_call",
+                "args": {},
+                "call": {"call_id": "retell-1", "from_number": "+1 (718) 623-0134"},
+            },
+        )
+        self.assertEqual(started.status_code, 200)
+        body = started.json()
+        self.assertEqual(body["match"], "one")
+        self.assertEqual(body["client"]["first_name"], "Ahmed")
+        self.assertEqual(PhoneCall.objects.get(pk=body["call_id"]).zoom_call_id, "retell-1")
+
     def test_short_number_and_bad_intent(self):
         started = self._post(reverse("voice-call-start"), {"caller_number": "555"}).json()
         self.assertEqual(started["match"], "none")
