@@ -341,6 +341,12 @@ HQ_AI_PROVIDER = os.getenv("HQ_AI_PROVIDER", "ollama").strip().lower()
 HQ_OLLAMA_URL = os.getenv("HQ_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 HQ_OLLAMA_MODEL = os.getenv("HQ_OLLAMA_MODEL", "qwen2.5:7b")
 HQ_OLLAMA_JUDGMENT_MODEL = os.getenv("HQ_OLLAMA_JUDGMENT_MODEL", "").strip()
+# Phone agent. Empty key refuses every /api/voice/ call. Queue numbers are what Zoom transfers to.
+VOICE_AGENT_API_KEY = os.getenv("VOICE_AGENT_API_KEY", "").strip()
+VOICE_ORGANIZATION_ID = os.getenv("VOICE_ORGANIZATION_ID", "").strip()
+VOICE_QUEUE_DMV = os.getenv("VOICE_QUEUE_DMV", "").strip()
+VOICE_QUEUE_INSURANCE = os.getenv("VOICE_QUEUE_INSURANCE", "").strip()
+VOICE_QUEUE_OWNER = os.getenv("VOICE_QUEUE_OWNER", "").strip()
 GEMINI_MODELS = os.getenv("GEMINI_MODELS", "gemini-3.8-flash,gemini-flash-latest")
 GEMINI_GROUNDING = os.getenv("GEMINI_GROUNDING", "False").lower() in {"1", "true", "yes"}
 ASSISTANT_DAILY_LIMIT = int(os.getenv("ASSISTANT_DAILY_LIMIT", "1000"))

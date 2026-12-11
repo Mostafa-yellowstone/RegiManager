@@ -3914,6 +3914,7 @@ from .agent_portal_models import (  # noqa: E402,F401
     AgentAttendanceSession,
     AgentTask,
 )
+from .voice_models import PhoneCall  # noqa: E402,F401
 
 def agency_license_upload_path(instance, filename):
     from django.utils import timezone

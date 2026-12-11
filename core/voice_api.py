@@ -1,0 +1,131 @@
+"""Machine API for the phone agent. Bearer key. It can open a call, look up a number, save what it heard, and hand the caller to a person."""
+
+from __future__ import annotations
+
+import hmac
+import json
+
+from django.conf import settings
+from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+
+from .voice_desk import VoiceDeskError, handoff_call, lookup_call, match_payload, save_call, start_call, voice_organization
+from .voice_models import PhoneCall
+
+
+def _authorized(request) -> tuple[bool, str]:
+    expected = str(getattr(settings, "VOICE_AGENT_API_KEY", "") or "").strip()
+    if not expected:
+        return False, "voice agent key is not configured"
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Bearer "):
+        return False, "unauthorized"
+    given = header[7:].strip().encode()
+    wanted = expected.encode()
+    if len(given) != len(wanted) or not hmac.compare_digest(given, wanted):
+        return False, "unauthorized"
+    return True, ""
+
+
+def _body(request) -> dict:
+    try:
+        data = json.loads(request.body or b"{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _guard(request):
+    ok, detail = _authorized(request)
+    if not ok:
+        return JsonResponse({"error": detail}, status=401)
+    return None
+
+
+def _open_call(call_id: int) -> PhoneCall | None:
+    org = voice_organization()
+    return (
+        PhoneCall.objects.filter(pk=call_id, organization=org)
+        .select_related("client", "task__assigned_to__user")
+        .first()
+    )
+
+
+@csrf_exempt
+@require_POST
+def call_start(request):
+    denied = _guard(request)
+    if denied is not None:
+        return denied
+    body = _body(request)
+    try:
+        call, created = start_call(str(body.get("caller_number") or ""), str(body.get("zoom_call_id") or ""))
+    except VoiceDeskError as exc:
+        return JsonResponse({"error": str(exc)}, status=exc.status)
+    payload = match_payload(call)
+    payload["created"] = created
+    return JsonResponse(payload, status=201 if created else 200)
+
+
+@csrf_exempt
+@require_POST
+def call_lookup(request, call_id: int):
+    denied = _guard(request)
+    if denied is not None:
+        return denied
+    try:
+        call = _open_call(call_id)
+    except VoiceDeskError as exc:
+        return JsonResponse({"error": str(exc)}, status=exc.status)
+    if call is None:
+        return JsonResponse({"error": "call not found"}, status=404)
+    body = _body(request)
+    number = str(body.get("caller_number") or "")
+    call = lookup_call(call, number)
+    return JsonResponse(match_payload(call))
+
+
+@csrf_exempt
+@require_POST
+def call_save(request, call_id: int):
+    denied = _guard(request)
+    if denied is not None:
+        return denied
+    try:
+        call = _open_call(call_id)
+    except VoiceDeskError as exc:
+        return JsonResponse({"error": str(exc)}, status=exc.status)
+    if call is None:
+        return JsonResponse({"error": "call not found"}, status=404)
+    body = _body(request)
+    try:
+        payload = save_call(
+            call,
+            str(body.get("intent") or ""),
+            str(body.get("summary") or ""),
+            body.get("fields") or {},
+        )
+    except VoiceDeskError as exc:
+        return JsonResponse({"error": str(exc)}, status=exc.status)
+    return JsonResponse(payload)
+
+
+@csrf_exempt
+@require_POST
+def call_handoff(request, call_id: int):
+    denied = _guard(request)
+    if denied is not None:
+        return denied
+    try:
+        call = _open_call(call_id)
+    except VoiceDeskError as exc:
+        return JsonResponse({"error": str(exc)}, status=exc.status)
+    if call is None:
+        return JsonResponse({"error": "call not found"}, status=404)
+    body = _body(request)
+    try:
+        payload = handoff_call(call, str(body.get("reason") or ""))
+    except VoiceDeskError as exc:
+        return JsonResponse({"error": str(exc)}, status=exc.status)
+    return JsonResponse(payload)

@@ -18,6 +18,7 @@ from . import (
     staff,
     tlc,
     licenses,
+    voice,
 )
 from .site import patch_admin_site
 
@@ -41,5 +42,6 @@ __all__ = [
     "staff",
     "tlc",
     "licenses",
+    "voice",
     "patch_admin_site",
 ]

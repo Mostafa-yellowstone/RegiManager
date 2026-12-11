@@ -1,0 +1,218 @@
+"""Phone agent API: lookup by number, save a draft, hand the caller to staff."""
+
+import json
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from core.agent_portal_models import AgentTask
+from core.models import Client, ClientIntake, ClientNote, Organization, OrganizationMembership, ServiceRecord
+from core.voice_models import PhoneCall
+
+User = get_user_model()
+
+KEY = "test-voice-key"
+
+
+@override_settings(
+    SECURE_SSL_REDIRECT=False,
+    VOICE_AGENT_API_KEY=KEY,
+    VOICE_ORGANIZATION_ID="",
+    VOICE_QUEUE_DMV="+17185550100",
+    VOICE_QUEUE_INSURANCE="+17185550101",
+    VOICE_QUEUE_OWNER="+17185550102",
+)
+class VoiceCallApiTests(TestCase):
+    def setUp(self):
+        self.org = Organization.objects.create(name="Voice Org", city="Brooklyn", state="NY")
+        self.owner = User.objects.create_user(username="voice_owner", password="pass", first_name="Sam", last_name="Owner")
+        self.dmv = User.objects.create_user(username="voice_dmv", password="pass", first_name="Dina", last_name="Desk")
+        self.ins = User.objects.create_user(username="voice_ins", password="pass", first_name="Ivan", last_name="Quote")
+        OrganizationMembership.objects.create(
+            user=self.owner, organization=self.org, role=OrganizationMembership.Role.OWNER, is_active=True
+        )
+        OrganizationMembership.objects.create(
+            user=self.dmv,
+            organization=self.org,
+            role=OrganizationMembership.Role.AGENT,
+            can_use_psb_portal=True,
+            is_active=True,
+        )
+        OrganizationMembership.objects.create(
+            user=self.ins,
+            organization=self.org,
+            role=OrganizationMembership.Role.AGENT,
+            can_deal_with_insurance=True,
+            can_use_psb_portal=False,
+            is_active=True,
+        )
+        self.client_row = Client.objects.create(
+            organization=self.org,
+            first_name="Ahmed",
+            last_name="Hassan",
+            phone_number="(718) 623-0134",
+        )
+
+    def _post(self, url, payload, key=KEY):
+        return self.client.post(
+            url,
+            data=json.dumps(payload),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {key}",
+        )
+
+    def test_refuses_missing_or_wrong_key(self):
+        url = reverse("voice-call-start")
+        naked = self.client.post(url, data="{}", content_type="application/json")
+        self.assertEqual(naked.status_code, 401)
+        wrong = self._post(url, {"caller_number": "7186230134"}, key="nope")
+        self.assertEqual(wrong.status_code, 401)
+        self.assertEqual(PhoneCall.objects.count(), 0)
+
+    def test_start_matches_formatted_phone_and_replays_zoom_id(self):
+        first = self._post(
+            reverse("voice-call-start"),
+            {"caller_number": "+1 (718) 623-0134", "zoom_call_id": "zoom-1"},
+        )
+        self.assertEqual(first.status_code, 201)
+        body = first.json()
+        self.assertEqual(body["match"], "one")
+        self.assertEqual(body["client"]["first_name"], "Ahmed")
+        self.assertNotIn("phone_number", body["client"])
+        self.assertNotIn("driver_license", body["client"])
+        again = self._post(
+            reverse("voice-call-start"),
+            {"caller_number": "7186230134", "zoom_call_id": "zoom-1"},
+        )
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(again.json()["call_id"], body["call_id"])
+        self.assertEqual(PhoneCall.objects.count(), 1)
+
+    def test_many_matches_do_not_pick_a_client(self):
+        Client.objects.create(
+            organization=self.org,
+            first_name="Other",
+            last_name="Person",
+            phone_number="7186230134",
+        )
+        started = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()
+        self.assertEqual(started["match"], "many")
+        self.assertIsNone(started["client"])
+        self.assertEqual(len(started["candidates"]), 2)
+        self.assertNotIn("phone", json.dumps(started["candidates"]))
+        call = PhoneCall.objects.get(pk=started["call_id"])
+        self.assertIsNone(call.client_id)
+
+    def test_deleted_client_is_not_a_match(self):
+        self.client_row.delete()
+        started = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()
+        self.assertEqual(started["match"], "none")
+
+    def test_save_known_client_writes_a_note_and_leaves_the_file_alone(self):
+        call_id = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()["call_id"]
+        saved = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {
+                "intent": "registration",
+                "summary": "Wants to renew the registration.",
+                "fields": {"vin": "1HGCM82633A004352", "ssn": "123-45-6789", "plate_number": "ABC1234"},
+            },
+        )
+        self.assertEqual(saved.status_code, 200)
+        body = saved.json()
+        self.assertEqual(body["client_id"], self.client_row.id)
+        self.assertIsNone(body["intake_id"])
+        self.assertEqual(body["missing"], [])
+        self.assertFalse(body["service_record_created"])
+        self.client_row.refresh_from_db()
+        self.assertEqual(self.client_row.phone_number, "(718) 623-0134")
+        self.assertEqual(self.client_row.first_name, "Ahmed")
+        note = ClientNote.objects.get(client=self.client_row)
+        self.assertIn("renew", note.content)
+        self.assertNotIn("123-45-6789", note.content)
+        call = PhoneCall.objects.get(pk=call_id)
+        self.assertNotIn("ssn", call.collected)
+        self.assertEqual(ClientIntake.objects.count(), 0)
+        self.assertEqual(ServiceRecord.objects.count(), 0)
+
+    def test_unknown_caller_becomes_pending_intake_only_with_a_vin(self):
+        call_id = self._post(reverse("voice-call-start"), {"caller_number": "9175550100"}).json()["call_id"]
+        early = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {"intent": "plate_transfer", "fields": {"first_name": "Lina", "last_name": "Costa"}},
+        )
+        self.assertIsNone(early.json()["intake_id"])
+        self.assertIn("vin", early.json()["missing"])
+        self.assertIn("plate_to_transfer", early.json()["missing"])
+        done = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {
+                "intent": "plate_transfer",
+                "fields": {"vin": "1hgcm82633a004352", "plate_to_transfer": "OLD123", "ssn_last_4": "99"},
+            },
+        )
+        self.assertEqual(done.status_code, 200)
+        intake = ClientIntake.objects.get(pk=done.json()["intake_id"])
+        self.assertEqual(intake.status, ClientIntake.Status.PENDING)
+        self.assertEqual(intake.first_name, "Lina")
+        self.assertEqual(intake.vin, "1HGCM82633A004352")
+        self.assertEqual(intake.plate_to_transfer, "OLD123")
+        self.assertEqual(intake.ssn_last_4, "")
+        self.assertEqual(Client.objects.filter(last_name="Costa").count(), 0)
+        self.assertEqual(ServiceRecord.objects.count(), 0)
+        again = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {"intent": "plate_transfer", "fields": {"make": "Honda"}},
+        )
+        self.assertEqual(again.json()["intake_id"], intake.id)
+        self.assertEqual(ClientIntake.objects.count(), 1)
+
+    def test_handoff_assigns_the_desk_and_does_not_open_a_service(self):
+        reg_id = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()["call_id"]
+        self._post(
+            reverse("voice-call-save", args=[reg_id]),
+            {"intent": "registration", "summary": "Renewal.", "fields": {"plate_number": "T123"}},
+        )
+        handed = self._post(reverse("voice-call-handoff", args=[reg_id]), {"reason": "Asked for a person."})
+        self.assertEqual(handed.status_code, 200)
+        body = handed.json()
+        self.assertTrue(body["transfer"])
+        self.assertEqual(body["transfer_number"], "+17185550100")
+        self.assertEqual(body["queue"], "dmv")
+        self.assertEqual(body["assignee"], "Dina Desk")
+        self.assertFalse(body["service_record_created"])
+        task = AgentTask.objects.get(pk=body["task_id"])
+        self.assertEqual(task.assigned_to.user, self.dmv)
+        self.assertEqual(task.status, AgentTask.Status.TODO)
+        repeat = self._post(reverse("voice-call-handoff", args=[reg_id]), {})
+        self.assertEqual(repeat.json()["task_id"], task.id)
+        self.assertEqual(AgentTask.objects.count(), 1)
+        self.assertEqual(ServiceRecord.objects.count(), 0)
+
+        ins_id = self._post(reverse("voice-call-start"), {"caller_number": "9175550199"}).json()["call_id"]
+        self._post(
+            reverse("voice-call-save", args=[ins_id]),
+            {"intent": "insurance", "fields": {"first_name": "Nora", "last_name": "Ali", "year": "2018", "make": "Toyota"}},
+        )
+        insurance = self._post(reverse("voice-call-handoff", args=[ins_id]), {}).json()
+        self.assertEqual(insurance["queue"], "insurance")
+        self.assertEqual(insurance["transfer_number"], "+17185550101")
+        self.assertEqual(insurance["assignee"], "Ivan Quote")
+        self.assertEqual(insurance["missing"], [])
+        self.assertEqual(ClientIntake.objects.count(), 0)
+
+    def test_short_number_and_bad_intent(self):
+        started = self._post(reverse("voice-call-start"), {"caller_number": "555"}).json()
+        self.assertEqual(started["match"], "none")
+        saved = self._post(reverse("voice-call-save", args=[started["call_id"]]), {"intent": "bind", "fields": {}})
+        self.assertEqual(saved.status_code, 400)
+        self.assertEqual(ServiceRecord.objects.count(), 0)
+
+
+@override_settings(SECURE_SSL_REDIRECT=False, VOICE_AGENT_API_KEY="")
+class VoiceCallLockedTests(TestCase):
+    def test_empty_key_refuses_the_endpoint(self):
+        response = self.client.post(reverse("voice-call-start"), data="{}", content_type="application/json")
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["error"], "voice agent key is not configured")
