@@ -430,91 +430,96 @@ def create_quote_lead(request):
         messages.error(request, "Client name and phone are required.")
         return _redirect_pipeline(request, org)
 
-    heard_about = _parse_heard_about(request.POST.get("heard_about"))
-    lead = InsuranceQuoteLead.objects.create(
-        organization=org,
-        created_by=request.user,
-        client_name=client_name,
-        phone=phone,
-        email=(request.POST.get("email") or "").strip(),
-        heard_about=heard_about,
-        dealer_name=_parse_dealer_name(request, heard_about),
-        street_address=(request.POST.get("street_address") or "").strip()[:200],
-        apartment=(request.POST.get("apartment") or "").strip()[:50],
-        city=(request.POST.get("city") or "").strip()[:100],
-        state=normalize_state_code(request.POST.get("state") or "NY"),
-        zip_code=(request.POST.get("zip_code") or "").strip()[:10],
-        insurance_type=(request.POST.get("insurance_type") or "").strip(),
-        has_prior=request.POST.get("has_prior") in {"1", "true", "on", "yes"},
-        is_experienced=request.POST.get("is_experienced") in {"1", "true", "on", "yes"},
-        has_accident=request.POST.get("has_accident") in {"1", "true", "on", "yes"},
-        vehicle_ownership=_parse_vehicle_ownership(request.POST.get("vehicle_ownership")),
-        coverage_type=_parse_coverage_type(request.POST.get("coverage_type")),
-        vehicle_make=(request.POST.get("vehicle_make") or "").strip()[:80],
-        vehicle_model=(request.POST.get("vehicle_model") or "").strip()[:80],
-        vehicle_year=_parse_vehicle_year(request.POST.get("vehicle_year")),
-        vin=(request.POST.get("vin") or "").strip().upper()[:32],
-        dl_number=(request.POST.get("dl_number") or "").strip()[:40],
-        date_of_birth=_parse_date_of_birth(request.POST.get("date_of_birth")),
-        gender=_parse_gender(request.POST.get("gender")),
-        effective_date=_parse_date_of_birth(request.POST.get("effective_date")),
-        bodily_injury_limit=_parse_bodily_injury(request.POST.get("bodily_injury_limit")),
-        notes=(request.POST.get("notes") or "").strip(),
-        stage=InsuranceQuoteLead.Stage.ASSIGNED,
-        assignment_mode=InsuranceQuoteLead.AssignmentMode.UNASSIGNED,
-    )
-    company_ids = request.POST.getlist("recommended_companies")
-    if company_ids:
-        companies = InsuranceCompany.objects.filter(
-            organization=org, id__in=company_ids
-        )
-        lead.recommended_companies.set(companies)
+    from django.db import transaction
+    from .quote_automation_policy import stage_auto_quote
 
-    _save_additional_drivers(request, lead)
-    _save_additional_vehicles(request, lead)
-    _save_uploaded_documents(request, lead)
-
-    manual_agent_id = (request.POST.get("assigned_to") or "").strip()
-    if manual_agent_id and can_manage_quote_distribution(
-        request.user, org, membership=membership
-    ):
-        agent = get_object_or_404(
-            OrganizationMembership,
-            id=manual_agent_id,
+    with transaction.atomic():
+        heard_about = _parse_heard_about(request.POST.get("heard_about"))
+        lead = InsuranceQuoteLead.objects.create(
             organization=org,
-            is_active=True,
+            created_by=request.user,
+            client_name=client_name,
+            phone=phone,
+            email=(request.POST.get("email") or "").strip(),
+            heard_about=heard_about,
+            dealer_name=_parse_dealer_name(request, heard_about),
+            street_address=(request.POST.get("street_address") or "").strip()[:200],
+            apartment=(request.POST.get("apartment") or "").strip()[:50],
+            city=(request.POST.get("city") or "").strip()[:100],
+            state=normalize_state_code(request.POST.get("state") or "NY"),
+            zip_code=(request.POST.get("zip_code") or "").strip()[:10],
+            insurance_type=(request.POST.get("insurance_type") or "").strip(),
+            has_prior=request.POST.get("has_prior") in {"1", "true", "on", "yes"},
+            is_experienced=request.POST.get("is_experienced") in {"1", "true", "on", "yes"},
+            has_accident=request.POST.get("has_accident") in {"1", "true", "on", "yes"},
+            vehicle_ownership=_parse_vehicle_ownership(request.POST.get("vehicle_ownership")),
+            coverage_type=_parse_coverage_type(request.POST.get("coverage_type")),
+            vehicle_make=(request.POST.get("vehicle_make") or "").strip()[:80],
+            vehicle_model=(request.POST.get("vehicle_model") or "").strip()[:80],
+            vehicle_year=_parse_vehicle_year(request.POST.get("vehicle_year")),
+            vin=(request.POST.get("vin") or "").strip().upper()[:32],
+            dl_number=(request.POST.get("dl_number") or "").strip()[:40],
+            date_of_birth=_parse_date_of_birth(request.POST.get("date_of_birth")),
+            gender=_parse_gender(request.POST.get("gender")),
+            effective_date=_parse_date_of_birth(request.POST.get("effective_date")),
+            bodily_injury_limit=_parse_bodily_injury(request.POST.get("bodily_injury_limit")),
+            notes=(request.POST.get("notes") or "").strip(),
+            stage=InsuranceQuoteLead.Stage.ASSIGNED,
+            assignment_mode=InsuranceQuoteLead.AssignmentMode.UNASSIGNED,
         )
-        if agent.can_deal_with_insurance:
-            assign_lead(
-                lead,
-                agent,
-                mode=InsuranceQuoteLead.AssignmentMode.MANUAL,
-                actor=request.user,
+        company_ids = request.POST.getlist("recommended_companies")
+        if company_ids:
+            companies = InsuranceCompany.objects.filter(
+                organization=org, id__in=company_ids
             )
-            messages.success(request, f"Lead created and assigned to {agent.user.get_full_name() or agent.user.username}.")
+            lead.recommended_companies.set(companies)
+
+        _save_additional_drivers(request, lead)
+        _save_additional_vehicles(request, lead)
+        _save_uploaded_documents(request, lead)
+
+        manual_agent_id = (request.POST.get("assigned_to") or "").strip()
+        if manual_agent_id and can_manage_quote_distribution(
+            request.user, org, membership=membership
+        ):
+            agent = get_object_or_404(
+                OrganizationMembership,
+                id=manual_agent_id,
+                organization=org,
+                is_active=True,
+            )
+            if agent.can_deal_with_insurance:
+                assign_lead(
+                    lead,
+                    agent,
+                    mode=InsuranceQuoteLead.AssignmentMode.MANUAL,
+                    actor=request.user,
+                )
+                messages.success(request, f"Lead created and assigned to {agent.user.get_full_name() or agent.user.username}.")
+            else:
+                messages.warning(request, "Lead created but assignee cannot deal with insurance.")
         else:
-            messages.warning(request, "Lead created but assignee cannot deal with insurance.")
-    else:
-        auto_distribute_lead(lead, actor=request.user)
+            auto_distribute_lead(lead, actor=request.user)
+            lead.refresh_from_db()
+            if lead.assigned_to_id:
+                messages.success(
+                    request,
+                    f"Lead created and auto-assigned to {lead.assigned_to.user.get_full_name() or lead.assigned_to.user.username}.",
+                )
+            else:
+                messages.success(
+                    request,
+                    "Lead created and waiting in the unassigned queue (auto-distribution paused or no eligible agents).",
+                )
+
+        from .realtime import publish_org_quote_event
+
         lead.refresh_from_db()
-        if lead.assigned_to_id:
-            messages.success(
-                request,
-                f"Lead created and auto-assigned to {lead.assigned_to.user.get_full_name() or lead.assigned_to.user.username}.",
-            )
-        else:
-            messages.success(
-                request,
-                "Lead created and waiting in the unassigned queue (auto-distribution paused or no eligible agents).",
-            )
+        from .insurance_quote_crm import sync_quote_lead_to_crm
 
-    from .realtime import publish_org_quote_event
-
-    lead.refresh_from_db()
-    from .insurance_quote_crm import sync_quote_lead_to_crm
-
-    sync_quote_lead_to_crm(lead)
-    _refresh_linked_task_description(lead)
+        sync_quote_lead_to_crm(lead)
+        _refresh_linked_task_description(lead)
+        stage_auto_quote(lead)
     publish_org_quote_event(
         org.id,
         "quote_pipeline.changed",
@@ -692,28 +697,35 @@ def edit_quote_lead(request, lead_id: int):
     if not can_edit_quote_lead(request.user, lead, membership=membership):
         deny_access("You cannot edit this lead.")
 
-    ok, err = _apply_lead_fields(request, lead, org)
+    from django.db import transaction
+    from .quote_automation_policy import stage_auto_quote
+
+    with transaction.atomic():
+        ok, err = _apply_lead_fields(request, lead, org)
+        if not ok:
+            transaction.set_rollback(True)
+        else:
+            if can_manage_quote_distribution(request.user, org, membership=membership):
+                manual_agent_id = (request.POST.get("assigned_to") or "").strip()
+                if manual_agent_id:
+                    agent = OrganizationMembership.objects.filter(
+                        id=manual_agent_id,
+                        organization=org,
+                        is_active=True,
+                    ).first()
+                    if agent and agent.can_deal_with_insurance:
+                        if lead.assigned_to_id != agent.id:
+                            assign_lead(
+                                lead,
+                                agent,
+                                mode=InsuranceQuoteLead.AssignmentMode.MANUAL,
+                                actor=request.user,
+                            )
+            lead.refresh_from_db()
+            stage_auto_quote(lead)
     if not ok:
         messages.error(request, err)
         return _redirect_pipeline(request, org)
-
-    # Optional reassignment for owners/managers.
-    if can_manage_quote_distribution(request.user, org, membership=membership):
-        manual_agent_id = (request.POST.get("assigned_to") or "").strip()
-        if manual_agent_id:
-            agent = OrganizationMembership.objects.filter(
-                id=manual_agent_id,
-                organization=org,
-                is_active=True,
-            ).first()
-            if agent and agent.can_deal_with_insurance:
-                if lead.assigned_to_id != agent.id:
-                    assign_lead(
-                        lead,
-                        agent,
-                        mode=InsuranceQuoteLead.AssignmentMode.MANUAL,
-                        actor=request.user,
-                    )
 
     from .realtime import publish_org_quote_event
 

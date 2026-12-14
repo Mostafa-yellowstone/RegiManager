@@ -11,6 +11,7 @@ To add a carrier:
 """
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -69,11 +70,14 @@ def _load() -> None:
 
 
 _loaded = False
+_load_lock = threading.Lock()
 
 
 def get_plugin(key: str) -> CarrierPlugin | None:
     global _loaded
     if not _loaded:
-        _loaded = True
-        _load()
+        with _load_lock:
+            if not _loaded:
+                _load()
+                _loaded = True
     return _PLUGINS.get(key)

@@ -63,7 +63,7 @@ from core.insurance_report_views import (
     export_insurance_targets_pdf,
     export_insurance_unearned_pdf,
 )
-from core import quote_runner_api, voice_api, zoom_phone_api
+from core import quote_automation_api, quote_automation_views, quote_runner_api, voice_api, zoom_phone_api
 from core.quote_engine_views import quote_engine_job_answer, quote_engine_job_otp, quote_engine_job_status, quote_engine_page
 from core.insurance_quote_pipeline_views import (
     add_insurance_agent_off_day,
@@ -798,6 +798,11 @@ urlpatterns = [
     path("api/quote-runner/jobs/<int:job_id>/event/", quote_runner_api.event, name="quote-runner-event"),
     path("api/quote-runner/jobs/<int:job_id>/control/", quote_runner_api.control, name="quote-runner-control"),
     path("api/quote-runner/jobs/<int:job_id>/result/", quote_runner_api.result, name="quote-runner-result"),
+    path("api/automation/quotes/resolve/", quote_automation_api.resolve_quote, name="automation-quote-resolve"),
+    path("api/automation/quotes/jobs/", quote_automation_api.quote_jobs, name="automation-quote-job-create"),
+    path("api/automation/quotes/jobs/<int:job_id>/", quote_automation_api.quote_job_status, name="automation-quote-job-status"),
+    path("api/automation/quotes/jobs/<int:job_id>/attention/", quote_automation_api.quote_job_attention, name="automation-quote-job-attention"),
+    path("api/automation/quotes/events/ack/", quote_automation_api.ack_quote_event, name="automation-quote-event-ack"),
     path(
         "dashboard/insurance-quotes/<int:lead_id>/quote-engine/",
         quote_engine_page,
@@ -827,6 +832,11 @@ urlpatterns = [
         "dashboard/insurance-quotes/documents/<int:document_id>/download/",
         download_quote_lead_document,
         name="download-quote-lead-document",
+    ),
+    path(
+        "dashboard/insurance-quotes/automation/",
+        quote_automation_views.quote_automation_settings,
+        name="quote-automation-settings",
     ),
     path(
         "dashboard/insurance-quotes/distribution/",

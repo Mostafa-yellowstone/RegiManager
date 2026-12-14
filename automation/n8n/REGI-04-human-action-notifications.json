@@ -1,0 +1,56 @@
+{
+  "name": "REGI-04 — Human Action Notifications",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "regi/v1/quotes/attention",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "regi04-webhook",
+      "name": "Attention request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "regi04-attention"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://www.regimanager.com/api/automation/quotes/jobs/{{ $json.body.job_id }}/attention/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: $json.body.action }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "regi04-http",
+      "name": "Create RegiManager notice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 300],
+      "credentials": { "httpHeaderAuth": { "name": "REGI - Automation Service" } }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ job_id: $json.job_id, quote_lead_id: $('Attention request').item.json.body.quote_lead_id, action: $json.action, created: $json.created }) }}"
+      },
+      "id": "regi04-respond",
+      "name": "Return notice result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [780, 300]
+    }
+  ],
+  "connections": {
+    "Attention request": { "main": [[{ "node": "Create RegiManager notice", "type": "main", "index": 0 }]] },
+    "Create RegiManager notice": { "main": [[{ "node": "Return notice result", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "meta": { "templateCredsSetupCompleted": false }
+}

@@ -77,7 +77,12 @@ def quote_engine_page(request, lead_id: int):
         if flat.get("gender") in ("male", "female", "other"):
             lead.gender = flat["gender"]
             update_fields.append("gender")
-        lead.save(update_fields=update_fields)
+        from django.db import transaction
+        from .quote_automation_policy import stage_auto_quote
+
+        with transaction.atomic():
+            lead.save(update_fields=update_fields)
+            stage_auto_quote(lead)
         if request.POST.get("action") == "run":
             extra = flat_to_extra(flat)
             errors_now = [i for i in validate_quote_request(lead_to_request(lead, extra)) if i.severity == "error"]

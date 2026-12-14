@@ -1,0 +1,91 @@
+{
+  "name": "REGI-03 — Quote Job Status Monitor",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "minutes", "minutesInterval": 1 }] }
+      },
+      "id": "regi03-schedule",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.regimanager.com/api/automation/quotes/jobs/?limit=50",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 15000 }
+      },
+      "id": "regi03-list",
+      "name": "List watched jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300],
+      "credentials": { "httpHeaderAuth": { "name": "REGI - Automation Service" } }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const jobs = $input.first().json.jobs || [];\nreturn jobs.slice(0, 50).map((job) => ({ json: {\n  job_id: job.job_id,\n  quote_lead_id: job.quote_lead_id,\n  request_id: job.request_id,\n  status: job.status,\n  human_action: job.human_action || '',\n  lease_expired: !!job.lease_expired,\n  result_kind: job.result_kind || '',\n  action: job.human_action || (job.lease_expired ? 'stale_review' : (job.result_kind || ''))\n}}));"
+      },
+      "id": "regi03-split",
+      "name": "One item per job",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "has-action",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "notEmpty" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "regi03-if",
+      "name": "Needs a notice",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [960, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://www.regimanager.com/api/automation/quotes/jobs/{{ $json.job_id }}/attention/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: $json.action }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "regi03-attention",
+      "name": "Record notice in RegiManager",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 220],
+      "credentials": { "httpHeaderAuth": { "name": "REGI - Automation Service" } },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every minute": { "main": [[{ "node": "List watched jobs", "type": "main", "index": 0 }]] },
+    "List watched jobs": { "main": [[{ "node": "One item per job", "type": "main", "index": 0 }]] },
+    "One item per job": { "main": [[{ "node": "Needs a notice", "type": "main", "index": 0 }]] },
+    "Needs a notice": { "main": [[{ "node": "Record notice in RegiManager", "type": "main", "index": 0 }], []] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "meta": { "templateCredsSetupCompleted": false }
+}

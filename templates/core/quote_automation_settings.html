@@ -1,0 +1,51 @@
+{% extends "base_portal.html" %}
+{% load static %}
+
+{% block title %}Quote automation | RegiManager{% endblock %}
+
+{% block portal_head %}
+<link rel="stylesheet" href="{% static 'core/css/insurance_quote_pipeline.css' %}?v=26">
+{% endblock %}
+
+{% block portal_content %}
+<main class="dashboard-shell dashboard-shell--fluid iqp iqp-records-page">
+  <div class="iqp-records">
+    <header class="iqp-records__header">
+      <div>
+        <a class="iqp-records__back" href="{% url 'quote-records' %}">← Quote records</a>
+        <h1>Quote automation</h1>
+        <p>Automatic quoting is off until you turn it on. It starts Progressive personal auto only. A person still enters the login code and approves any MVR charge.</p>
+      </div>
+    </header>
+
+    <form method="post" class="iqp-records__filters">
+      {% csrf_token %}
+      <label class="iqp-check-pill">
+        <input type="checkbox" name="enabled" value="1" {% if policy.enabled %}checked{% endif %}>
+        <span>Automatic quoting</span>
+      </label>
+      <label class="iqp-check-pill">
+        <input type="checkbox" name="progressive_auto" value="1" {% if progressive_enabled %}checked{% endif %}>
+        <span>Progressive personal auto</span>
+      </label>
+      <button type="submit" class="iqp-btn iqp-btn--primary">Save</button>
+    </form>
+
+    <section class="iqp-records__filters">
+      <p>Status: {% if policy.enabled and progressive_enabled %}on{% else %}off{% endif %}.</p>
+      <p>Runner: {% if runner_available %}online{% else %}offline{% endif %}.</p>
+      <p>Supported line: personal auto. Other carriers stay off.</p>
+      {% if policy.enabled_at %}
+      <p>Last turned on: {{ policy.enabled_at }}{% if policy.updated_by %} by {{ policy.updated_by.get_full_name|default:policy.updated_by.username }}{% endif %}.</p>
+      {% endif %}
+      <ul>
+        {% for row in audits %}
+        <li>{{ row.created_at }} — {{ row.action }}{% if row.actor %} — {{ row.actor.get_full_name|default:row.actor.username }}{% endif %}</li>
+        {% empty %}
+        <li>No changes yet.</li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+</main>
+{% endblock %}

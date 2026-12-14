@@ -28,7 +28,7 @@ def org_uses_runner(org) -> bool:
     return RunnerDevice.objects.filter(organization=org, enabled=True).exists()
 
 
-def enqueue(lead, extra: dict, user, org, spend_approved: bool = False, credential=None):
+def enqueue(lead, extra: dict, user, org, spend_approved: bool = False, credential=None, automatic: bool = False):
     """Create a queued job. Returns (job, None) or (None, reason). Checks pacing and that a runner is online."""
     from ..carrier_credentials_models import CarrierCredential, encrypt_secret
     from ..quote_engine_models import QuoteEngineJob
@@ -45,7 +45,8 @@ def enqueue(lead, extra: dict, user, org, spend_approved: bool = False, credenti
             return None, why
         req = lead_to_request(lead, extra)
         job = QuoteEngineJob.objects.create(
-            lead=lead, created_by=user, status="queued", spend_approved=spend_approved, carrier_key=cred.carrier_key,
+            lead=lead, created_by=user, status="queued", spend_approved=spend_approved, automatic=automatic,
+            carrier_key=cred.carrier_key,
             credential=cred, otp_carrier="Progressive", otp_hint_email=cred.otp_email,
             payload_enc=encrypt_secret(json.dumps({"request": req, "extra": extra or {}})),
             message="Waiting for the runner.",
@@ -86,10 +87,18 @@ def claim_next(device):
     with transaction.atomic():
         if QuoteEngineJob.objects.filter(runner=device, status__in=("claimed", "running", "waiting_otp", "needs_input", "needs_approval")).exists():
             return None
-        job = (QuoteEngineJob.objects.select_for_update(skip_locked=True)
-               .filter(lead__organization=device.organization, status="queued").order_by("created_at").first())
-        if job is None:
-            return None
+        while True:
+            job = (QuoteEngineJob.objects.select_for_update(skip_locked=True)
+                   .filter(lead__organization=device.organization, status="queued").order_by("created_at").first())
+            if job is None:
+                return None
+            if job.automatic and not _automatic_quoting_enabled(device.organization_id):
+                job.status = "failed"
+                job.message = "Automatic quoting was turned off before the runner started."
+                _wipe(job)
+                job.save()
+                continue
+            break
         cred = job.credential
         if cred is None or not cred.enabled or cred.status == cred.Status.LOCKED:
             job.status, job.message = "failed", "The carrier login was turned off before the run started."
@@ -122,6 +131,15 @@ def record_event(job, status: str, message: str = "", steps_done=None, question=
             cred = job.credential
             cred.record_result(False, status=cred.Status.LOCKED, error="The portal showed a challenge or lockout. Stopped.")
     job.save()
+    if job.automatic and status in ("waiting_otp", "needs_input", "needs_approval", "blocked", "failed"):
+        from ..quote_automation_notify import notify_job_attention
+        notify_job_attention(job)
+
+
+def _automatic_quoting_enabled(organization_id: int) -> bool:
+    from ..quote_automation_models import QuoteAutomationPolicy
+    policy = QuoteAutomationPolicy.objects.filter(organization_id=organization_id).only("enabled").first()
+    return bool(policy and policy.enabled)
 
 
 def control_state(job) -> dict:
@@ -162,6 +180,9 @@ def finish(job, results: list[dict]) -> int:
     _wipe(job)
     job.otp_code_enc = ""
     job.save()
+    if job.automatic:
+        from ..quote_automation_notify import notify_job_attention
+        notify_job_attention(job)
     if job.credential_id:
         job.credential.record_result(True)
     return n

@@ -1,0 +1,58 @@
+{
+  "name": "REGI-01 — Quote Context Resolver",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "regi/v1/quotes/resolve",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "regi01-webhook",
+      "name": "Resolve request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "regi01-resolve"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.regimanager.com/api/automation/quotes/resolve/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ request_id: $json.body.request_id, quote_lead_id: $json.body.quote_lead_id, carrier: $json.body.carrier, insurance_type: $json.body.insurance_type }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "regi01-http",
+      "name": "Django resolve",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 300],
+      "credentials": {
+        "httpHeaderAuth": { "name": "REGI - Automation Service" }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ request_id: $json.request_id, quote_lead_id: $json.quote_lead_id, data_ready: $json.data_ready, carrier_ready: $json.carrier_ready, policy_authorized: $json.policy_authorized, automatic_execution_ready: $json.automatic_execution_ready, human_action_required: $json.human_action_required, blocking_codes: $json.blocking_codes, later_human_actions: $json.later_human_actions }) }}"
+      },
+      "id": "regi01-respond",
+      "name": "Return readiness",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [800, 300]
+    }
+  ],
+  "connections": {
+    "Resolve request": { "main": [[{ "node": "Django resolve", "type": "main", "index": 0 }]] },
+    "Django resolve": { "main": [[{ "node": "Return readiness", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "meta": { "templateCredsSetupCompleted": false }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "REGI-06 — Automation Error Handler",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "regi06-trigger",
+      "name": "On error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "err-workflow", "name": "workflow", "value": "={{ $json.workflow.name }}", "type": "string" },
+            { "id": "err-message", "name": "message", "value": "={{ $json.execution.error.message }}", "type": "string" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "regi06-set",
+      "name": "Record the error and stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [520, 300]
+    }
+  ],
+  "connections": {
+    "On error": { "main": [[{ "node": "Record the error and stop", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "meta": { "templateCredsSetupCompleted": false }
+}

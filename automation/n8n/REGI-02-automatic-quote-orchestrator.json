@@ -1,0 +1,164 @@
+{
+  "name": "REGI-02 — Automatic Quote Orchestrator",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "regi/v1/quotes/orchestrate",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "regi02-webhook",
+      "name": "Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "regi02-orchestrate"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.regimanager.com/api/automation/quotes/resolve/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ request_id: $json.body.request_id, quote_lead_id: $json.body.quote_lead_id, carrier: $json.body.carrier, insurance_type: $json.body.insurance_type }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "regi02-resolve",
+      "name": "Django resolve",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300],
+      "credentials": { "httpHeaderAuth": { "name": "REGI - Automation Service" } }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "auto-ready",
+              "leftValue": "={{ $json.automatic_execution_ready }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "regi02-if",
+      "name": "Automatic execution ready",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.regimanager.com/api/automation/quotes/jobs/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Idempotency-Key", "value": "={{ $('Intake').item.json.body.request_id }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ request_id: $('Intake').item.json.body.request_id, quote_lead_id: $('Intake').item.json.body.quote_lead_id, carrier: $('Intake').item.json.body.carrier, insurance_type: $('Intake').item.json.body.insurance_type, authorize_execution: true }) }}",
+        "options": { "timeout": 20000 }
+      },
+      "id": "regi02-jobs",
+      "name": "Enqueue job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [980, 160],
+      "credentials": { "httpHeaderAuth": { "name": "REGI - Automation Service" } },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "ok-accepted", "name": "accepted", "value": true, "type": "boolean" },
+            { "id": "ok-request", "name": "request_id", "value": "={{ $('Intake').item.json.body.request_id }}", "type": "string" },
+            { "id": "ok-job", "name": "job_id", "value": "={{ $json.job_id }}", "type": "number" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "regi02-ack-job",
+      "name": "Ack with job",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1220, 80]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "stop-accepted", "name": "accepted", "value": true, "type": "boolean" },
+            { "id": "stop-request", "name": "request_id", "value": "={{ $('Intake').item.json.body.request_id }}", "type": "string" },
+            { "id": "stop-terminal", "name": "terminal", "value": "={{ ($json.blocking_codes && $json.blocking_codes[0]) || 'not_ready' }}", "type": "string" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "regi02-ack-stop",
+      "name": "Ack with stop reason",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1220, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "bad-accepted", "name": "accepted", "value": false, "type": "boolean" },
+            { "id": "bad-request", "name": "request_id", "value": "={{ $('Intake').item.json.body.request_id }}", "type": "string" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "regi02-ack-fail",
+      "name": "Do not ack a failed enqueue",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1220, 480]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ $json }}" },
+      "id": "regi02-respond",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1460, 300]
+    }
+  ],
+  "connections": {
+    "Intake": { "main": [[{ "node": "Django resolve", "type": "main", "index": 0 }]] },
+    "Django resolve": { "main": [[{ "node": "Automatic execution ready", "type": "main", "index": 0 }]] },
+    "Automatic execution ready": {
+      "main": [
+        [{ "node": "Enqueue job", "type": "main", "index": 0 }],
+        [{ "node": "Ack with stop reason", "type": "main", "index": 0 }]
+      ]
+    },
+    "Enqueue job": {
+      "main": [
+        [{ "node": "Ack with job", "type": "main", "index": 0 }],
+        [{ "node": "Do not ack a failed enqueue", "type": "main", "index": 0 }]
+      ]
+    },
+    "Ack with job": { "main": [[{ "node": "Respond", "type": "main", "index": 0 }]] },
+    "Ack with stop reason": { "main": [[{ "node": "Respond", "type": "main", "index": 0 }]] },
+    "Do not ack a failed enqueue": { "main": [[{ "node": "Respond", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "meta": { "templateCredsSetupCompleted": false }
+}

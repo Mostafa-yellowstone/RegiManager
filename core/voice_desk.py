@@ -370,7 +370,12 @@ def _upsert_quote_lead(call: PhoneCall, profile: str):
     note = (call.summary or "").strip()
     if note and note not in (lead.notes or ""):
         lead.notes = f"{lead.notes}\n{note}".strip()[:4000]
-    lead.save()
+    from django.db import transaction
+    from .quote_automation_policy import stage_auto_quote
+
+    with transaction.atomic():
+        lead.save()
+        stage_auto_quote(lead)
     if opened:
         auto_distribute_lead(lead)
         lead.refresh_from_db()

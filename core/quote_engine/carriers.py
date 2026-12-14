@@ -32,6 +32,9 @@ class CarrierAdapter:
     name: str
     lines: tuple[str, ...]  # subset of ("auto", "commercial_auto")
     states: frozenset[str] | None = None  # None = all states we operate in
+    # Lines the portal plugin actually runs. Registration alone is not execution.
+    # Progressive's runner accepts personal auto only (run_progressive).
+    implemented_lines: tuple[str, ...] = ()
     max_vehicles: int = 99
     max_drivers: int = 99
     min_driver_age: int = 16
@@ -73,4 +76,7 @@ def get_carriers(line: str | None = None) -> list[CarrierAdapter]:
 
 # Progressive is the only carrier in the run for now. It is not mixed with the
 # office's company list. Other portals stay out until each one has its own section.
-register(CarrierAdapter("progressive", "Progressive", ("auto", "commercial_auto"), spend_gate=True))
+register(CarrierAdapter(
+    "progressive", "Progressive", ("auto", "commercial_auto"),
+    implemented_lines=("auto",), spend_gate=True,
+))

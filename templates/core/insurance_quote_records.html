@@ -22,6 +22,9 @@
         {% if can_create_quote_leads %}
         <button type="button" class="iqp-btn iqp-btn--primary" data-iqp-open-create>+ New quote lead</button>
         {% endif %}
+        {% if can_manage_quote_distribution %}
+        <a class="iqp-btn iqp-btn--ghost" href="{% url 'quote-automation-settings' %}">Quote automation</a>
+        {% endif %}
         {% if insurance_space %}
         <a class="iqp-btn iqp-btn--ghost" href="{% url 'insurance-pipeline' %}">Pipeline board</a>
         {% endif %}

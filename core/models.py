@@ -4050,6 +4050,14 @@ from .quote_followup_models import QuoteFollowUpStep  # noqa: E402,F401
 
 # Quote engine run history
 from .quote_engine_models import QuoteEngineJob, QuoteEngineRun, QuoteRunNote, RunnerDevice  # noqa: E402,F401
+from .quote_automation_models import (  # noqa: E402,F401
+    AutomationIdempotencyKey,
+    AutomationService,
+    QuoteAutomationAudit,
+    QuoteAutomationCarrier,
+    QuoteAutomationOutbox,
+    QuoteAutomationPolicy,
+)
 
 # Quote engine carrier logins (encrypted)
 from .carrier_credentials_models import (  # noqa: E402,F401
