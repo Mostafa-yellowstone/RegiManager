@@ -50,12 +50,7 @@ jobs:
           git reset --hard origin/main
           git clean -fd -- core/migrations
           echo "HEAD is now $(git rev-parse --short HEAD)"
-          bash -l /home/Projects/sc.sh || echo "sc.sh failed; the checkout is already updated"
-          bash "$HOME/RegiManager/scripts/install_quote_browser.sh" || echo "quote browser install failed; continuing"
-          if sudo -n true; then
-            sudo -n systemctl restart regimanager.service || true
-          fi
-          sleep 3
-          curl -sS -H 'Accept: application/json' --max-time 15 https://www.regimanager.com/healthz/ || true
+          bash -l /home/Projects/sc.sh
+          curl --fail --silent --show-error --retry 5 --retry-delay 3 -H 'Accept: application/json' --max-time 15 https://www.regimanager.com/healthz/
           echo
           EOF
