@@ -51,7 +51,7 @@ class TLCPolicy(models.Model):
     tlc_base_number = models.CharField(max_length=40, blank=True, default="")
     tlc_license_number = models.CharField(max_length=40, blank=True, default="")
     vin = models.CharField(max_length=17, blank=True, default="")
-    plate_number = models.CharField(max_length=20, blank=True, default="")
+    plate_number = models.CharField(max_length=50, blank=True, default="")
     driver_name = models.CharField(max_length=200, blank=True, default="")
     broker_name = models.CharField(max_length=120, blank=True, default="")
     referred_by = models.CharField(
