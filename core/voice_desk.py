@@ -55,6 +55,9 @@ _TEXT_FIELDS = {
     "county": 100,
     "insurance_company": 150,
     "insurance_policy_number": 100,
+    "coverage": 20,
+    "coverage_type": 20,
+    "insurance_type": 40,
 }
 _DATE_FIELDS = ("dob", "insurance_effective_date")
 _QUEUE_FOR = {
@@ -82,6 +85,10 @@ _SERVICES = {
     "general_liability": ("insurance", PhoneCall.Intent.INSURANCE, "general_liability"),
     "business": ("insurance", PhoneCall.Intent.INSURANCE, "business"),
     "business_insurance": ("insurance", PhoneCall.Intent.INSURANCE, "business"),
+    "home": ("insurance", PhoneCall.Intent.INSURANCE, "home"),
+    "homeowners": ("insurance", PhoneCall.Intent.INSURANCE, "home"),
+    "renewal": ("insurance", PhoneCall.Intent.INSURANCE, "renewal"),
+    "policy": ("insurance", PhoneCall.Intent.INSURANCE, "policy"),
     "life": ("declined", PhoneCall.Intent.OTHER, "life"),
     "life_insurance": ("declined", PhoneCall.Intent.OTHER, "life"),
     "billing": ("hamza", PhoneCall.Intent.OTHER, "payment_due"),
@@ -115,6 +122,9 @@ _SERVICE_LABELS = {
     "commercial_auto": "commercial auto insurance",
     "general_liability": "general liability insurance",
     "business": "business insurance",
+    "home": "home insurance",
+    "renewal": "a policy renewal",
+    "policy": "policy details",
     "life": "life insurance",
     "payment_due": "the payment due",
     "monthly_payment": "the monthly payment",
@@ -130,6 +140,15 @@ _SERVICE_LABELS = {
 }
 _PLATES_ADDRESS = "800 Yonkers Ave, Yonkers, NY"
 _INSURANCE_ADDRESS = "787 Yonkers Ave, Yonkers, NY"
+_QUOTE_PIPELINE = {
+    "quote": "",
+    "auto": "auto_personal",
+    "motorcycle": "motor_cycle",
+    "commercial_auto": "commercial_auto",
+    "general_liability": "general_liability",
+    "business": "business_owners_policy",
+    "home": "home_owners",
+}
 
 
 def phone_digits(value: str) -> str:
@@ -231,6 +250,7 @@ def save_call(call: PhoneCall, intent: str, summary: str, fields: dict) -> dict:
     note_id = _upsert_note(call)
     intake_id = _maybe_intake(call)
     _notify_inquiry(call, created=profile == "created")
+    quote_lead = _upsert_quote_lead(call, profile)
     payload = {
         "call_id": call.id,
         "intent": call.intent,
@@ -243,6 +263,7 @@ def save_call(call: PhoneCall, intent: str, summary: str, fields: dict) -> dict:
         "service_record_created": False,
         "office": _office_card(call),
         "prices": "Do not give a price, a fee, a premium, a quote, or an estimate.",
+        "quote_lead_id": quote_lead.id if quote_lead is not None else None,
     }
     link = payload["office"].get("intake_url") or ""
     payload["intake_url"] = link
@@ -252,12 +273,114 @@ def save_call(call: PhoneCall, intent: str, summary: str, fields: dict) -> dict:
             "Xpress Insurance Solutions does not write life insurance. "
             "I can help with auto, motorcycle, commercial auto, general liability, or business insurance."
         )
+    elif service in _QUOTE_PIPELINE and quote_lead is not None:
+        still = payload["missing"]
+        if still:
+            nxt = still[0].replace("_", " ")
+            payload["say"] = (
+                "The quote is in the pipeline. "
+                f"Ask for the next missing item only: {nxt}. "
+                "Then call save_call again with intent quote. Do not give a price."
+            )
+        else:
+            payload["say"] = (
+                "The quote is in the pipeline with what they gave. "
+                "Someone from the office will call back with the figures. Do not give a price."
+            )
+        if link:
+            payload["say"] += f" Read this link if they want to finish the papers: {link}."
     elif profile == "created" and link:
         payload["say"] = (
             f"The profile is open. Read this link to the caller so they can finish it: {link}. "
             "The office will call back with the cost."
         )
     return payload
+
+
+def _upsert_quote_lead(call: PhoneCall, profile: str):
+    """Open one quote-pipeline lead for this call, then fill it as the caller continues."""
+    from .insurance_quote_crm import sync_quote_lead_to_crm
+    from .insurance_quote_distribution import auto_distribute_lead
+    from .insurance_quote_pipeline_models import InsuranceQuoteLead
+    from .realtime import publish_org_quote_event
+
+    data = call.collected or {}
+    service = data.get("service") or ""
+    if service not in _QUOTE_PIPELINE:
+        return None
+    first, last = _stored_name(call)
+    phone = str(data.get("asked_about_number") or data.get("phone_number") or call.caller_number or call.caller_digits or "")[:30]
+    if not (first and last and phone):
+        return None
+    lead = None
+    if data.get("quote_lead_id"):
+        lead = InsuranceQuoteLead.objects.filter(pk=data["quote_lead_id"], organization=call.organization).first()
+    opened = lead is None
+    if lead is None:
+        lead = InsuranceQuoteLead(
+            organization=call.organization,
+            client_name=f"{first} {last}"[:200],
+            phone=phone,
+            stage=InsuranceQuoteLead.Stage.ASSIGNED,
+            assignment_mode=InsuranceQuoteLead.AssignmentMode.UNASSIGNED,
+            heard_about=(
+                InsuranceQuoteLead.HeardAbout.EXISTING_CLIENT
+                if profile == "existing"
+                else InsuranceQuoteLead.HeardAbout.OTHER
+            ),
+            state=(data.get("state") or "NY")[:2],
+        )
+    lead.client_name = f"{first} {last}"[:200]
+    lead.phone = phone
+    if data.get("email"):
+        lead.email = str(data["email"])[:254]
+    kind = (data.get("insurance_type") or _QUOTE_PIPELINE.get(service) or "").strip()
+    if kind:
+        lead.insurance_type = kind[:40]
+    if data.get("make"):
+        lead.vehicle_make = str(data["make"])[:80]
+    if data.get("model"):
+        lead.vehicle_model = str(data["model"])[:80]
+    if data.get("year"):
+        lead.vehicle_year = str(data["year"])[:4]
+    if data.get("vin"):
+        lead.vin = str(data["vin"])[:32]
+    if data.get("driver_license"):
+        lead.dl_number = str(data["driver_license"])[:40]
+    if data.get("city"):
+        lead.city = str(data["city"])[:100]
+    if data.get("street_address"):
+        lead.street_address = str(data["street_address"])[:200]
+    if data.get("zip_code"):
+        lead.zip_code = str(data["zip_code"])[:10]
+    if data.get("state"):
+        lead.state = str(data["state"])[:2]
+    coverage = (data.get("coverage_type") or data.get("coverage") or "").strip().lower()
+    if coverage in {"liability", "full"}:
+        lead.coverage_type = coverage
+    if data.get("dob"):
+        try:
+            lead.date_of_birth = datetime.strptime(str(data["dob"])[:10], "%Y-%m-%d").date()
+        except ValueError:
+            pass
+    note = (call.summary or "").strip()
+    if note and note not in (lead.notes or ""):
+        lead.notes = f"{lead.notes}\n{note}".strip()[:4000]
+    lead.save()
+    if opened:
+        auto_distribute_lead(lead)
+        lead.refresh_from_db()
+    sync_quote_lead_to_crm(lead)
+    publish_org_quote_event(
+        call.organization_id,
+        "quote_pipeline.changed",
+        {"lead_id": lead.id, "stage": lead.stage, "assigned_to_id": lead.assigned_to_id, "reason": "phone"},
+    )
+    collected = dict(call.collected or {})
+    collected["quote_lead_id"] = lead.id
+    call.collected = collected
+    call.save(update_fields=["collected", "updated_at"])
+    return lead
 
 
 def handoff_call(call: PhoneCall, reason: str = "") -> dict:
@@ -465,6 +588,16 @@ def missing_fields(call: PhoneCall) -> list[str]:
     elif call.intent == PhoneCall.Intent.REGISTRATION:
         if not data.get("vin") and not data.get("plate_number"):
             missing.append("vin")
+    elif (data.get("service") or "") in _QUOTE_PIPELINE:
+        if not data.get("city"):
+            missing.append("city")
+        if not (data.get("vin") or (data.get("year") and data.get("make"))):
+            missing.append("vehicle")
+        coverage = (data.get("coverage_type") or data.get("coverage") or "").strip().lower()
+        if coverage not in {"liability", "full"}:
+            missing.append("coverage")
+        if not data.get("driver_license"):
+            missing.append("driver_license")
     elif call.intent == PhoneCall.Intent.INSURANCE:
         has_vehicle = bool(data.get("vin") or (data.get("year") and data.get("make")))
         if not has_vehicle:
@@ -1094,6 +1227,177 @@ def client_file(call: PhoneCall) -> dict:
         "vehicles": vehicles,
         "say": f"{car_say} {license_say} Ask them to confirm.",
     }
+
+
+_POLICY_TYPE_SAY = {
+    "auto_personal": "auto",
+    "motor_cycle": "motorcycle",
+    "commercial_auto": "commercial auto",
+    "trucking": "trucking",
+    "contractors": "contractors",
+    "landscaping": "landscaping",
+    "dealer_plates": "dealer plates",
+    "home_owners": "home",
+    "ho3": "home",
+    "ho4": "renters",
+    "ho6": "condo",
+    "dwelling": "dwelling",
+    "umbrella": "umbrella",
+    "business_owners_policy": "business",
+    "general_liability": "general liability",
+    "workers_compensation": "workers compensation",
+    "disability": "disability",
+}
+
+
+def insurance_file(call: PhoneCall) -> dict:
+    """The policies, renewal dates, and payments already posted. Never a new quote."""
+    _ensure_profile(call, force=False)
+    call.refresh_from_db()
+    if call.client_id is None or (call.client.first_name or "").strip().lower() == "caller":
+        return {
+            "client_id": call.client_id,
+            "policies": [],
+            "say": "Ask for their first and last name before you open an insurance file.",
+        }
+    collected = dict(call.collected or {})
+    collected["office"] = "insurance"
+    call.collected = collected
+    call.save(update_fields=["collected", "updated_at"])
+    client = call.client
+    policies = []
+    spoken = []
+    for policy in (
+        client.insurance_policies.select_related("insurance_company")
+        .prefetch_related("policy_vehicles", "policy_drivers", "installments")
+        .order_by("-id")
+    ):
+        row, line = _policy_for_voice(policy)
+        policies.append(row)
+        spoken.append(line)
+    link = _office_card(call).get("intake_url") or ""
+    if spoken:
+        say = " ".join(spoken) + " Read only these facts. Do not add a price that is not in this result."
+    else:
+        say = (
+            "The file has no insurance policy and no quote yet. "
+            "Ask which coverage they need. Do not give a price. "
+            f"They can start the papers here: {link}."
+        )
+    if link and spoken:
+        say += f" If they need to send papers, read this link: {link}."
+    return {
+        "client_id": client.id,
+        "first_name": client.first_name,
+        "last_name": client.last_name,
+        "policies": policies,
+        "intake_url": link,
+        "say": say.strip(),
+    }
+
+
+def _policy_for_voice(policy) -> tuple[dict, str]:
+    company = policy.insurance_company.name if policy.insurance_company_id else ""
+    kind = _POLICY_TYPE_SAY.get(policy.insurance_type, (policy.insurance_type or "insurance").replace("_", " "))
+    is_quote = policy.stage == policy.StageChoices.QUOTE
+    renews = policy.renewal_date or policy.end_date
+    vehicles = [
+        {
+            "year": row.year,
+            "make": row.make,
+            "plate_number": row.plate_number,
+            "vin": row.vin,
+        }
+        for row in policy.policy_vehicles.all()
+    ]
+    drivers = [
+        {
+            "name": row.name,
+            "license_number": row.license_number,
+            "excluded": row.is_excluded,
+        }
+        for row in policy.policy_drivers.all()
+    ]
+    payment = _posted_payment(policy)
+    record = {
+        "policy_number": policy.policy_number,
+        "company": company,
+        "type": kind,
+        "stage": "quote" if is_quote else "policy",
+        "status": policy.status,
+        "starts": _spoken_date(policy.start_date),
+        "ends": _spoken_date(policy.end_date),
+        "renews": _spoken_date(renews),
+        "vehicles": vehicles,
+        "drivers": drivers,
+        "payment_due": payment["due"] if payment else "",
+        "amount_on_file": payment["amount"] if payment else "",
+    }
+    who = f"with {company}" if company else "on the file"
+    if is_quote:
+        line = (
+            f"Quote {policy.policy_number} {who} is for {kind}. "
+            "This is a quote on the file, not a bound policy. Do not read a price. "
+            "A staff member will call back with the figures."
+        )
+    else:
+        state = "inactive" if policy.status == policy.StatusChoices.INACTIVE else policy.status
+        line = (
+            f"Policy {policy.policy_number} {who} is {kind}. "
+            f"The file shows it as {state}. "
+            f"It runs from {record['starts']} through {record['ends']}."
+        )
+        if renews:
+            today = timezone.localdate()
+            when = _spoken_date(renews)
+            if renews < today:
+                line += f" The renewal date on the file, {when}, has passed. A staff member will confirm it."
+            else:
+                line += f" It renews on {when}."
+        car_bits = []
+        for row in vehicles:
+            car_bits.append(" ".join(str(part) for part in (row["year"], row["make"], row["plate_number"]) if part))
+        if car_bits:
+            line += " Vehicles: " + "; ".join(bit for bit in car_bits if bit) + "."
+        driver_bits = []
+        for row in drivers:
+            bit = row["name"]
+            if row["license_number"]:
+                bit += f", license {row['license_number']}"
+            if row["excluded"]:
+                bit += ", excluded"
+            driver_bits.append(bit)
+        if driver_bits:
+            line += " Drivers: " + "; ".join(driver_bits) + "."
+        if payment:
+            line += (
+                f" The next payment already on the file is {payment['amount']} due on {payment['due']}. "
+                "This amount is already posted. It is not a new quote."
+            )
+        else:
+            line += " Nothing is posted for the next payment. A staff member will confirm it. Do not estimate."
+    return record, line
+
+
+def _posted_payment(policy) -> dict | None:
+    installment = policy.installments.filter(is_paid=False).order_by("due_date", "installment_number").first()
+    if installment is not None:
+        return {"due": _spoken_date(installment.due_date), "amount": f"{installment.total_due:.2f}"}
+    receipt = (
+        DailyPaymentTransaction.objects.filter(client_id=policy.client_id, insurance_policy_id=policy.id)
+        .exclude(next_payment_due=None)
+        .order_by("-transaction_date", "-id")
+        .first()
+    )
+    if receipt is None or receipt.next_payment_amount is None:
+        return None
+    return {"due": _spoken_date(receipt.next_payment_due), "amount": f"{receipt.next_payment_amount:.2f}"}
+
+
+def _spoken_date(value) -> str:
+    if not value:
+        return ""
+    return value.strftime("%B %d, %Y")
 
 
 def add_vehicle(call: PhoneCall, fields: dict) -> dict:

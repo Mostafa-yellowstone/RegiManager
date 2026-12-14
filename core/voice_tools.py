@@ -12,6 +12,7 @@ from .voice_desk import (
     confirm_license,
     find_client,
     handoff_call,
+    insurance_file,
     match_payload,
     save_call,
     start_call,
@@ -83,6 +84,11 @@ def agent_brief() -> dict:
                 },
             },
             {
+                "name": "insurance_file",
+                "description": "After the caller confirms their name, read the policies, renewal dates, and the payment already posted. Not a new quote.",
+                "parameters": {"call_id": "number from start_call"},
+            },
+            {
                 "name": "client_file",
                 "description": "After the caller confirms the name, read the vehicles, registration dates, and driver license on that file.",
                 "parameters": {"call_id": "number from start_call"},
@@ -136,6 +142,8 @@ def dispatch_tool(name: str, arguments: dict, platform_call_id: str = "") -> dic
             last_name=str(args.get("last_name") or fields.get("last_name") or ""),
             plate_number=str(args.get("plate_number") or fields.get("plate_number") or ""),
         )
+    if tool == "insurance_file":
+        return insurance_file(call)
     if tool == "client_file":
         return client_file(call)
     if tool == "add_vehicle":

@@ -8,11 +8,17 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from core.agent_portal_models import AgentTask
+from core.insurance_quote_pipeline_models import InsuranceQuoteLead
 from core.models import (
     Client,
     ClientIntake,
     ClientNote,
     DailyPaymentTransaction,
+    InsuranceCompany,
+    InsurancePolicy,
+    InsurancePolicyDriver,
+    InsurancePolicyInstallment,
+    InsurancePolicyVehicle,
     Notification,
     Organization,
     OrganizationMembership,
@@ -616,6 +622,119 @@ class VoiceCallApiTests(TestCase):
         )
         self.assertEqual(saved.json()["client_id"], self.client_row.id)
         self.assertFalse(saved.json()["profile_created"])
+
+    def test_insurance_file_reads_the_policy_and_hides_the_premium(self):
+        from datetime import date
+        from decimal import Decimal
+
+        company = InsuranceCompany.objects.create(organization=self.org, name="Example Carrier")
+        policy = InsurancePolicy.objects.create(
+            organization=self.org,
+            client=self.client_row,
+            policy_number="POL100",
+            insurance_company=company,
+            premium=Decimal("1200.00"),
+            stage=InsurancePolicy.StageChoices.BOUND,
+            status=InsurancePolicy.StatusChoices.ACTIVE,
+            insurance_type="auto_personal",
+            start_date=date(2026, 6, 1),
+            end_date=date(2026, 12, 1),
+            renewal_date=date(2026, 12, 1),
+        )
+        InsurancePolicyVehicle.objects.create(
+            policy=policy, year=2018, make="Honda", plate_number="ABC1234", vin="1HGCM82633A004352"
+        )
+        InsurancePolicyDriver.objects.create(policy=policy, name="Ahmed Hassan", license_number="D1234567")
+        InsurancePolicyInstallment.objects.create(
+            policy=policy,
+            installment_number=1,
+            due_date=date(2026, 12, 20),
+            amount=Decimal("95.50"),
+        )
+        InsurancePolicy.objects.create(
+            organization=self.org,
+            client=self.client_row,
+            policy_number="Q100",
+            premium=Decimal("9999.00"),
+            stage=InsurancePolicy.StageChoices.QUOTE,
+            insurance_type="general_liability",
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 7, 1),
+        )
+        call_id = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()["call_id"]
+        self._post(
+            reverse("voice-tool"),
+            {
+                "name": "find_client",
+                "arguments": {
+                    "call_id": call_id,
+                    "first_name": "Ahmed",
+                    "last_name": "Hassan",
+                    "phone_number": "7186230134",
+                },
+            },
+        )
+        opened = self._post(reverse("voice-tool"), {"name": "insurance_file", "arguments": {"call_id": call_id}})
+        body = opened.json()
+        self.assertEqual(opened.status_code, 200)
+        say = body["say"]
+        self.assertIn("POL100", say)
+        self.assertIn("Example Carrier", say)
+        self.assertIn("95.50", say)
+        self.assertIn("not a new quote", say)
+        self.assertIn("December 01, 2026", say)
+        self.assertIn("Q100", say)
+        self.assertIn("not a bound policy", say)
+        self.assertNotIn("1200", say)
+        self.assertNotIn("9999", say)
+        self.assertNotIn("premium", json.dumps(body).lower())
+        self.assertIn("/insurance-intake/", body["intake_url"])
+
+    def test_a_quote_opens_one_pipeline_lead_and_later_details_update_it(self):
+        call_id = self._post(reverse("voice-call-start"), {"caller_number": "9175550188"}).json()["call_id"]
+        opened = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {"intent": "quote", "summary": "Wants an auto quote.", "fields": {"first_name": "Lina", "last_name": "Costa"}},
+        )
+        self.assertEqual(opened.status_code, 200)
+        self.assertIn("pipeline", opened.json()["say"])
+        self.assertNotIn("$", opened.json()["say"])
+        lead_id = opened.json()["quote_lead_id"]
+        lead = InsuranceQuoteLead.objects.get(pk=lead_id)
+        self.assertEqual(lead.client_name, "Lina Costa")
+        self.assertEqual(lead.phone, "9175550188")
+        self.assertEqual(InsuranceQuoteLead.objects.count(), 1)
+        filled = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {
+                "intent": "auto",
+                "fields": {
+                    "first_name": "Lina",
+                    "last_name": "Costa",
+                    "city": "Yonkers",
+                    "year": "2019",
+                    "make": "Honda",
+                    "coverage_type": "full",
+                    "driver_license": "D5555555",
+                },
+            },
+        )
+        self.assertEqual(filled.json()["quote_lead_id"], lead_id)
+        self.assertEqual(InsuranceQuoteLead.objects.count(), 1)
+        lead.refresh_from_db()
+        self.assertEqual(lead.insurance_type, "auto_personal")
+        self.assertEqual(lead.city, "Yonkers")
+        self.assertEqual(lead.vehicle_make, "Honda")
+        self.assertEqual(lead.vehicle_year, "2019")
+        self.assertEqual(lead.coverage_type, "full")
+        self.assertEqual(lead.dl_number, "D5555555")
+        self.assertIn("call back with the figures", filled.json()["say"])
+        payment = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {"intent": "monthly_payment", "fields": {"first_name": "Lina", "last_name": "Costa"}},
+        )
+        self.assertIsNone(payment.json()["quote_lead_id"])
+        self.assertEqual(InsuranceQuoteLead.objects.count(), 1)
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, VOICE_AGENT_API_KEY="")
