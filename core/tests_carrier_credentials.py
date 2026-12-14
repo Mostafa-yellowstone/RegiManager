@@ -1,5 +1,5 @@
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
 from .carrier_credentials_models import (
@@ -173,7 +173,7 @@ class LeadBridgeTests(TestCase):
         self.assertEqual(st["Progressive"], "needs_input")
 
 
-class EnginePageTests(TestCase):
+class EnginePageTests(TransactionTestCase):
     def setUp(self):
         from datetime import date
         from .models import InsuranceQuoteLead
@@ -224,7 +224,19 @@ class EnginePageTests(TestCase):
         self.lead.refresh_from_db()
         self.assertEqual(self.lead.quote_details["bodily_injury_limit"], "25/50")
         self.assertEqual(self.lead.gender, "female")
-        with self._inline_jobs():
+        from unittest import mock
+        from .quote_engine import carriers as cmod
+
+        adapter = next(
+            a for a in cmod.get_carriers()
+            if a.key == "progressive"
+        )
+
+        with mock.patch.object(
+            adapter,
+            "quote_fn",
+            return_value=QuoteResult("Progressive", "needs_input")
+        ), self._inline_jobs():
             r = self.client.post(self.url, {"action": "run", "effective_date": "2099-01-01", "bodily_injury_limit": "25/50", "gender": "female"})
         self.assertEqual(r.status_code, 302)
         job = QuoteEngineJob.objects.get()
@@ -356,7 +368,7 @@ class OtpTests(TestCase):
 
 
 
-class FollowUpAndProgressiveTests(TestCase):
+class FollowUpAndProgressiveTests(TransactionTestCase):
     def setUp(self):
         EnginePageTests.setUp(self)
 
