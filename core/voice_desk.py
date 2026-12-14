@@ -24,7 +24,6 @@ from .models import (
     OrganizationMembership,
     Vehicle,
 )
-from .owner_notifications import _owner_manager_memberships
 from .push_notifications import send_push
 from .voice_models import PhoneCall
 
@@ -180,7 +179,6 @@ def start_call(caller_number: str, zoom_call_id: str = "") -> tuple[PhoneCall, b
         caller_number=(caller_number or "").strip()[:40],
         caller_digits=digits if len(digits) == 10 else "",
     )
-    _attach_match(call, digits)
     return call, True
 
 
@@ -190,7 +188,6 @@ def lookup_call(call: PhoneCall, caller_number: str = "") -> PhoneCall:
         call.caller_number = caller_number.strip()[:40]
         call.caller_digits = digits if len(digits) == 10 else ""
         call.client = None
-        _attach_match(call, digits)
         call.save(update_fields=["caller_number", "caller_digits", "client", "updated_at"])
     return call
 
@@ -247,11 +244,18 @@ def save_call(call: PhoneCall, intent: str, summary: str, fields: dict) -> dict:
         "office": _office_card(call),
         "prices": "Do not give a price, a fee, a premium, a quote, or an estimate.",
     }
+    link = payload["office"].get("intake_url") or ""
+    payload["intake_url"] = link
     if office == "declined":
         payload["accepted"] = False
         payload["say"] = (
             "Xpress Insurance Solutions does not write life insurance. "
             "I can help with auto, motorcycle, commercial auto, general liability, or business insurance."
+        )
+    elif profile == "created" and link:
+        payload["say"] = (
+            f"The profile is open. Read this link to the caller so they can finish it: {link}. "
+            "The office will call back with the cost."
         )
     return payload
 
@@ -317,44 +321,132 @@ def finish_call(platform_call_id: str, caller_number: str, transcript: str = "",
 
 
 def match_payload(call: PhoneCall) -> dict:
-    digits = call.caller_digits
-    if len(digits) != 10:
-        return {
-            "call_id": call.id,
-            "caller_digits": digits,
-            "match": "none",
-            "client": None,
-            "candidates": [],
-            "detail": "Need a 10-digit caller number before looking up the office file.",
-        }
-    rows = clients_for_digits(call.organization, digits)
-    real = [row for row in rows if (row.first_name or "").strip().lower() != "caller"]
-    if len(real) == 1:
-        client = real[0]
-        kind = "one"
-    elif len(real) > 1:
-        client = None
-        kind = "many"
-    else:
-        client = None
-        kind = "none"
-    if kind == "one":
-        ask = (
-            f"Ask if you are speaking with {client.first_name} {client.last_name}. "
-            "After they say yes, call client_file and read their vehicles and driver license."
-        )
-    elif kind == "many":
-        ask = "Ask for the last name. Do not guess which file is theirs."
-    else:
-        ask = "Ask for their first and last name and wait. Do not open a profile until you have both."
+    """Do not open a file from the caller id. The name and the number come first."""
+    ask = (
+        "Ask for their first and last name and wait. "
+        "Then ask if the number they are calling from is the phone number on file for that name. "
+        "Do not search before both answers. "
+        "If they say yes, call find_client with the name and this number. "
+        "If they say no, ask for the number on that name, then call find_client with that number and the name. "
+        "After they confirm the person, call client_file, then save_call with the service."
+    )
     return {
         "call_id": call.id,
-        "caller_digits": digits,
-        "match": kind,
-        "client": _public_client(client) if kind == "one" else None,
-        "candidates": [_public_client(row) for row in real[:5]] if kind == "many" else [],
+        "caller_digits": call.caller_digits,
+        "match": "ask" if len(call.caller_digits) == 10 else "none",
+        "client": None,
+        "candidates": [],
         "ask": ask,
     }
+
+
+def find_client(
+    call: PhoneCall,
+    phone: str = "",
+    first_name: str = "",
+    last_name: str = "",
+    plate_number: str = "",
+) -> dict:
+    """Open the file for a number, a name, or a plate. The number they called from stays on the call."""
+    digits = phone_digits(phone)
+    first = (first_name or "").strip()
+    last = (last_name or "").strip()
+    plate = (plate_number or "").strip()
+    if not first or not last:
+        return {
+            "call_id": call.id,
+            "match": "ask",
+            "say": "Ask for the first and last name, and whether this phone belongs to that name, before you search.",
+        }
+    if digits and len(digits) != 10:
+        return {
+            "call_id": call.id,
+            "match": "none",
+            "say": "Ask for the full phone number. Do not read a file yet.",
+        }
+    if not digits and not (first and last) and not plate:
+        return {
+            "call_id": call.id,
+            "match": "none",
+            "say": "Ask for the phone number, the first and last name, or the plate. Do not read a file yet.",
+        }
+    rows = _subject_clients(call.organization, digits, first, last, plate)
+    real = [row for row in rows if (row.first_name or "").strip().lower() != "caller"]
+    collected = dict(call.collected or {})
+    if digits:
+        collected["asked_about_number"] = digits
+    if plate:
+        collected["asked_about_plate"] = plate[:50]
+    call.collected = collected
+    if len(real) == 1:
+        client = real[0]
+        call.client = client
+        call.save(update_fields=["client", "collected", "updated_at"])
+        return {
+            "call_id": call.id,
+            "match": "one",
+            "client_id": client.id,
+            "client": _public_client(client),
+            "say": (
+                f"Ask if they are calling about {client.first_name} {client.last_name}. "
+                "After they say yes, call client_file. "
+                "Read the vehicles, the plates, the registration dates, and the driver license. "
+                "If they say no, ask for the correct name or number. Do not read the file yet."
+            ),
+        }
+    call.save(update_fields=["collected", "updated_at"])
+    if len(real) > 1:
+        return {
+            "call_id": call.id,
+            "match": "many",
+            "candidates": [_public_client(row) for row in real[:5]],
+            "say": "More than one file matches. Ask for the last name or the plate. Do not guess and do not read a file yet.",
+        }
+    return {
+        "call_id": call.id,
+        "match": "none",
+        "say": "No file matches that number or name. Ask them to repeat it. Do not invent a file.",
+    }
+
+
+def _subject_clients(organization, digits: str, first: str, last: str, plate: str) -> list[Client]:
+    groups: list[list[Client]] = []
+    if len(digits) == 10:
+        groups.append(clients_for_digits(organization, digits))
+    if first and last:
+        groups.append(
+            list(
+                Client.objects.filter(
+                    organization=organization,
+                    first_name__iexact=first,
+                    last_name__iexact=last,
+                ).only("id", "first_name", "last_name", "phone_number")
+            )
+        )
+    if plate:
+        groups.append(
+            list(
+                Client.objects.filter(
+                    organization=organization,
+                    vehicles__plate_number__iexact=plate,
+                )
+                .distinct()
+                .only("id", "first_name", "last_name", "phone_number")
+            )
+        )
+    if not groups:
+        return []
+    shared: set[int] | None = None
+    by_id: dict[int, Client] = {}
+    for group in groups:
+        ids = set()
+        for row in group:
+            ids.add(row.id)
+            by_id[row.id] = row
+        shared = ids if shared is None else shared & ids
+    if not shared:
+        return []
+    return [by_id[row_id] for row_id in sorted(shared)]
 
 
 def missing_fields(call: PhoneCall) -> list[str]:
@@ -391,6 +483,8 @@ def _ensure_profile(call: PhoneCall, force: bool = False) -> str:
     data = call.collected or {}
     first = (data.get("first_name") or "").strip()
     last = (data.get("last_name") or "").strip()
+    if first and last and call.client_id and _same_name(call.client, first, last):
+        return "existing"
     rows = clients_for_digits(call.organization, call.caller_digits) if len(call.caller_digits) == 10 else []
     if first and last:
         named = [row for row in rows if _same_name(row, first, last)]
@@ -401,8 +495,6 @@ def _ensure_profile(call: PhoneCall, force: bool = False) -> str:
         if len(rows) == 1 and _is_phone_placeholder(rows[0], call):
             return _rename_placeholder(call, rows[0], first, last)
         return _create_client(call, first, last)
-    if len(rows) == 1:
-        return _link_client(call, rows[0], "existing")
     if call.client_id:
         return "existing"
     if force:
@@ -472,11 +564,9 @@ def _notify_inquiry(call: PhoneCall, created: bool) -> None:
         message = f"{person} is a new caller and needs {label}. Process this for {office_name}."
     else:
         message = f"{person} is requesting {label}. Process this for {office_name}."
-    recipients = list(
-        OrganizationMembership.objects.filter(organization=call.organization, is_active=True).select_related("user")
-    )
+    bells, email_to = _alert_lists(call)
     url = reverse("client-detail", args=[call.client_id])
-    for membership in recipients:
+    for membership in bells:
         Notification.objects.create(
             user=membership.user,
             organization=call.organization,
@@ -489,13 +579,13 @@ def _notify_inquiry(call: PhoneCall, created: bool) -> None:
             data={"call_id": call.id, "kind": kind, "intent": call.intent, "service": service, "office": (call.collected or {}).get("office") or ""},
         )
     send_push(
-        [membership.user_id for membership in recipients],
+        [membership.user_id for membership in bells],
         organization_id=call.organization_id,
         title=title,
         body=message,
         data={"type": "phone_inquiry", "client_id": call.client_id, "call_id": call.id},
     )
-    _email_inquiry(recipients, title, message, url)
+    _email_inquiry(email_to, title, message, url)
     collected = dict(call.collected or {})
     collected["notified_inquiry"] = stamp
     call.collected = collected
@@ -532,6 +622,26 @@ def _inquiry_label(call: PhoneCall) -> tuple[str, str]:
     if call.intent in {PhoneCall.Intent.REGISTRATION, PhoneCall.Intent.PLATE_TRANSFER}:
         return "dmv", "Xpress Plates"
     return "inquiry", "Xpress Business Group"
+
+
+def _alert_lists(call: PhoneCall) -> tuple[list, list]:
+    """Owners see every bell. Email goes only to the desk that handles the service."""
+    qs = OrganizationMembership.objects.filter(organization=call.organization, is_active=True).select_related("user")
+    owners = list(qs.filter(role=OrganizationMembership.Role.OWNER))
+    kind, _title = _inquiry_label(call)
+    agents = []
+    if kind == "dmv":
+        agents = list(qs.filter(can_use_psb_portal=True).exclude(role=OrganizationMembership.Role.OWNER))
+    elif kind in {"insurance", "hamza", "life"}:
+        agents = list(qs.filter(can_deal_with_insurance=True).exclude(role=OrganizationMembership.Role.OWNER))
+    bells = []
+    seen = set()
+    for membership in owners + agents:
+        if membership.user_id in seen:
+            continue
+        seen.add(membership.user_id)
+        bells.append(membership)
+    return bells, agents
 
 
 def _stored_name(call: PhoneCall) -> tuple[str, str]:
@@ -660,13 +770,6 @@ def _spoken_person_name(text: str) -> tuple[str, str]:
     if len(words) < 2:
         return "", ""
     return words[0], " ".join(words[1:])
-
-
-def _attach_match(call: PhoneCall, digits: str) -> None:
-    rows = clients_for_digits(call.organization, digits)
-    if len(rows) == 1:
-        call.client = rows[0]
-        call.save(update_fields=["client", "updated_at"])
 
 
 def _public_client(client: Client | None) -> dict | None:
@@ -954,26 +1057,28 @@ def client_file(call: PhoneCall) -> dict:
             "say": "Ask for their first and last name before you read a file.",
         }
     client = call.client
-    vehicles = [
-        {
-            "id": row.id,
-            "year": row.year,
-            "make": row.make,
-            "model": row.model,
-            "plate_number": row.plate_number,
-            "vin": row.vin,
-        }
-        for row in client.vehicles.all().order_by("id")
-    ]
+    vehicles = []
     cars = []
-    for row in vehicles:
-        cars.append(
-            " ".join(
-                part
-                for part in (str(row["year"] or ""), row["make"], row["model"], row["plate_number"])
-                if part
-            )
+    for row in client.vehicles.all().order_by("id"):
+        expires = row.registration_expiration_date.strftime("%B %d, %Y") if row.registration_expiration_date else ""
+        vehicles.append(
+            {
+                "id": row.id,
+                "year": row.year,
+                "make": row.make,
+                "model": row.model,
+                "plate_number": row.plate_number,
+                "vin": row.vin,
+                "registration_expiration": expires,
+            }
         )
+        label = " ".join(
+            part for part in (str(row.year or ""), row.make, row.model, row.plate_number) if part
+        )
+        if expires:
+            label = f"{label}, registration expires {expires}"
+        if label:
+            cars.append(label)
     car_say = "The file has these vehicles: " + "; ".join(cars) + "." if cars else "The file has no vehicles yet."
     license_number = (client.driver_license or "").strip()
     license_say = (
@@ -1035,10 +1140,15 @@ def add_vehicle(call: PhoneCall, fields: dict) -> dict:
         content=f"Phone call #{call.id} added vehicle {label}, VIN {vin}. Staff still process it.",
     )
     _notify_inquiry(call, created=False)
+    link = _office_card(call).get("intake_url") or ""
     return {
         "added": True,
         "vehicle_id": vehicle.id,
-        "say": f"I added {label} to the file. The office still has to process it. I did not give a price.",
+        "intake_url": link,
+        "say": (
+            f"I added {label} to the file. Read this link to the caller so they can finish the papers: {link}. "
+            "The office still has to process it. I did not give a price."
+        ),
     }
 
 
@@ -1128,11 +1238,7 @@ def _flag_license(call: PhoneCall, message: str) -> None:
     if collected.get("notified_license") == stamp:
         return
     url = reverse("client-detail", args=[call.client_id])
-    recipients = list(_owner_manager_memberships(call.organization))
-    assignee = _assignee(call)
-    seen = {membership.user_id for membership in recipients}
-    if assignee is not None and assignee.user_id not in seen:
-        recipients.append(assignee)
+    recipients, _email_to = _alert_lists(call)
     for membership in recipients:
         Notification.objects.create(
             user=membership.user,

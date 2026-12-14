@@ -10,6 +10,7 @@ from .voice_desk import (
     add_vehicle,
     client_file,
     confirm_license,
+    find_client,
     handoff_call,
     match_payload,
     save_call,
@@ -21,8 +22,8 @@ INSTRUCTIONS = (
     "You are the receptionist for Xpress Business Group. Speak the caller's language. "
     "Say once, at the start, that the call may be recorded. "
     "Your first tool call is start_call. Do what the ask field says before anything else. "
-    "If match is none, ask for the first and last name and wait. Then call save_call with first_name and last_name. "
-    "If match is one, ask if that is who is calling. After they say yes, call client_file. "
+    "Ask for the first and last name, then ask if this phone number belongs to that name, before find_client. "
+    "After they confirm the person, call client_file. "
     "Read the vehicles and the driver license from client_file and ask them to confirm. "
     "If they want another vehicle, call add_vehicle with the VIN, year, make, model, and plate. "
     "Then ask which service they need. "
@@ -71,8 +72,19 @@ def agent_brief() -> dict:
                 "parameters": {"call_id": "number from start_call"},
             },
             {
+                "name": "find_client",
+                "description": "Look up a file by a different phone number, a first and last name, or a plate. Does not replace the number they called from.",
+                "parameters": {
+                    "call_id": "number from start_call",
+                    "phone_number": "string, optional",
+                    "first_name": "string, optional",
+                    "last_name": "string, optional",
+                    "plate_number": "string, optional",
+                },
+            },
+            {
                 "name": "client_file",
-                "description": "After the caller confirms their name, read the vehicles and driver license on the file.",
+                "description": "After the caller confirms the name, read the vehicles, registration dates, and driver license on that file.",
                 "parameters": {"call_id": "number from start_call"},
             },
             {
@@ -115,6 +127,15 @@ def dispatch_tool(name: str, arguments: dict, platform_call_id: str = "") -> dic
         )
     if tool == "account_lookup":
         return account_lookup(call)
+    if tool == "find_client":
+        fields = fields_from_tool_args(args)
+        return find_client(
+            call,
+            phone=str(args.get("phone_number") or args.get("caller_number") or fields.get("phone_number") or ""),
+            first_name=str(args.get("first_name") or fields.get("first_name") or ""),
+            last_name=str(args.get("last_name") or fields.get("last_name") or ""),
+            plate_number=str(args.get("plate_number") or fields.get("plate_number") or ""),
+        )
     if tool == "client_file":
         return client_file(call)
     if tool == "add_vehicle":

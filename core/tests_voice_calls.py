@@ -88,10 +88,10 @@ class VoiceCallApiTests(TestCase):
         )
         self.assertEqual(first.status_code, 201)
         body = first.json()
-        self.assertEqual(body["match"], "one")
-        self.assertEqual(body["client"]["first_name"], "Ahmed")
-        self.assertNotIn("phone_number", body["client"])
-        self.assertNotIn("driver_license", body["client"])
+        self.assertEqual(body["match"], "ask")
+        self.assertIsNone(body["client"])
+        self.assertNotIn("Ahmed", json.dumps(body))
+        self.assertIsNone(PhoneCall.objects.get(pk=body["call_id"]).client_id)
         again = self._post(
             reverse("voice-call-start"),
             {"caller_number": "7186230134", "zoom_call_id": "zoom-1"},
@@ -108,17 +108,35 @@ class VoiceCallApiTests(TestCase):
             phone_number="7186230134",
         )
         started = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()
-        self.assertEqual(started["match"], "many")
+        self.assertEqual(started["match"], "ask")
         self.assertIsNone(started["client"])
-        self.assertEqual(len(started["candidates"]), 2)
-        self.assertNotIn("phone", json.dumps(started["candidates"]))
         call = PhoneCall.objects.get(pk=started["call_id"])
+        self.assertIsNone(call.client_id)
+        found = self._post(
+            reverse("voice-tool"),
+            {"name": "find_client", "arguments": {"call_id": call.id, "phone_number": "7186230134"}},
+        )
+        self.assertEqual(found.json()["match"], "ask")
+        call.refresh_from_db()
         self.assertIsNone(call.client_id)
 
     def test_deleted_client_is_not_a_match(self):
         self.client_row.delete()
         started = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()
-        self.assertEqual(started["match"], "none")
+        self.assertEqual(started["match"], "ask")
+        found = self._post(
+            reverse("voice-tool"),
+            {
+                "name": "find_client",
+                "arguments": {
+                    "call_id": started["call_id"],
+                    "first_name": "Ahmed",
+                    "last_name": "Hassan",
+                    "phone_number": "7186230134",
+                },
+            },
+        )
+        self.assertEqual(found.json()["match"], "none")
 
     def test_save_known_client_writes_a_note_and_leaves_the_file_alone(self):
         call_id = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()["call_id"]
@@ -127,7 +145,13 @@ class VoiceCallApiTests(TestCase):
             {
                 "intent": "registration",
                 "summary": "Wants to renew the registration.",
-                "fields": {"vin": "1HGCM82633A004352", "ssn": "123-45-6789", "plate_number": "ABC1234"},
+                "fields": {
+                    "first_name": "Ahmed",
+                    "last_name": "Hassan",
+                    "vin": "1HGCM82633A004352",
+                    "ssn": "123-45-6789",
+                    "plate_number": "ABC1234",
+                },
             },
         )
         self.assertEqual(saved.status_code, 200)
@@ -150,6 +174,8 @@ class VoiceCallApiTests(TestCase):
         self.assertEqual(note_row.title, "Xpress Plates")
         self.assertIn("requesting", note_row.message)
         self.assertEqual(note_row.client_id, self.client_row.id)
+        self.assertTrue(Notification.objects.filter(user=self.dmv, client=self.client_row, title="Xpress Plates").exists())
+        self.assertFalse(Notification.objects.filter(user=self.ins, client=self.client_row).exists())
 
     def test_unknown_caller_becomes_a_profile_and_a_dmv_notification(self):
         call_id = self._post(reverse("voice-call-start"), {"caller_number": "9175550100"}).json()["call_id"]
@@ -159,6 +185,7 @@ class VoiceCallApiTests(TestCase):
         )
         self.assertTrue(early.json()["profile_created"])
         self.assertIsNone(early.json()["intake_id"])
+        self.assertIn("/intake/", early.json()["say"])
         profile = Client.objects.get(last_name="Costa")
         self.assertEqual(profile.first_name, "Lina")
         self.assertEqual(profile.phone_number, "9175550100")
@@ -192,6 +219,8 @@ class VoiceCallApiTests(TestCase):
         alert = Notification.objects.get(user=self.owner, client=profile)
         self.assertEqual(alert.title, "Xpress Insurance")
         self.assertIn("new caller", alert.message)
+        self.assertTrue(Notification.objects.filter(user=self.ins, client=profile, title="Xpress Insurance").exists())
+        self.assertFalse(Notification.objects.filter(user=self.dmv, client=profile).exists())
         again = self._post(
             reverse("voice-call-save", args=[call_id]),
             {"intent": "insurance", "fields": {"make": "Toyota"}},
@@ -252,8 +281,8 @@ class VoiceCallApiTests(TestCase):
         )
         self.assertEqual(started.status_code, 200)
         result = started.json()["results"][0]["result"]
-        self.assertEqual(result["match"], "one")
-        self.assertEqual(result["client"]["first_name"], "Ahmed")
+        self.assertEqual(result["match"], "ask")
+        self.assertIsNone(result["client"])
         call = PhoneCall.objects.get(pk=result["call_id"])
         self.assertEqual(call.zoom_call_id, "platform-1")
         handed = self._post(
@@ -279,8 +308,9 @@ class VoiceCallApiTests(TestCase):
         )
         self.assertEqual(started.status_code, 200)
         body = started.json()
-        self.assertEqual(body["match"], "one")
-        self.assertEqual(body["client"]["first_name"], "Ahmed")
+        self.assertEqual(body["match"], "ask")
+        self.assertIsNone(body["client"])
+        self.assertNotIn("Ahmed", json.dumps(body))
         self.assertEqual(PhoneCall.objects.get(pk=body["call_id"]).zoom_call_id, "retell-1")
 
     def test_short_number_and_bad_intent(self):
@@ -400,6 +430,18 @@ class VoiceCallApiTests(TestCase):
             next_payment_amount="95.50",
         )
         call_id = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()["call_id"]
+        self._post(
+            reverse("voice-tool"),
+            {
+                "name": "find_client",
+                "arguments": {
+                    "call_id": call_id,
+                    "first_name": "Ahmed",
+                    "last_name": "Hassan",
+                    "phone_number": "7186230134",
+                },
+            },
+        )
         self._post(reverse("voice-call-save", args=[call_id]), {"intent": "payment_due", "fields": {}})
         looked = self._post(reverse("voice-tool"), {"name": "account_lookup", "arguments": {"call_id": call_id}})
         self.assertEqual(looked.status_code, 200)
@@ -429,6 +471,10 @@ class VoiceCallApiTests(TestCase):
     def test_inquiry_email_goes_to_the_office(self):
         self.owner.email = "owner@xpress.test"
         self.owner.save(update_fields=["email"])
+        self.dmv.email = "dmv@xpress.test"
+        self.dmv.save(update_fields=["email"])
+        self.ins.email = "ins@xpress.test"
+        self.ins.save(update_fields=["email"])
         call_id = self._post(reverse("voice-call-start"), {"caller_number": "9175550166"}).json()["call_id"]
         saved = self._post(
             reverse("voice-call-save", args=[call_id]),
@@ -436,8 +482,22 @@ class VoiceCallApiTests(TestCase):
         )
         self.assertTrue(saved.json()["profile_created"])
         self.assertEqual(len(mail.outbox), 1)
-        self.assertEqual(mail.outbox[0].to, ["owner@xpress.test"])
+        self.assertEqual(mail.outbox[0].to, ["dmv@xpress.test"])
+        self.assertNotIn("owner@xpress.test", mail.outbox[0].to)
         self.assertIn("Omar Said", mail.outbox[0].body)
+        profile = Client.objects.get(last_name="Said")
+        self.assertTrue(Notification.objects.filter(user=self.owner, client=profile).exists())
+        self.assertFalse(Notification.objects.filter(user=self.ins, client=profile).exists())
+        insurance = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {"intent": "insurance", "fields": {"first_name": "Omar", "last_name": "Said", "year": "2019", "make": "Honda"}},
+        )
+        self.assertEqual(insurance.status_code, 200)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(mail.outbox[1].to, ["ins@xpress.test"])
+        self.assertNotIn("owner@xpress.test", mail.outbox[1].to)
+        self.assertTrue(Notification.objects.filter(user=self.owner, client=profile, title="Xpress Insurance").exists())
+        self.assertFalse(Notification.objects.filter(user=self.dmv, client=profile, title="Xpress Insurance").exists())
 
     def test_a_call_still_lands_when_several_offices_exist(self):
         xpress = Organization.objects.create(name="Xpress Business Group", city="Yonkers", state="NY")
@@ -461,6 +521,18 @@ class VoiceCallApiTests(TestCase):
         self.client_row.save(update_fields=["driver_license"])
         Vehicle.objects.create(client=self.client_row, vin="1HGCM82633A004352", year=2018, make="Honda", model="Civic", plate_number="ABC1234")
         call_id = self._post(reverse("voice-call-start"), {"caller_number": "7186230134"}).json()["call_id"]
+        self._post(
+            reverse("voice-tool"),
+            {
+                "name": "find_client",
+                "arguments": {
+                    "call_id": call_id,
+                    "first_name": "Ahmed",
+                    "last_name": "Hassan",
+                    "phone_number": "7186230134",
+                },
+            },
+        )
         opened = self._post(reverse("voice-tool"), {"name": "client_file", "arguments": {"call_id": call_id}})
         body = opened.json()
         self.assertEqual(body["driver_license"], "D1234567")
@@ -474,8 +546,76 @@ class VoiceCallApiTests(TestCase):
             },
         )
         self.assertTrue(added.json()["added"])
+        self.assertIn("/intake/", added.json()["say"])
         self.assertTrue(self.client_row.vehicles.filter(vin="2HGCM82633A004353").exists())
         self.assertEqual(ServiceRecord.objects.count(), 0)
+
+    def test_a_different_number_or_plate_opens_that_clients_file(self):
+        from datetime import date
+
+        self.client_row.driver_license = "D1234567"
+        self.client_row.save(update_fields=["driver_license"])
+        Vehicle.objects.create(
+            client=self.client_row,
+            vin="1HGCM82633A004352",
+            year=2018,
+            make="Honda",
+            model="Civic",
+            plate_number="ABC1234",
+            registration_expiration_date=date(2026, 3, 1),
+        )
+        Client.objects.create(
+            organization=self.org,
+            first_name="Ahmed",
+            last_name="Hassan",
+            phone_number="9175550100",
+        )
+        started = self._post(reverse("voice-call-start"), {"caller_number": "9175550199"})
+        call_id = started.json()["call_id"]
+        by_phone = self._post(
+            reverse("voice-tool"),
+            {
+                "name": "find_client",
+                "arguments": {
+                    "call_id": call_id,
+                    "first_name": "Ahmed",
+                    "last_name": "Hassan",
+                    "phone_number": "718-623-0134",
+                },
+            },
+        )
+        self.assertEqual(by_phone.json()["match"], "one")
+        self.assertEqual(by_phone.json()["client_id"], self.client_row.id)
+        call = PhoneCall.objects.get(pk=call_id)
+        self.assertEqual(call.caller_number, "9175550199")
+        self.assertEqual(call.client_id, self.client_row.id)
+        opened = self._post(reverse("voice-tool"), {"name": "client_file", "arguments": {"call_id": call_id}})
+        self.assertIn("March 01, 2026", opened.json()["say"])
+        self.assertEqual(opened.json()["driver_license"], "D1234567")
+        by_plate = self._post(
+            reverse("voice-tool"),
+            {
+                "name": "find_client",
+                "arguments": {
+                    "call_id": call_id,
+                    "first_name": "Ahmed",
+                    "last_name": "Hassan",
+                    "plate_number": "ABC1234",
+                },
+            },
+        )
+        self.assertEqual(by_plate.json()["match"], "one")
+        by_name = self._post(
+            reverse("voice-tool"),
+            {"name": "find_client", "arguments": {"call_id": call_id, "first_name": "Ahmed", "last_name": "Hassan"}},
+        )
+        self.assertEqual(by_name.json()["match"], "many")
+        saved = self._post(
+            reverse("voice-call-save", args=[call_id]),
+            {"intent": "registration", "fields": {"first_name": "Ahmed", "last_name": "Hassan"}},
+        )
+        self.assertEqual(saved.json()["client_id"], self.client_row.id)
+        self.assertFalse(saved.json()["profile_created"])
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, VOICE_AGENT_API_KEY="")
