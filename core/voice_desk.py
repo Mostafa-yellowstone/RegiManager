@@ -276,25 +276,29 @@ def save_call(call: PhoneCall, intent: str, summary: str, fields: dict) -> dict:
     elif service in _QUOTE_PIPELINE and quote_lead is not None:
         still = payload["missing"]
         if still:
-            nxt = still[0].replace("_", " ")
-            payload["say"] = (
-                "The quote is in the pipeline. "
-                f"Ask for the next missing item only: {nxt}. "
-                "Then call save_call again with intent quote. Do not give a price."
-            )
+            payload["say"] = _next_quote_question(still[0])
         else:
-            payload["say"] = (
-                "The quote is in the pipeline with what they gave. "
-                "Someone from the office will call back with the figures. Do not give a price."
-            )
-        if link:
-            payload["say"] += f" Read this link if they want to finish the papers: {link}."
+            payload["say"] = "Someone from the office will call back with the figures."
+            if link:
+                payload["say"] += f" You can also finish the papers here: {link}."
     elif profile == "created" and link:
         payload["say"] = (
             f"The profile is open. Read this link to the caller so they can finish it: {link}. "
             "The office will call back with the cost."
         )
     return payload
+
+
+def _next_quote_question(missing: str) -> str:
+    questions = {
+        "city": "What city is the vehicle kept in?",
+        "vehicle": "What is the year, make, and model, or the VIN?",
+        "coverage": "Do you want liability only, or full coverage?",
+        "driver_license": "What is the driver license number?",
+        "first_name": "What is your first and last name?",
+        "last_name": "What is your first and last name?",
+    }
+    return questions.get(missing, "What else should I add to the quote?")
 
 
 def _upsert_quote_lead(call: PhoneCall, profile: str):
@@ -449,9 +453,11 @@ def match_payload(call: PhoneCall) -> dict:
         "Ask for their first and last name and wait. "
         "Then ask if the number they are calling from is the phone number on file for that name. "
         "Do not search before both answers. "
-        "If they say yes, call find_client with the name and this number. "
-        "If they say no, ask for the number on that name, then call find_client with that number and the name. "
-        "After they confirm the person, call client_file, then save_call with the service."
+        "Then call find_client with the name and the number they confirmed. "
+        "Any one of those details is enough to find a file. "
+        "If several people come back, read the list once and ask which person, then call find_client with that client_id. "
+        "After they confirm the person, call client_file, then save_call with the service. "
+        "If the first detail misses, ask for a plate, a policy number, a VIN, or a driver license and search again."
     )
     return {
         "call_id": call.id,
@@ -469,107 +475,182 @@ def find_client(
     first_name: str = "",
     last_name: str = "",
     plate_number: str = "",
+    vin: str = "",
+    driver_license: str = "",
+    policy_number: str = "",
+    email: str = "",
+    client_id: str = "",
 ) -> dict:
-    """Open the file for a number, a name, or a plate. The number they called from stays on the call."""
+    """Any one detail can find a file. The number they called from stays on the call."""
+    if str(client_id or "").strip().isdigit():
+        return _choose_listed_client(call, int(client_id))
     digits = phone_digits(phone)
     first = (first_name or "").strip()
     last = (last_name or "").strip()
+    if first and not last and " " in first:
+        parts = first.split()
+        first, last = parts[0], parts[-1]
     plate = (plate_number or "").strip()
-    if not first or not last:
+    vin = (vin or "").strip()
+    license_number = (driver_license or "").strip()
+    policy_number = (policy_number or "").strip()
+    email = (email or "").strip()
+    has_other = bool(first or last or plate or vin or license_number or policy_number or email)
+    if digits and len(digits) != 10 and not has_other:
+        return {
+            "call_id": call.id,
+            "match": "none",
+            "say": "What is the full phone number?",
+        }
+    if not (len(digits) == 10 or has_other):
         return {
             "call_id": call.id,
             "match": "ask",
-            "say": "Ask for the first and last name, and whether this phone belongs to that name, before you search.",
+            "say": "What is the name, phone number, plate, policy number, VIN, or driver license?",
         }
-    if digits and len(digits) != 10:
-        return {
-            "call_id": call.id,
-            "match": "none",
-            "say": "Ask for the full phone number. Do not read a file yet.",
-        }
-    if not digits and not (first and last) and not plate:
-        return {
-            "call_id": call.id,
-            "match": "none",
-            "say": "Ask for the phone number, the first and last name, or the plate. Do not read a file yet.",
-        }
-    rows = _subject_clients(call.organization, digits, first, last, plate)
-    real = [row for row in rows if (row.first_name or "").strip().lower() != "caller"]
+    rows = _subject_clients(
+        call.organization, digits, first, last, plate, vin, license_number, policy_number, email
+    )
     collected = dict(call.collected or {})
-    if digits:
+    if len(digits) == 10:
         collected["asked_about_number"] = digits
     if plate:
         collected["asked_about_plate"] = plate[:50]
     call.collected = collected
-    if len(real) == 1:
-        client = real[0]
+    call.save(update_fields=["collected", "updated_at"])
+    if len(rows) == 1:
+        client = rows[0]
         call.client = client
-        call.save(update_fields=["client", "collected", "updated_at"])
+        call.save(update_fields=["client", "updated_at"])
         return {
             "call_id": call.id,
             "match": "one",
             "client_id": client.id,
             "client": _public_client(client),
-            "say": (
-                f"Ask if they are calling about {client.first_name} {client.last_name}. "
-                "After they say yes, call client_file. "
-                "Read the vehicles, the plates, the registration dates, and the driver license. "
-                "If they say no, ask for the correct name or number. Do not read the file yet."
-            ),
+            "candidates": [_candidate_public(client)],
+            "say": f"I found {_candidate_line(client)}. Is that the right person?",
         }
-    call.save(update_fields=["collected", "updated_at"])
-    if len(real) > 1:
+    if len(rows) > 1:
+        shown = rows[:8]
+        listing = " ".join(f"{index}. {_candidate_line(row)}" for index, row in enumerate(shown, start=1))
         return {
             "call_id": call.id,
             "match": "many",
-            "candidates": [_public_client(row) for row in real[:5]],
-            "say": "More than one file matches. Ask for the last name or the plate. Do not guess and do not read a file yet.",
+            "client": None,
+            "candidates": [_candidate_public(row) for row in shown],
+            "say": f"I found more than one file. Which person is it? {listing}",
         }
     return {
         "call_id": call.id,
         "match": "none",
-        "say": "No file matches that number or name. Ask them to repeat it. Do not invent a file.",
+        "client": None,
+        "candidates": [],
+        "say": "I did not find a file with that. What is a plate, a policy number, a VIN, or a driver license I can try?",
     }
 
 
-def _subject_clients(organization, digits: str, first: str, last: str, plate: str) -> list[Client]:
-    groups: list[list[Client]] = []
+def _subject_clients(
+    organization,
+    digits: str,
+    first: str,
+    last: str,
+    plate: str,
+    vin: str = "",
+    driver_license: str = "",
+    policy_number: str = "",
+    email: str = "",
+) -> list[Client]:
+    """A hit on any one detail is enough. The phone does not have to match the name."""
+    from django.db.models import Q
+
+    found: dict[int, Client] = {}
+
+    def add(rows) -> None:
+        for row in rows:
+            if (row.first_name or "").strip().lower() == "caller":
+                continue
+            found[row.id] = row
+
     if len(digits) == 10:
-        groups.append(clients_for_digits(organization, digits))
+        add(clients_for_digits(organization, digits))
+    named = Client.objects.filter(organization=organization)
     if first and last:
-        groups.append(
-            list(
-                Client.objects.filter(
-                    organization=organization,
-                    first_name__iexact=first,
-                    last_name__iexact=last,
-                ).only("id", "first_name", "last_name", "phone_number")
-            )
+        add(named.filter(first_name__iexact=first, last_name__iexact=last))
+    elif last:
+        add(named.filter(last_name__iexact=last))
+    elif first:
+        add(named.filter(first_name__iexact=first))
+    if email:
+        add(named.filter(email__iexact=email))
+    if driver_license:
+        add(named.filter(driver_license__iexact=driver_license))
+        add(
+            Client.objects.filter(
+                organization=organization,
+                insurance_policies__policy_drivers__license_number__iexact=driver_license,
+            ).distinct()
         )
     if plate:
-        groups.append(
-            list(
-                Client.objects.filter(
-                    organization=organization,
-                    vehicles__plate_number__iexact=plate,
-                )
-                .distinct()
-                .only("id", "first_name", "last_name", "phone_number")
-            )
+        add(
+            Client.objects.filter(organization=organization, vehicles__plate_number__iexact=plate).distinct()
         )
-    if not groups:
-        return []
-    shared: set[int] | None = None
-    by_id: dict[int, Client] = {}
-    for group in groups:
-        ids = set()
-        for row in group:
-            ids.add(row.id)
-            by_id[row.id] = row
-        shared = ids if shared is None else shared & ids
-    if not shared:
-        return []
-    return [by_id[row_id] for row_id in sorted(shared)]
+        add(
+            Client.objects.filter(
+                organization=organization,
+                insurance_policies__policy_vehicles__plate_number__iexact=plate,
+            ).distinct()
+        )
+    if vin:
+        add(Client.objects.filter(organization=organization).filter(Q(vehicles__vin__iexact=vin) | Q(insurance_policies__vin__iexact=vin)).distinct())
+    if policy_number:
+        add(
+            Client.objects.filter(
+                organization=organization,
+                insurance_policies__policy_number__iexact=policy_number,
+            ).distinct()
+        )
+    return [found[row_id] for row_id in sorted(found)]
+
+
+def _candidate_public(client: Client) -> dict:
+    plate = client.vehicles.exclude(plate_number="").values_list("plate_number", flat=True).first() or ""
+    policy = client.insurance_policies.values_list("policy_number", flat=True).first() or ""
+    tail = phone_digits(client.phone_number)[-4:]
+    return {
+        "id": client.id,
+        "first_name": client.first_name,
+        "last_name": client.last_name,
+        "hint": plate or policy or (f"phone ending {tail}" if tail else ""),
+    }
+
+
+def _candidate_line(client: Client) -> str:
+    card = _candidate_public(client)
+    hint = f", {card['hint']}" if card["hint"] else ""
+    return f"{card['first_name']} {card['last_name']}{hint}"
+
+
+def _choose_listed_client(call: PhoneCall, client_id: int) -> dict:
+    client = Client.objects.filter(pk=client_id, organization=call.organization).first()
+    if client is None or (client.first_name or "").strip().lower() == "caller":
+        return {
+            "call_id": call.id,
+            "match": "none",
+            "say": "I do not have that choice. Which person on the list should I open?",
+        }
+    _link_client(call, client, "existing")
+    if not (call.summary or "").strip():
+        call.summary = "Caller selected this file."
+        call.save(update_fields=["summary", "updated_at"])
+    _upsert_note(call)
+    _notify_inquiry(call, created=False)
+    return {
+        "call_id": call.id,
+        "match": "one",
+        "client_id": client.id,
+        "client": _public_client(client),
+        "say": f"I have the file for {client.first_name} {client.last_name}.",
+    }
 
 
 def missing_fields(call: PhoneCall) -> list[str]:
@@ -627,6 +708,19 @@ def _ensure_profile(call: PhoneCall, force: bool = False) -> str:
             return ""
         if len(rows) == 1 and _is_phone_placeholder(rows[0], call):
             return _rename_placeholder(call, rows[0], first, last)
+        same_name = [
+            row
+            for row in Client.objects.filter(
+                organization=call.organization,
+                first_name__iexact=first,
+                last_name__iexact=last,
+            )
+            if (row.first_name or "").strip().lower() != "caller"
+        ]
+        if len(same_name) == 1:
+            return _link_client(call, same_name[0], "existing")
+        if len(same_name) > 1:
+            return ""
         return _create_client(call, first, last)
     if call.client_id:
         return "existing"

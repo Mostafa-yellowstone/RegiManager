@@ -122,7 +122,10 @@ class VoiceCallApiTests(TestCase):
             reverse("voice-tool"),
             {"name": "find_client", "arguments": {"call_id": call.id, "phone_number": "7186230134"}},
         )
-        self.assertEqual(found.json()["match"], "ask")
+        self.assertEqual(found.json()["match"], "many")
+        self.assertIn("Ahmed Hassan", found.json()["say"])
+        self.assertIn("Other Person", found.json()["say"])
+        self.assertNotIn("no profile", found.json()["say"])
         call.refresh_from_db()
         self.assertIsNone(call.client_id)
 
@@ -590,8 +593,15 @@ class VoiceCallApiTests(TestCase):
                 },
             },
         )
-        self.assertEqual(by_phone.json()["match"], "one")
-        self.assertEqual(by_phone.json()["client_id"], self.client_row.id)
+        self.assertEqual(by_phone.json()["match"], "many")
+        self.assertNotIn("no profile", by_phone.json()["say"])
+        chosen = self._post(
+            reverse("voice-tool"),
+            {"name": "find_client", "arguments": {"call_id": call_id, "client_id": self.client_row.id}},
+        )
+        self.assertEqual(chosen.json()["client_id"], self.client_row.id)
+        self.assertTrue(ClientNote.objects.filter(client=self.client_row).exists())
+        self.assertTrue(Notification.objects.filter(client=self.client_row, user=self.owner).exists())
         call = PhoneCall.objects.get(pk=call_id)
         self.assertEqual(call.caller_number, "9175550199")
         self.assertEqual(call.client_id, self.client_row.id)
@@ -610,7 +620,8 @@ class VoiceCallApiTests(TestCase):
                 },
             },
         )
-        self.assertEqual(by_plate.json()["match"], "one")
+        self.assertIn("Ahmed Hassan", by_plate.json()["say"])
+        self.assertNotIn("no profile", by_plate.json()["say"])
         by_name = self._post(
             reverse("voice-tool"),
             {"name": "find_client", "arguments": {"call_id": call_id, "first_name": "Ahmed", "last_name": "Hassan"}},
@@ -697,8 +708,8 @@ class VoiceCallApiTests(TestCase):
             {"intent": "quote", "summary": "Wants an auto quote.", "fields": {"first_name": "Lina", "last_name": "Costa"}},
         )
         self.assertEqual(opened.status_code, 200)
-        self.assertIn("pipeline", opened.json()["say"])
-        self.assertNotIn("$", opened.json()["say"])
+        self.assertEqual(opened.json()["say"], "What city is the vehicle kept in?")
+        self.assertNotIn("got it", opened.json()["say"].lower())
         lead_id = opened.json()["quote_lead_id"]
         lead = InsuranceQuoteLead.objects.get(pk=lead_id)
         self.assertEqual(lead.client_name, "Lina Costa")

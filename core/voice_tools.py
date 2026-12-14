@@ -74,13 +74,18 @@ def agent_brief() -> dict:
             },
             {
                 "name": "find_client",
-                "description": "Look up a file by a different phone number, a first and last name, or a plate. Does not replace the number they called from.",
+                "description": "Find a file from any one detail: phone, first and last name, plate, VIN, policy number, driver license, or email. If several people match, read the list and call this again with client_id. Does not replace the number they called from.",
                 "parameters": {
                     "call_id": "number from start_call",
                     "phone_number": "string, optional",
                     "first_name": "string, optional",
                     "last_name": "string, optional",
                     "plate_number": "string, optional",
+                    "vin": "string, optional",
+                    "policy_number": "string, optional",
+                    "driver_license": "string, optional",
+                    "email": "string, optional",
+                    "client_id": "number from the list, after they pick a person",
                 },
             },
             {
@@ -141,6 +146,11 @@ def dispatch_tool(name: str, arguments: dict, platform_call_id: str = "") -> dic
             first_name=str(args.get("first_name") or fields.get("first_name") or ""),
             last_name=str(args.get("last_name") or fields.get("last_name") or ""),
             plate_number=str(args.get("plate_number") or fields.get("plate_number") or ""),
+            vin=str(args.get("vin") or fields.get("vin") or ""),
+            driver_license=str(args.get("driver_license") or fields.get("driver_license") or ""),
+            policy_number=str(args.get("policy_number") or fields.get("policy_number") or ""),
+            email=str(args.get("email") or fields.get("email") or ""),
+            client_id=str(args.get("client_id") or fields.get("client_id") or ""),
         )
     if tool == "insurance_file":
         return insurance_file(call)
