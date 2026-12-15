@@ -658,12 +658,51 @@ class WorkflowRouteTests(SimpleTestCase):
 
 class MailboxAndNavTests(SimpleTestCase):
     def test_mailbox_text_returns_one_code_and_a_missing_profile_returns_none(self):
-        from quote_runner.gmail_otp import read_authorized_code
+        from datetime import datetime, timedelta, timezone
+        from pathlib import Path
+        from quote_runner.gmail_otp import MailboxUnavailable, code_for_current_attempt, read_authorized_code
 
-        self.assertIsNone(read_authorized_code(""))
-        code = read_authorized_code("C:/profiles", fetch=lambda folder: "Your Progressive verification code is 482913. It expires in 10 minutes.")
-        self.assertEqual(code, "482913")
-        self.assertIsNone(read_authorized_code("C:/profiles", fetch=lambda folder: "nothing to read"))
+        now = datetime.now(timezone.utc)
+        started = now - timedelta(seconds=30)
+        fresh = {
+            "text": "Your Progressive verification code is 482913. It expires in 10 minutes.",
+            "received_at": now - timedelta(seconds=20),
+        }
+        opened = []
+
+        def connect(url):
+            opened.append(url)
+            return fresh
+
+        self.assertEqual(
+            read_authorized_code("http://127.0.0.1:9333", connect=connect, not_before=started, attempts=1, sleep=lambda s: None),
+            "482913",
+        )
+        self.assertEqual(opened, ["http://127.0.0.1:9333"])
+        with self.assertRaises(MailboxUnavailable):
+            read_authorized_code("", connect=connect, not_before=started, attempts=1)
+        with self.assertRaises(MailboxUnavailable):
+            read_authorized_code("http://203.0.113.8:9333", connect=connect, not_before=started, attempts=1)
+        self.assertEqual(opened, ["http://127.0.0.1:9333"])
+
+        old = {**fresh, "received_at": now - timedelta(minutes=20)}
+        self.assertIsNone(read_authorized_code(
+            "http://127.0.0.1:9333", connect=lambda url: old, not_before=started, attempts=1, sleep=lambda s: None))
+        unrelated = {**fresh, "text": "Your Progressive policy number is 482913."}
+        self.assertIsNone(code_for_current_attempt(unrelated["text"], fresh["received_at"], started, now=now))
+        self.assertIsNone(code_for_current_attempt(fresh["text"], None, started, now=now))
+
+        def leak(url):
+            raise RuntimeError("mailbox body 482913")
+
+        with self.assertRaises(MailboxUnavailable) as caught:
+            read_authorized_code("http://127.0.0.1:9333", connect=leak, not_before=started, attempts=1)
+        self.assertNotIn("482913", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        source = (Path(__file__).resolve().parents[1] / "quote_runner" / "gmail_otp.py").read_text(encoding="utf-8")
+        self.assertNotIn("launch_persistent_context", source)
+        self.assertNotIn("browser.close", source)
+        self.assertNotIn("logging", source)
 
     def test_workspace_modules_are_listed_once(self):
         from django.test import RequestFactory
@@ -697,14 +736,28 @@ class MailboxAndNavTests(SimpleTestCase):
 
         register(CarrierPlugin("linux-mail", "Progressive", "https://x", lambda r: (r, None), run))
         blank = {"cancel": False, "spend_approved": False, "otp_code": "", "overrides": {}}
-        authorized = {**blank, "verification_authorized": True}
-        client = Client([dict(blank), dict(blank), authorized])
-        with patch("quote_runner.gmail_otp.read_authorized_code", return_value="654321"):
+        ready = {**blank, "otp_code": "654321", "verification_authorized": True}
+        client = Client([dict(blank), dict(blank), ready])
+        with patch("quote_runner.gmail_otp.read_authorized_code", side_effect=AssertionError("runner opened gmail")):
             state = run_job(client, {"id": 13, "carrier": "linux-mail", "username": "u", "request": {}},
                             lambda: LoginPage(), SECRET, sleep=lambda s: None)
         self.assertEqual(codes, ["654321"])
         self.assertEqual(state, "needs_input")
         self.assertNotIn("654321", json.dumps(client.events))
+
+    def test_login_control_waits_until_it_is_visible_and_stops_when_two_match(self):
+        from core.quote_engine.adapters.playwright_page import count_until_present
+
+        seen = iter((0, 0, 1))
+        clock = iter((0, 0.2, 0.4, 5)).__next__
+        self.assertEqual(count_until_present(lambda: next(seen), timeout=15, sleep=lambda s: None, clock=clock), 1)
+
+        def fail_wait(seconds):
+            raise AssertionError("an already visible control must not wait")
+
+        self.assertEqual(count_until_present(lambda: 2, timeout=15, sleep=fail_wait, clock=lambda: 0), 2)
+        late = iter((0, 20)).__next__
+        self.assertEqual(count_until_present(lambda: 0, timeout=15, sleep=lambda s: None, clock=late), 0)
 
 
 class WindowsCompatibilityTests(SimpleTestCase):

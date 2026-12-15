@@ -38,6 +38,25 @@ def https_url(url: str) -> str:
     return u
 
 
+VISIBLE_WAIT_SECONDS = 15.0
+
+
+def count_until_present(count, timeout: float = VISIBLE_WAIT_SECONDS, sleep=None, clock=None, interval: float = 0.25) -> int:
+    """Wait until at least one match exists, then return that count. Zero after the timeout stays zero."""
+    import time
+    sleeper = sleep or time.sleep
+    now = clock or time.monotonic
+    deadline = now() + timeout
+    while True:
+        found = int(count())
+        if found:
+            return found
+        current = now()
+        if current >= deadline:
+            return 0
+        sleeper(min(interval, max(0.0, deadline - current)))
+
+
 class ChromeNotListening(Exception):
     """Nothing is listening on the debugging port: the Chrome window the agent opens by hand is not running."""
 
@@ -508,8 +527,13 @@ class PlaywrightPage:
         return {}
 
     def count_visible(self, selector: str) -> int:
-        """How many elements match, using the selector as given (include :visible when the caller requires it)."""
-        return self.page.locator(selector).count()
+        """How many elements match, using the selector as given (include :visible when the caller requires it).
+
+        A control that is still rendering counts as zero for up to 15 seconds. A count above zero is returned
+        at once, so two matching controls stay ambiguous and are not treated as a late single match.
+        """
+        locator = self.page.locator(selector)
+        return count_until_present(locator.count, timeout=VISIBLE_WAIT_SECONDS)
 
     def fill_selector(self, selector: str, value: str) -> None:
         loc = self.page.locator(selector)

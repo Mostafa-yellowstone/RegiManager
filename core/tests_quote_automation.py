@@ -328,18 +328,38 @@ class QuoteAutomationApiTests(TestCase):
 
     def test_verification_is_one_use_and_hides_the_code(self):
         from datetime import timedelta
+        from unittest.mock import patch
         job = QuoteEngineJob.objects.create(
             lead=self.lead, status="waiting_otp", carrier_key="progressive", credential=self.cred,
             automatic=True, lease_expires_at=timezone.now() + timedelta(minutes=10),
         )
         url = reverse("automation-quote-job-verification", args=[job.id])
-        first = self.client.post(url, data=json.dumps({"authorize": True}), content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {self.token}")
-        self.assertEqual(first.status_code, 200)
-        self.assertTrue(first.json()["accepted"])
-        self.assertFalse(first.json()["duplicate"])
-        self.assertNotIn("482913", first.content.decode())
-        again = self.client.post(url, data=json.dumps({"authorize": True}), content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {self.token}")
-        self.assertTrue(again.json()["duplicate"])
+        with patch("quote_runner.gmail_otp.read_authorized_code", return_value="482913") as reader:
+            first = self.client.post(url, data=json.dumps({"authorize": True}), content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {self.token}")
+            self.assertEqual(first.status_code, 200)
+            self.assertTrue(first.json()["accepted"])
+            self.assertTrue(first.json()["stored"])
+            self.assertFalse(first.json()["duplicate"])
+            self.assertNotIn("482913", first.content.decode())
+            job.refresh_from_db()
+            from core.carrier_credentials_models import decrypt_secret
+            self.assertEqual(decrypt_secret(job.otp_code_enc), "482913")
+            again = self.client.post(url, data=json.dumps({"authorize": True}), content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {self.token}")
+            self.assertTrue(again.json()["duplicate"])
+            self.assertEqual(reader.call_count, 1)
+        pending_job = QuoteEngineJob.objects.create(
+            lead=self.lead, status="waiting_otp", carrier_key="progressive", automatic=True,
+            lease_expires_at=timezone.now() + timedelta(minutes=10),
+        )
+        with patch("quote_runner.gmail_otp.read_authorized_code", return_value=None):
+            pending = self.client.post(
+                reverse("automation-quote-job-verification", args=[pending_job.id]),
+                data=json.dumps({"authorize": True}), content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {self.token}",
+            )
+        self.assertEqual(pending.status_code, 409)
+        self.assertFalse(pending.json()["accepted"])
+        self.assertEqual(pending.json()["code"], "verification_pending")
+        self.assertNotIn("482913", pending.content.decode())
         other = self.client.post(url, data=json.dumps({"authorize": True}), content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {self.other_token}")
         self.assertEqual(other.status_code, 404)
         QuoteEngineJob.objects.filter(pk=job.id).update(status="blocked")
