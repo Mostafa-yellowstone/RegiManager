@@ -13,7 +13,10 @@
       "name": "Intake",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [200, 300],
+      "position": [
+        200,
+        300
+      ],
       "webhookId": "regi02-orchestrate"
     },
     {
@@ -25,25 +28,42 @@
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ request_id: $json.body.request_id, quote_lead_id: $json.body.quote_lead_id, carrier: $json.body.carrier, insurance_type: $json.body.insurance_type }) }}",
-        "options": { "timeout": 15000 }
+        "options": {
+          "timeout": 15000
+        }
       },
       "id": "regi02-resolve",
       "name": "Django resolve",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [460, 300],
-      "credentials": { "httpHeaderAuth": { "name": "REGI - Automation Service" } }
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "REGI - Automation Service"
+        }
+      },
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
         "conditions": {
-          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
           "conditions": [
             {
               "id": "auto-ready",
               "leftValue": "={{ $json.automatic_execution_ready }}",
               "rightValue": true,
-              "operator": { "type": "boolean", "operation": "true" }
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
             }
           ],
           "combinator": "and"
@@ -53,7 +73,10 @@
       "name": "Automatic execution ready",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
-      "position": [720, 300]
+      "position": [
+        720,
+        300
+      ]
     },
     {
       "parameters": {
@@ -64,29 +87,56 @@
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
-            { "name": "Idempotency-Key", "value": "={{ $('Intake').item.json.body.request_id }}" }
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $('Intake').item.json.body.request_id }}"
+            }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ request_id: $('Intake').item.json.body.request_id, quote_lead_id: $('Intake').item.json.body.quote_lead_id, carrier: $('Intake').item.json.body.carrier, insurance_type: $('Intake').item.json.body.insurance_type, authorize_execution: true }) }}",
-        "options": { "timeout": 20000 }
+        "options": {
+          "timeout": 20000
+        }
       },
       "id": "regi02-jobs",
       "name": "Enqueue job",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [980, 160],
-      "credentials": { "httpHeaderAuth": { "name": "REGI - Automation Service" } },
+      "position": [
+        980,
+        160
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "REGI - Automation Service"
+        }
+      },
       "onError": "continueErrorOutput"
     },
     {
       "parameters": {
         "assignments": {
           "assignments": [
-            { "id": "ok-accepted", "name": "accepted", "value": true, "type": "boolean" },
-            { "id": "ok-request", "name": "request_id", "value": "={{ $('Intake').item.json.body.request_id }}", "type": "string" },
-            { "id": "ok-job", "name": "job_id", "value": "={{ $json.job_id }}", "type": "number" }
+            {
+              "id": "ok-accepted",
+              "name": "accepted",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "ok-request",
+              "name": "request_id",
+              "value": "={{ $('Intake').item.json.body.request_id }}",
+              "type": "string"
+            },
+            {
+              "id": "ok-job",
+              "name": "job_id",
+              "value": "={{ $json.job_id }}",
+              "type": "number"
+            }
           ]
         },
         "options": {}
@@ -95,15 +145,33 @@
       "name": "Ack with job",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
-      "position": [1220, 80]
+      "position": [
+        1220,
+        80
+      ]
     },
     {
       "parameters": {
         "assignments": {
           "assignments": [
-            { "id": "stop-accepted", "name": "accepted", "value": true, "type": "boolean" },
-            { "id": "stop-request", "name": "request_id", "value": "={{ $('Intake').item.json.body.request_id }}", "type": "string" },
-            { "id": "stop-terminal", "name": "terminal", "value": "={{ ($json.blocking_codes && $json.blocking_codes[0]) || 'not_ready' }}", "type": "string" }
+            {
+              "id": "stop-accepted",
+              "name": "accepted",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "stop-request",
+              "name": "request_id",
+              "value": "={{ $('Intake').item.json.body.request_id }}",
+              "type": "string"
+            },
+            {
+              "id": "stop-terminal",
+              "name": "terminal",
+              "value": "={{ ($json.blocking_codes && $json.blocking_codes[0]) || 'not_ready' }}",
+              "type": "string"
+            }
           ]
         },
         "options": {}
@@ -112,14 +180,27 @@
       "name": "Ack with stop reason",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
-      "position": [1220, 300]
+      "position": [
+        1220,
+        300
+      ]
     },
     {
       "parameters": {
         "assignments": {
           "assignments": [
-            { "id": "bad-accepted", "name": "accepted", "value": false, "type": "boolean" },
-            { "id": "bad-request", "name": "request_id", "value": "={{ $('Intake').item.json.body.request_id }}", "type": "string" }
+            {
+              "id": "bad-accepted",
+              "name": "accepted",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "bad-request",
+              "name": "request_id",
+              "value": "={{ $('Intake').item.json.body.request_id }}",
+              "type": "string"
+            }
           ]
         },
         "options": {}
@@ -128,37 +209,158 @@
       "name": "Do not ack a failed enqueue",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
-      "position": [1220, 480]
+      "position": [
+        1220,
+        480
+      ]
     },
     {
-      "parameters": { "respondWith": "json", "responseBody": "={{ $json }}" },
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": "={{ $json.error === \"resolver_failed\" ? 502 : 200 }}"
+        }
+      },
       "id": "regi02-respond",
       "name": "Respond",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [1460, 300]
+      "position": [
+        1460,
+        300
+      ]
+    },
+    {
+      "id": "8b309ef1-b757-4e54-bf7e-c1bf7104e1a8",
+      "name": "Handle resolver failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        512
+      ],
+      "parameters": {
+        "jsCode": "const intake = $('Intake').first().json.body;\n\nreturn [{\n  json: {\n    accepted: false,\n    request_id: intake.request_id,\n    error: \"resolver_failed\"\n  }\n}];"
+      }
     }
   ],
   "connections": {
-    "Intake": { "main": [[{ "node": "Django resolve", "type": "main", "index": 0 }]] },
-    "Django resolve": { "main": [[{ "node": "Automatic execution ready", "type": "main", "index": 0 }]] },
+    "Intake": {
+      "main": [
+        [
+          {
+            "node": "Django resolve",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Django resolve": {
+      "main": [
+        [
+          {
+            "node": "Automatic execution ready",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle resolver failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "Automatic execution ready": {
       "main": [
-        [{ "node": "Enqueue job", "type": "main", "index": 0 }],
-        [{ "node": "Ack with stop reason", "type": "main", "index": 0 }]
+        [
+          {
+            "node": "Enqueue job",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ack with stop reason",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     },
     "Enqueue job": {
       "main": [
-        [{ "node": "Ack with job", "type": "main", "index": 0 }],
-        [{ "node": "Do not ack a failed enqueue", "type": "main", "index": 0 }]
+        [
+          {
+            "node": "Ack with job",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Do not ack a failed enqueue",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     },
-    "Ack with job": { "main": [[{ "node": "Respond", "type": "main", "index": 0 }]] },
-    "Ack with stop reason": { "main": [[{ "node": "Respond", "type": "main", "index": 0 }]] },
-    "Do not ack a failed enqueue": { "main": [[{ "node": "Respond", "type": "main", "index": 0 }]] }
+    "Ack with job": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack with stop reason": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Do not ack a failed enqueue": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle resolver failure": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   },
-  "settings": { "executionOrder": "v1" },
+  "settings": {
+    "executionOrder": "v1"
+  },
   "pinData": {},
-  "meta": { "templateCredsSetupCompleted": false }
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
 }
