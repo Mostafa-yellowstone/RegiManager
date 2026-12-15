@@ -92,6 +92,7 @@ PAGE_SECTIONS = {
     "radar": set(),
     "progressive": set(),
     "quote-engine": set(),
+    "automation": set(),
 }
 
 

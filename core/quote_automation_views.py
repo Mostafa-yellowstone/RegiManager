@@ -1,7 +1,7 @@
 """Owner settings for automatic Progressive personal-auto quotes."""
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.shortcuts import redirect, render
+from django.shortcuts import redirect
 from django.views.decorators.http import require_http_methods
 
 from .http import deny_access
@@ -20,18 +20,25 @@ def _posted_coverage(request) -> dict:
 
 
 def _settings_page(request, org, policy, coverage=None):
-    progressive = policy.carriers.filter(carrier_key="progressive", line_of_business="auto").first()
+    from .insurance_area_views import _render_page
+
     stored = policy.coverage_template if isinstance(policy.coverage_template, dict) else {}
     shown = coverage if coverage is not None else {key: stored.get(key, "") for key in _COVERAGE_INPUTS}
-    return render(request, "core/quote_automation_settings.html", {
-        "organization": org,
-        "policy": policy,
-        "progressive_enabled": bool(progressive and progressive.enabled),
-        "integrations": AUTOMATIC_INTEGRATIONS,
-        "runner_available": runner_queue.runner_online(org),
-        "audits": QuoteAutomationAudit.objects.filter(organization=org).select_related("actor")[:12],
-        "coverage": shown,
-    })
+
+    def extra(organization, membership):
+        current = policy if organization.id == org.id else policy_for(organization)
+        progressive = current.carriers.filter(carrier_key="progressive", line_of_business="auto").first()
+        return {
+            "organization": organization,
+            "policy": current,
+            "progressive_enabled": bool(progressive and progressive.enabled),
+            "integrations": AUTOMATIC_INTEGRATIONS,
+            "runner_available": runner_queue.runner_online(organization),
+            "audits": QuoteAutomationAudit.objects.filter(organization=organization).select_related("actor")[:12],
+            "coverage": shown,
+        }
+
+    return _render_page(request, "automation", "core/quote_automation_settings.html", extra=extra, label="Settings")
 
 
 @login_required

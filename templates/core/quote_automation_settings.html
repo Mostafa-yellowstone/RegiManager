@@ -1,87 +1,72 @@
-{% extends "base_portal.html" %}
-{% load static %}
+{% extends "core/insurance_area/base.html" %}
 
-{% block title %}Quote automation | RegiManager{% endblock %}
+{% block insurance_page %}
+<section class="qa-settings" aria-label="Quote automation">
+  <p class="qa-lead">Automatic quoting is off until you turn it on. It starts Progressive personal auto only. A person still approves any MVR charge. A login code is read from the Gmail browser that is already running on this server. A person is asked only when that browser cannot be reached.</p>
 
-{% block portal_head %}
-<link rel="stylesheet" href="{% static 'core/css/insurance_quote_pipeline.css' %}?v=26">
-<link rel="stylesheet" href="{% static 'core/css/insurance_area.css' %}?v=ina-9">
-{% endblock %}
+  <form method="post" class="qa-form">
+    {% csrf_token %}
+    <h2>General automation</h2>
+    <label class="qa-check">
+      <input type="checkbox" name="enabled" value="1" {% if policy.enabled %}checked{% endif %}>
+      <span>Automatic quoting</span>
+    </label>
+    <label class="qa-check">
+      <input type="checkbox" name="progressive_auto" value="1" {% if progressive_enabled %}checked{% endif %}>
+      <span>Progressive personal auto</span>
+    </label>
 
-{% block portal_content %}
-<main class="dashboard-shell dashboard-shell--fluid iqp iqp-records-page">
-  <div class="iqp-records">
-    <header class="iqp-records__header">
-      <div>
-        <a class="iqp-records__back" href="{% url 'quote-records' %}">← Quote records</a>
-        <a class="iqp-records__back" href="{% url 'insurance-home' %}">Insurance</a>
-        <h1>Settings</h1>
-        <p>Automatic quoting is off until you turn it on. It starts Progressive personal auto only. A person still approves any MVR charge. A login code is read from the Gmail browser that is already running on this server. A person is asked only when that browser cannot be reached.</p>
-      </div>
-    </header>
+    <h2>Carrier configuration</h2>
+    <p>Progressive personal auto is the carrier this workspace can run. Other carriers stay off.</p>
 
-    <form method="post" class="qa-settings">
-      {% csrf_token %}
-      <h2>General automation</h2>
-      <label class="iqp-check-pill">
-        <input type="checkbox" name="enabled" value="1" {% if policy.enabled %}checked{% endif %}>
-        <span>Automatic quoting</span>
-      </label>
-      <label class="iqp-check-pill">
-        <input type="checkbox" name="progressive_auto" value="1" {% if progressive_enabled %}checked{% endif %}>
-        <span>Progressive personal auto</span>
-      </label>
-      <h2>Carrier configuration</h2>
-      <p>Progressive personal auto is the carrier this workspace can run. Other carriers stay off.</p>
-      <h2>Coverage template</h2>
-      <label>Bodily injury / property damage
-        <input name="bi_pd" value="{{ coverage.bi_pd }}" autocomplete="off">
-      </label>
-      <label>Medical payments
-        <input name="med_pay" value="{{ coverage.med_pay }}" autocomplete="off">
-      </label>
-      <label>OBEL
-        <input name="obel" value="{{ coverage.obel }}" autocomplete="off">
-      </label>
-      <label>Snapshot
-        <input name="snapshot" value="{{ coverage.snapshot }}" autocomplete="off">
-      </label>
-      <label>Vehicle coverage
-        <select name="coverage_type">
-          <option value="">Select</option>
-          <option value="liability" {% if coverage.coverage_type == "liability" %}selected{% endif %}>Liability</option>
-          <option value="full" {% if coverage.coverage_type == "full" %}selected{% endif %}>Full</option>
-        </select>
-      </label>
-      <label>Comprehensive deductible
-        <input name="deductible_comp" value="{{ coverage.deductible_comp }}" autocomplete="off">
-      </label>
-      <label>Collision deductible
-        <input name="deductible_collision" value="{{ coverage.deductible_collision }}" autocomplete="off">
-      </label>
-      <p>Leave these blank to keep the saved coverage. Filling them approves that coverage for leads that do not already name it. Full coverage also needs both deductibles.</p>
-      <button type="submit" class="iqp-btn iqp-btn--primary">Save</button>
-    </form>
+    <h2>Coverage template</h2>
+    <label>Bodily injury / property damage
+      <input name="bi_pd" value="{{ coverage.bi_pd }}" autocomplete="off">
+    </label>
+    <label>Medical payments
+      <input name="med_pay" value="{{ coverage.med_pay }}" autocomplete="off">
+    </label>
+    <label>OBEL
+      <input name="obel" value="{{ coverage.obel }}" autocomplete="off">
+    </label>
+    <label>Snapshot
+      <input name="snapshot" value="{{ coverage.snapshot }}" autocomplete="off">
+    </label>
+    <label>Vehicle coverage
+      <select name="coverage_type">
+        <option value="">Select</option>
+        <option value="liability" {% if coverage.coverage_type == "liability" %}selected{% endif %}>Liability</option>
+        <option value="full" {% if coverage.coverage_type == "full" %}selected{% endif %}>Full</option>
+      </select>
+    </label>
+    <label>Comprehensive deductible
+      <input name="deductible_comp" value="{{ coverage.deductible_comp }}" autocomplete="off">
+    </label>
+    <label>Collision deductible
+      <input name="deductible_collision" value="{{ coverage.deductible_collision }}" autocomplete="off">
+    </label>
+    <p>Leave these blank to keep the saved coverage. Filling them approves that coverage for leads that do not already name it. Full coverage also needs both deductibles.</p>
+    <button type="submit" class="ina-btn ina-btn--primary">Save</button>
+  </form>
 
-    <section class="iqp-records__filters">
-      <h2>Execution</h2>
-      <p>Status: {% if policy.enabled and progressive_enabled %}on{% else %}off{% endif %}.</p>
-      <p>Quote engine: {% if runner_available %}available{% else %}offline{% endif %}.</p>
-      <p>Supported line: personal auto. Other carriers stay off.</p>
-      <h2>Verification</h2>
-      <p>When Progressive asks for a login code, the quote stays open. RegiManager reads it from the Gmail browser that is already running, without opening a second browser. A person types the code only if that browser cannot be reached.</p>
-      <h2>Notifications and audit</h2>
-      {% if policy.enabled_at %}
-      <p>Last turned on: {{ policy.enabled_at }}{% if policy.updated_by %} by {{ policy.updated_by.get_full_name|default:policy.updated_by.username }}{% endif %}.</p>
-      {% endif %}
-      <ul>
-        {% for row in audits %}
-        <li>{{ row.created_at }} — {{ row.action }}{% if row.actor %} — {{ row.actor.get_full_name|default:row.actor.username }}{% endif %}</li>
-        {% empty %}
-        <li>No changes yet.</li>
-        {% endfor %}
-      </ul>
-    </section>
-  </div>
-</main>
+  <section class="qa-status" aria-label="Execution status">
+    <h2>Execution</h2>
+    <p>Status: {% if policy.enabled and progressive_enabled %}on{% else %}off{% endif %}.</p>
+    <p>Quote engine: {% if runner_available %}available{% else %}offline{% endif %}.</p>
+    <p>Supported line: personal auto. Other carriers stay off.</p>
+    <h2>Verification</h2>
+    <p>When Progressive asks for a login code, the quote stays open. RegiManager reads it from the Gmail browser that is already running, without opening a second browser. A person types the code only if that browser cannot be reached.</p>
+    <h2>Notifications and audit</h2>
+    {% if policy.enabled_at %}
+    <p>Last turned on: {{ policy.enabled_at }}{% if policy.updated_by %} by {{ policy.updated_by.get_full_name|default:policy.updated_by.username }}{% endif %}.</p>
+    {% endif %}
+    <ul>
+      {% for row in audits %}
+      <li>{{ row.created_at }} — {{ row.action }}{% if row.actor %} — {{ row.actor.get_full_name|default:row.actor.username }}{% endif %}</li>
+      {% empty %}
+      <li>No changes yet.</li>
+      {% endfor %}
+    </ul>
+  </section>
+</section>
 {% endblock %}

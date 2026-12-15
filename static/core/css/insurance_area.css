@@ -2215,6 +2215,11 @@ html.portal-theme-dark body:has(.ina) .ins-company-via span { background: rgba(9
 html.portal-theme-dark body:has(.ina) .ins-company-via span.is-direct { background: rgba(148, 163, 184, 0.12); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.3); }
 html.portal-theme-dark body:has(.ina) .ins-wholesaler__btn--danger { background: rgba(220, 38, 38, 0.14); border-color: rgba(248, 113, 113, 0.35); color: #fca5a5; }
 
+.qa-settings, .qa-form, .qa-status { display: grid; gap: 0.85rem; max-width: 40rem; }
+.qa-lead, .qa-status p { margin: 0; color: var(--portal-text-muted, #94a3b8); }
+.qa-check { flex-direction: row; align-items: center; }
+.qa-status { margin-top: 0.5rem; padding-top: 0.85rem; border-top: 1px solid var(--portal-border, #334155); }
+.qa-status ul { margin: 0; padding-left: 1.1rem; }
 .qa-settings { display: grid; gap: 0.85rem; max-width: 40rem; }
 .qa-settings h2 { margin: 0.4rem 0 0; font-size: 1rem; }
 .qa-settings label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.82rem; font-weight: 650; }
