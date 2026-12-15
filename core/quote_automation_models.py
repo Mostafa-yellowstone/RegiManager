@@ -78,6 +78,9 @@ class QuoteAutomationPolicy(models.Model):
     )
     enabled = models.BooleanField(default=False)
     enabled_at = models.DateTimeField(null=True, blank=True)
+    # Used only after an owner approves it. A saved dict with no approval time is ignored.
+    coverage_template = models.JSONField(default=dict, blank=True)
+    coverage_template_approved_at = models.DateTimeField(null=True, blank=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
     )

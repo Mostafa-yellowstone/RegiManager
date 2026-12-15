@@ -51,9 +51,13 @@ class QuoteAutomationApiTests(TestCase):
         self.other_service, self.other_token = AutomationService.issue(self.other, "n8n")
         self.device, self.runner_token = RunnerDevice.issue(self.org, "office")
         RunnerDevice.objects.filter(pk=self.device.pk).update(last_seen_at=timezone.now())
-        from core.quote_automation_policy import apply_policy_change
+        from core.quote_automation_policy import apply_policy_change, approve_coverage_template
 
         apply_policy_change(self.org, None, enabled=True, progressive_auto=True)
+        approve_coverage_template(self.org, None, {
+            "bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000, "snapshot": "Do Not Participate",
+            "coverage_type": "liability",
+        })
 
     def _lead(self, **overrides):
         fields = dict(
@@ -349,9 +353,13 @@ class QuoteAutomationConcurrencyTests(TransactionTestCase):
         _service, token = AutomationService.issue(org, "n8n")
         device, _runner = RunnerDevice.issue(org, "office")
         RunnerDevice.objects.filter(pk=device.pk).update(last_seen_at=timezone.now())
-        from core.quote_automation_policy import apply_policy_change
+        from core.quote_automation_policy import apply_policy_change, approve_coverage_template
 
         apply_policy_change(org, None, enabled=True, progressive_auto=True)
+        approve_coverage_template(org, None, {
+            "bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000, "snapshot": "Do Not Participate",
+            "coverage_type": "liability",
+        })
         payload = json.dumps({
             "request_id": "REGI-CONCURRENT",
             "quote_lead_id": lead.id,

@@ -30,9 +30,9 @@ class PortalBlocked(Exception):
     def __init__(self, message: str = "", safe: bool = True, rotate: bool = False, locks_login: bool = True):
         super().__init__(message)
         self.safe = safe
-        self.rotate = rotate  # the saved browser profile itself was refused: it is thrown away before the next run
-        # False when the run stopped for something that says nothing about the login (a refused browser, a tab that
-        # needs a sign-in, the wrong page): nothing was typed, so the login is not turned off for it.
+        self.rotate = rotate  # ignored. A portal refusal never replaces the browser profile.
+        # True when the portal refused the session: the login stays off until a person reviews it.
+        # False for a stop that is not a portal refusal, such as Chrome not open or the wrong page.
         self.locks_login = locks_login
 
 
@@ -58,11 +58,18 @@ def _pause(lo=0.25, hi=0.9, sleep=time.sleep):
 
 
 class ProgressiveBrowserDriver:
+    USER_BOX = 'input#user1:visible'
+    PASS_BOX = 'input[type="password"]:visible'
+    LOGIN_BUTTON = "Log In"
+
     def __init__(self, page: Page, username: str, password: str, sleep: Callable[[float], None] = time.sleep,
-                 ask: Callable[[str, str, str], str | None] | None = None, attended: bool = False):
+                 ask: Callable[[str, str, str], str | None] | None = None, attended: bool = False,
+                 server_mode: bool = False):
         self.page, self._user, self._pw, self._sleep = page, username, password, sleep
         # attended: driving a Chrome window a person opened and signed in to. Never type a password there.
         self.attended = attended
+        # server_mode: the Linux quote server. One visible field, one submit, no invented customer facts, no screenshots.
+        self.server_mode = bool(server_mode)
         self.errors_seen: list[str] = []
         self.notes: list[str] = []  # things the run decided and should say out loud, never silently
         # ask(key, question, tried) -> a new answer for that key, or None (timeout/cancel). Only whitelisted keys are ever asked.
@@ -92,27 +99,30 @@ class ProgressiveBrowserDriver:
             return ""
 
     def _refused(self, head: str, tail: str = "", rotate: bool = False) -> PortalBlocked:
-        """Our own wording, the page title and a local screenshot name. Never customer data."""
+        """Our own wording and the page title. A refusal is reviewed by a person. The profile is not replaced."""
         title = self._title()
         where = f" (page title '{title[:60]}')" if title else ""
         shot = ""
-        try:
-            shot = " Screenshot: " + os.path.basename(self.page.screenshot()) + "."
-        except Exception:
-            pass
-        return PortalBlocked(f"{head}{where}." + (f" {tail}" if tail else "") + shot, rotate=rotate, locks_login=False)
+        if not self.server_mode:
+            try:
+                shot = " Screenshot: " + os.path.basename(self.page.screenshot()) + "."
+            except Exception:
+                pass
+        review = "An authorized person must review the carrier login before it is used again."
+        tail = f"{tail} {review}".strip() if tail else review
+        return PortalBlocked(f"{head}{where}." + (f" {tail}" if tail else "") + shot, rotate=False, locks_login=True)
 
     def _guard(self, signing_in: bool = False):
         """Stop before anything is typed when the page is a challenge, a lockout or the portal's refusal page."""
         if any(w in self._title().lower() for w in spec.BLOCK_TITLE_WORDS):
             if signing_in:
                 raise self._refused("The portal refused this browser before it showed the sign-in form",
-                                    "Nothing was typed and the login was not tried. This is the portal's browser check, not a wrong password.",
-                                    rotate=True)
+                                    "Nothing was typed and the login was not tried. This is the portal's browser check, not a wrong password.")
             raise self._refused("The portal refused this browser")
         t = self.page.text().lower()
         if any(m in t for m in spec.CHALLENGE_MARKERS):
-            raise PortalBlocked("The portal showed a challenge or lockout page. Stopped. A person must check the login.")
+            raise PortalBlocked("The portal showed a challenge or lockout page. Stopped. An authorized person must review the carrier login before it is used again.",
+                                safe=True, locks_login=True, rotate=False)
 
     def _set(self, label: str, value: str, kind: str = "text", ask_key: str | None = None, tried: str = ""):
         try:
@@ -236,7 +246,7 @@ class ProgressiveBrowserDriver:
                 return
         lines = self._tile_diagnosis(name)
         dumper = getattr(self.page, "diag_dump", None)
-        if callable(dumper):
+        if callable(dumper) and not self.server_mode:
             try:
                 path = dumper(name, lines) or ""
                 if path:
@@ -406,6 +416,9 @@ class ProgressiveBrowserDriver:
                     where = ""
             raise PortalBlocked(f"The Progressive tab is not signed in{where}. Sign in in that window, then run the "
                                 "quote again. Nothing was typed here.", safe=True, locks_login=False)
+        if self.server_mode:
+            self._login_server(otp)
+            return
         # A browser the portal refuses never shows a sign-in form, so say that at once instead of waiting 20 seconds for
         # a field that will never appear. A profile that still holds the session is signed in already: nothing to type,
         # no login code to ask for, and no login attempt to spend.
@@ -431,6 +444,71 @@ class ProgressiveBrowserDriver:
         if state == "stuck":
             raise PortalBlocked(self._login_problem("Sign-in did not go through, the browser is still on the login page. Stopped without trying again, so the login does not get locked."))
         self._guard()
+
+    def _require_one(self, counter: str, key: str, what: str) -> None:
+        try:
+            count = int(getattr(self.page, counter)(key))
+        except Exception:
+            count = -1
+        if count != 1:
+            raise PortalBlocked(f"The {what} was not a single visible control. Nothing was typed.",
+                                safe=True, locks_login=False, rotate=False)
+
+    def _login_server(self, otp: Callable[[], str]) -> None:
+        """One submit on the Linux server. Signed-in means the portal's own signed-in wording, not a URL change."""
+        self._guard(signing_in=True)
+        if self._signed_in():
+            return
+        self._require_one("count_visible", self.USER_BOX, "username field")
+        self._require_one("count_visible", self.PASS_BOX, "password field")
+        self._require_one("count_exact", self.LOGIN_BUTTON, "Log In button")
+        self.page.fill_selector(self.USER_BOX, self._user)
+        self.page.fill_selector(self.PASS_BOX, self._pw)
+        self.page.click_exact(self.LOGIN_BUTTON)
+        state = self._wait_server_login()
+        if state == "refused":
+            raise PortalBlocked("The portal refused this browser. Stopped. Nothing was submitted again.",
+                                safe=True, locks_login=True, rotate=False)
+        if state == "rejected":
+            raise PortalBlocked("The portal refused the login. The password was not typed again.",
+                                safe=True, locks_login=True, rotate=False)
+        if state == "otp":
+            code = otp()
+            self.page.fill("One-time passcode", code)
+            self.page.click("Continue")
+            state = self._wait_server_login(after_code=True)
+            if state != "ok":
+                raise PortalBlocked("The login code was not accepted. Stopped without trying again.",
+                                    safe=True, locks_login=True, rotate=False)
+            return
+        if state != "ok":
+            raise PortalBlocked("Sign-in did not go through. Stopped without trying again.",
+                                safe=True, locks_login=False, rotate=False)
+
+    def _wait_server_login(self, after_code: bool = False) -> str:
+        """'ok' only when signed-in markers are on the page. Leaving /login is not enough."""
+        for _ in range(20):
+            self._guard()
+            t = self.page.text().lower()
+            if any(m in t for m in spec.CHALLENGE_MARKERS):
+                return "refused"
+            if any(w in t for w in ("incorrect", "invalid", "does not match", "not recognized", "locked", "too many")):
+                return "rejected"
+            if any(m in t for m in self.OTP_PAGE_MARKERS) and not after_code:
+                return "otp"
+            if self._signed_in():
+                return "ok"
+            self._sleep(1)
+        if self._signed_in():
+            return "ok"
+        t = self.page.text().lower()
+        if any(m in t for m in spec.CHALLENGE_MARKERS):
+            return "refused"
+        if after_code and any(m in t for m in self.OTP_PAGE_MARKERS):
+            return "rejected"
+        if any(w in t for w in ("incorrect", "invalid", "does not match", "locked")):
+            return "rejected"
+        return "stuck"
 
     LOGIN_ERROR_WORDS = ("invalid", "incorrect", "does not match", "not recognized", "locked", "disabled", "expired", "try again",
                          "unable", "unsuccessful", "error", "verify", "verification", "security", "reset your password", "change your password")
@@ -468,8 +546,7 @@ class ProgressiveBrowserDriver:
             self._sleep(1)
         self._guard(signing_in=True)
         raise self._refused("The portal did not show its sign-in form",
-                            "Nothing was typed and the login was not tried. This is the portal's browser check, not a wrong password.",
-                            rotate=True)
+                            "Nothing was typed and the login was not tried. This is the portal's browser check, not a wrong password.")
 
     def _on_login_page(self) -> bool:
         url_fn = getattr(self.page, "url", None)
@@ -500,10 +577,11 @@ class ProgressiveBrowserDriver:
     def _login_problem(self, head: str) -> str:
         """Our wording plus the portal's own short messages (never a line that holds the password) and a local screenshot name."""
         shot = ""
-        try:
-            shot = f" Screenshot saved on this PC: {os.path.basename(self.page.screenshot())}."
-        except Exception:
-            pass
+        if not self.server_mode:
+            try:
+                shot = f" Screenshot saved on this PC: {os.path.basename(self.page.screenshot())}."
+            except Exception:
+                pass
         seen = []
         for ln in (x.strip() for x in self.page.text().splitlines() if x.strip()):
             low = ln.lower()
@@ -653,7 +731,10 @@ class ProgressiveBrowserDriver:
         # The date box is masked: both recorded quotes typed MM/DD/YYYY into it.
         self._set(ni["dob"], self._us_date(d["dob"]))
         gender = str(d.get("gender") or "").strip()
-        if not gender:
+        if self.server_mode:
+            if not gender:
+                raise PortalQuestion("The driver's gender is missing.")
+        elif not gender:
             self.notes.append("Gender was not on the customer record: used Male.")
             gender = "M"
         self._set(ni["gender"], {"M": "Male", "F": "Female"}.get(gender.upper(), gender.capitalize()), "select")
@@ -664,7 +745,13 @@ class ProgressiveBrowserDriver:
         state = str(a.get("state") or "").strip()
         if state:
             self._confirm_select(ni["state"], spec.state_name(state))
-        self._set(ni["moved"], "No", "select"); self._set(ni["disclosure"], "Yes", "select")
+        if self.server_mode:
+            if answers.get("disclosure_accepted") is not True:
+                raise PortalQuestion("Customer disclosure acceptance is missing.")
+            self._set(ni["disclosure"], "Yes", "select")
+        else:
+            self._set(ni["moved"], "No", "select")
+            self._set(ni["disclosure"], "Yes", "select")
         self._next("Named Insured")
         self._pending_drivers = drivers
 
@@ -690,6 +777,9 @@ class ProgressiveBrowserDriver:
         _pause(2, 3, sleep=self._sleep)
         if "VERIFIED" not in self.page.text():
             raise PortalQuestion("The portal could not verify the VIN.")
+        if self.server_mode:
+            self._enter_server_facts(v, answers)
+            return
         self._set(vh["owned_for"], v.get("owned_for", "Less than 1 month"), "select")
         self._set(vh["use"], "Pleasure/Personal" if answers.get("vehicle_use") == "personal" else "Commute", "select", "vehicle_use", str(answers.get("vehicle_use", "")))
         self._set(vh["for_hire"], "No", "select")
@@ -723,23 +813,94 @@ class ProgressiveBrowserDriver:
         self.page.click(spec.NO_ADDITIONAL_RISKS)
         self._next("Additional Details")
 
+    @staticmethod
+    def _portal_label(value) -> str:
+        text = str(value).strip()
+        return text.capitalize() if text.islower() else text
+
+    def _need(self, answers: dict, key: str, question: str):
+        val = answers.get(key)
+        if val is None or (isinstance(val, str) and not val.strip()):
+            raise PortalQuestion(question)
+        return val
+
+    def _enter_server_facts(self, v: dict, answers: dict) -> None:
+        """Type only facts the quote request already has. A missing one stops the run."""
+        vh, hh, ad = spec.VEHICLE, spec.HOUSEHOLD, spec.ADDITIONAL
+        if v.get("owned_for"):
+            self._set(vh["owned_for"], v["owned_for"], "select")
+        use = str(self._need(answers, "vehicle_use", "Vehicle usage is missing.")).strip().lower()
+        mapped = {"personal": "Pleasure/Personal", "pleasure": "Pleasure/Personal", "commute": "Commute"}.get(use)
+        if not mapped:
+            raise PortalQuestion("Vehicle usage is missing.")
+        self._set(vh["use"], mapped, "select", "vehicle_use", use)
+        if answers.get("for_hire"):
+            self._set(vh["for_hire"], self._portal_label(answers["for_hire"]), "select")
+        miles = self._need(answers, "annual_miles", "Annual mileage is missing.")
+        try:
+            band = spec.miles_band(int(miles))
+        except (TypeError, ValueError):
+            raise PortalQuestion("Annual mileage is missing.")
+        self._set(vh["miles"], band, "select", "annual_miles", str(miles))
+        self._next("Products")
+        self._set_pairs([
+            (hh["marital"], self._portal_label(self._need(answers, "marital_status", "Marital status is missing.")), "select",
+             "marital_status", str(answers.get("marital_status", ""))),
+            (hh["license_status"], self._portal_label(self._need(answers, "license_status", "License status is missing.")), "select"),
+            (hh["years_licensed"], self._portal_label(self._need(answers, "years_licensed", "Years licensed is missing.")), "select"),
+        ])
+        if answers.get("license_type"):
+            self._set(hh["license_type"], self._portal_label(answers["license_type"]), "select")
+        self._next("Household Members")
+        risks = answers.get("additional_risks")
+        if risks is None or str(risks).strip() == "":
+            raise PortalQuestion("Additional risks are missing.")
+        self._set_pairs([
+            (ad["prior"], self._portal_label(self._need(answers, "prior_insurance", "Prior insurance is missing.")), "select"),
+            (ad["prior_bi"], self._portal_label(self._need(answers, "prior_limits", "Prior insurance limits are missing.")), "select"),
+            (ad["prior_years"], self._portal_label(self._need(answers, "prior_years", "Prior insurance duration is missing.")), "select"),
+            (ad["pip_claims"], str(self._need(answers, "previous_claims", "Previous claims are missing.")).strip(), "select"),
+            (ad["residents"], str(self._need(answers, "household_residents", "Household residents are missing.")).strip(), "select"),
+        ])
+        if answers.get("prior_term"):
+            self._set(ad["term12"], self._portal_label(answers["prior_term"]), "select")
+        if answers.get("residence"):
+            self._set(ad["residence"], self._portal_label(answers["residence"]), "select", "residence", str(answers["residence"]))
+        if str(risks).strip().lower() in ("none", "no additional risks apply"):
+            self.page.click(spec.NO_ADDITIONAL_RISKS)
+        else:
+            raise PortalQuestion("Additional risks need a person to answer them.")
+        self._next("Additional Details")
+
     def set_coverage(self, coverage: dict) -> None:
-        """Set the coverages recorded on the Coverages screen. Order matters: BI/PD first (it clears UM/UIM)."""
+        """Type the coverages the quote or the approved template named. Order matters: BI/PD first (it clears UM/UIM)."""
         self._guard()
         cl = spec.COVERAGE
-        bi = coverage.get("bi_pd", "25/50/25")
+        missing = [label for label, key in (
+            ("liability", "bi_pd"), ("medical payments", "med_pay"), ("OBEL", "obel"), ("snapshot", "snapshot"),
+        ) if coverage.get(key) in (None, "")]
+        if missing:
+            raise PortalQuestion("Coverage selections are missing: " + ", ".join(missing) + ".")
+        bi = str(coverage["bi_pd"])
         um = spec.UM_UIM_OPTIONS.get(bi)
         if um is None:
             raise PortalQuestion(f"No recorded UM/UIM option for liability {bi}.")
+        try:
+            obel = spec.COVERAGE_OPTIONS["obel"][int(coverage["obel"])]
+            med = spec.COVERAGE_OPTIONS["med_pay"][int(coverage["med_pay"])]
+        except (KeyError, TypeError, ValueError):
+            raise PortalQuestion("Coverage selections are missing: medical payments or OBEL is not a recorded option.")
         veh = (coverage.get("vehicles") or [{}])[0]
+        if "comp_collision" not in veh:
+            raise PortalQuestion("Whether this vehicle needs comprehensive and collision is missing.")
         pairs = [(cl["bi_pd"], bi, "select"), (cl["um_uim"], um, "select"),
-                 (cl["obel"], spec.COVERAGE_OPTIONS["obel"][int(coverage.get("obel", 25000))], "select"),
-                 (cl["med_pay"], spec.COVERAGE_OPTIONS["med_pay"][int(coverage.get("med_pay", 5000))], "select")]
-        if veh.get("comp_collision", True):
-            # Comprehensive and collision arrive blank and have to be chosen; both were $1,000 on the recorded quotes.
+                 (cl["obel"], obel, "select"), (cl["med_pay"], med, "select")]
+        if veh.get("comp_collision"):
+            if veh.get("deductible_comp") in (None, "") or veh.get("deductible_collision") in (None, ""):
+                raise PortalQuestion("Comprehensive and collision deductibles are missing.")
             pairs.append((cl["comp"], self._deductible(veh.get("deductible_comp")), "select"))
             pairs.append((cl["collision"], self._deductible(veh.get("deductible_collision")), "select"))
-        pairs.append((cl["snapshot"], spec.SNAPSHOT_DEFAULT, "select"))
+        pairs.append((cl["snapshot"], str(coverage["snapshot"]), "select"))
         self._set_pairs(pairs)
         self.page.click("RECALCULATE")
         _pause(4, 7, sleep=self._sleep)

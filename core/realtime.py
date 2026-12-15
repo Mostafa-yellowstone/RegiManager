@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import threading
 import time
 from collections import defaultdict
@@ -38,6 +39,9 @@ _redis_checked_at = 0.0
 def _get_redis():
     """Return a Redis client with short timeouts, or None. Cache briefly to avoid reconnect stalls."""
     global _redis_client, _redis_checked_at
+    # Automated tests use the in-process bus. Production URL, timeouts, and client stay unchanged.
+    if "test" in sys.argv:
+        return None
     now = time.monotonic()
     if _redis_client is not None and (now - _redis_checked_at) < 30:
         return _redis_client

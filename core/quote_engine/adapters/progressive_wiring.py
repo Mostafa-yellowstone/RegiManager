@@ -53,7 +53,12 @@ def to_driver_input(req: dict) -> tuple[list[dict], list[dict], str | None]:
     eff = str(req.get("effective_date") or "")
     if len(eff) == 10 and eff[4] == "-":
         eff = f"{eff[5:7]}/{eff[8:10]}/{eff[:4]}"
-    vehicles = [{"vin": v.get("vin", ""), "effective_date": eff} for v in req.get("vehicles") or []]
+    vehicles = []
+    for v in req.get("vehicles") or []:
+        row = dict(v)
+        row["vin"] = v.get("vin", "")
+        row["effective_date"] = eff
+        vehicles.append(row)
     return drivers, vehicles, None
 
 

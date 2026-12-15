@@ -83,6 +83,7 @@ class QueueTests(Base):
         got = self.post("quote-runner-claim").json()["job"]
         self.assertEqual(got["id"], job.id)
         self.assertEqual(got["username"], "agent1")
+        self.assertEqual(got["organization_id"], self.org.id)
         self.assertNotIn("password", json.dumps(got).lower().replace("password_on_runner", ""))
         self.assertEqual(got["request"]["drivers"][0]["license_number"], "123456789")
         self.assertEqual(self.post("quote-runner-claim").json()["job"], None)
@@ -132,6 +133,34 @@ class QueueTests(Base):
         self.assertEqual(job.status, "failed")
         self.assertEqual(job.payload_enc, "")
 
+    def test_coverage_comes_from_the_quote_or_an_approved_template_only(self):
+        from .carrier_credentials_models import decrypt_secret
+        from .quote_automation_policy import approve_coverage_template, policy_for
+
+        template = {"bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000, "snapshot": "Do Not Participate"}
+        policy = policy_for(self.org)
+        policy.coverage_template = template
+        policy.coverage_template_approved_at = None
+        policy.save(update_fields=["coverage_template", "coverage_template_approved_at"])
+        job, why = runner_queue.enqueue(self.lead, {}, self.user, self.org)
+        self.assertIsNone(why)
+        saved = json.loads(decrypt_secret(job.payload_enc))["request"]
+        self.assertNotIn("approved_coverage", saved)
+        QuoteEngineJob.objects.filter(id=job.id).update(status="done", created_at=timezone.now() - timedelta(minutes=10))
+        approve_coverage_template(self.org, self.user, template)
+        job, why = runner_queue.enqueue(self.lead, {}, self.user, self.org)
+        self.assertIsNone(why)
+        saved = json.loads(decrypt_secret(job.payload_enc))["request"]
+        self.assertTrue(saved["approved_coverage"]["approved"])
+        self.assertEqual(saved["approved_coverage"]["bi_pd"], "25/50/25")
+        QuoteEngineJob.objects.filter(id=job.id).update(status="done", created_at=timezone.now() - timedelta(minutes=10))
+        named = {"bi_pd": "100/300/50", "med_pay": 10000, "obel": 25000, "snapshot": "Do Not Participate"}
+        job, why = runner_queue.enqueue(self.lead, {"coverage": named}, self.user, self.org)
+        self.assertIsNone(why)
+        saved = json.loads(decrypt_secret(job.payload_enc))["request"]
+        self.assertEqual(saved["coverage"]["bi_pd"], "100/300/50")
+        self.assertNotIn("approved_coverage", saved)
+
 
 class EventTests(Base):
     def claimed(self):
@@ -148,6 +177,21 @@ class EventTests(Base):
         self.assertEqual((job.status, job.payload_enc), ("blocked", ""))
         self.assertFalse(self.cred.enabled)
         self.assertEqual(self.cred.status, "locked")
+        again, why = runner_queue.enqueue(self.lead, {}, self.user, self.org, automatic=True)
+        self.assertIsNone(again)
+        self.assertTrue(why)
+
+    def test_waiting_for_a_person_keeps_the_lease_alive(self):
+        job = self.claimed()
+        for status in ("waiting_otp", "needs_input", "needs_approval"):
+            self.post("quote-runner-event", {"status": status, "message": "waiting"}, job_id=job.id)
+            QuoteEngineJob.objects.filter(id=job.id).update(lease_expires_at=timezone.now() - timedelta(minutes=1))
+            self.client.get(reverse("quote-runner-control", args=[job.id]), **self.hdr())
+            job.refresh_from_db()
+            self.assertGreater(job.lease_expires_at, timezone.now())
+            self.assertEqual(runner_queue.expire_stale(self.org), 0)
+            job.refresh_from_db()
+            self.assertEqual(job.status, status)
 
     def test_needs_input_stores_question_and_unknown_status_refused(self):
         job = self.claimed()
@@ -173,6 +217,14 @@ class EventTests(Base):
         self.assertEqual((job.status, job.payload_enc), ("done", ""))
         self.assertIn("Indicative", job.message)
         self.assertEqual(job.run.results[0]["indicative"], True)
+        from .insurance_desk_models import InsuranceQuoteOption
+        self.assertEqual(InsuranceQuoteOption.objects.filter(lead=job.lead).count(), 0)
+        QuoteEngineJob.objects.filter(id=job.id).update(created_at=timezone.now() - timedelta(minutes=10))
+        job2 = self.queue()
+        self.post("quote-runner-claim")
+        r = self.post("quote-runner-result", {"results": [{"carrier": "Progressive", "status": "needs_approval", "premium_term": 800, "indicative": True}]}, job_id=job2.id)
+        self.assertEqual(r.json()["options_added"], 0)
+        self.assertEqual(InsuranceQuoteOption.objects.filter(lead=job2.lead).count(), 0)
 
     def test_final_rate_filed_to_pipeline(self):
         job = self.claimed()
@@ -222,7 +274,9 @@ class StopAndAskTests(TestCase):
     def test_financed_vehicle_stops_before_the_unrecorded_lienholder_window(self):
         from .tests_quote_engine import base_auto
         req = base_auto()
-        req["vehicles"][0].update(ownership="financed", coverage="full", lienholder="Chase Auto Finance")
+        req["coverage"] = {"bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000, "snapshot": "Do Not Participate"}
+        req["vehicles"][0].update(ownership="financed", coverage="full", lienholder="Chase Auto Finance",
+                                  deductible_comp=1000, deductible_collision=1000)
         r = run_progressive(req, self.D(), lambda: "1", False)
         self.assertEqual(r.status, "needs_input")
         self.assertIn("lienholder window has not been recorded", r.detail)
@@ -251,7 +305,8 @@ class RunnerProgramTests(TestCase):
         "line_of_business": "auto", "effective_date": "2026-12-05", "contact": {"phone": "7186230134"},
         "garaging_address": {"street": "12 Main St", "city": "Brooklyn", "state": "NY", "zip": "11201"},
         "drivers": [{"first_name": "Ann", "last_name": "Lee", "date_of_birth": "1985-04-02", "gender": "F"}],
-        "vehicles": [{"vin": "1HGCM82633A004352", "ownership": "owned", "coverage": "liability"}]}}
+        "vehicles": [{"vin": "1HGCM82633A004352", "ownership": "owned", "coverage": "liability"}],
+        "coverage": {"bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000, "snapshot": "Do Not Participate"}}}
 
     class Page:
         def __init__(self, text):
@@ -591,7 +646,10 @@ class LookupErrorDetailTests(TestCase):
             def new_auto_quote(self, state): raise LookupError("Could not find 'State' on the page after 20 seconds.")
             def screenshot(self): return ""
             def close(self): pass
-        r = run_progressive(base_auto(), Fake(), lambda: "1", spend_approved=False)
+        req = base_auto()
+        req["coverage"] = {"bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000, "snapshot": "Do Not Participate"}
+        req["vehicles"][0]["coverage"] = "liability"
+        r = run_progressive(req, Fake(), lambda: "1", spend_approved=False)
         self.assertEqual(r.status, "error")
         self.assertIn("step 'new_quote'", r.detail)
         self.assertIn("'State'", r.detail)
@@ -604,7 +662,10 @@ class LookupErrorDetailTests(TestCase):
             def new_auto_quote(self, state): raise ValueError("John Smith 1980-01-01")
             def screenshot(self): return ""
             def close(self): pass
-        r = run_progressive(base_auto(), Fake(), lambda: "1", spend_approved=False)
+        req = base_auto()
+        req["coverage"] = {"bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000, "snapshot": "Do Not Participate"}
+        req["vehicles"][0]["coverage"] = "liability"
+        r = run_progressive(req, Fake(), lambda: "1", spend_approved=False)
         self.assertNotIn("John", r.detail)
         self.assertIn("ValueError", r.detail)
 
@@ -748,27 +809,23 @@ class BlockedMessageTests(TestCase):
 
 
 class RefusedProfileTests(TestCase):
-    """A profile the portal refused is set aside once, so the next run starts from a clean browser instead of being
-    refused again for the same cookie. A profile that was not refused is never touched."""
+    """A portal refusal leaves the browser profile where it is. Replacing it is not how the refusal is cleared."""
 
     def _dir(self):
         import tempfile
         return tempfile.mkdtemp()
 
-    def test_refused_profile_is_set_aside_once_and_an_untouched_one_is_left_alone(self):
+    def test_a_refused_profile_is_left_in_place(self):
         from quote_runner.regi_runner import refused_marker, rotate_refused_profile
 
         d = self._dir()
         profile = os.path.join(d, "chrome-profile")
         os.makedirs(profile)
         open(os.path.join(profile, "Cookies"), "w").close()
+        open(refused_marker(profile), "w").close()
         self.assertFalse(rotate_refused_profile(profile))
         self.assertTrue(os.path.isdir(profile))
-        open(refused_marker(profile), "w").close()
-        self.assertTrue(rotate_refused_profile(profile))
-        self.assertFalse(os.path.exists(profile))
-        self.assertFalse(os.path.exists(refused_marker(profile)))
-        self.assertTrue(any(n.startswith("chrome-profile-refused-") for n in os.listdir(d)))
+        self.assertTrue(os.path.exists(os.path.join(profile, "Cookies")))
 
     def _run(self, exc, profile_dir):
         from quote_runner.plugins import CarrierPlugin, register
@@ -789,7 +846,7 @@ class RefusedProfileTests(TestCase):
         d = self._dir()
         profile = os.path.join(d, "chrome-profile")
         self.assertEqual(self._run(ChallengeDetected("The portal refused this browser.", safe=True, rotate=True), profile), "blocked")
-        self.assertTrue(os.path.exists(refused_marker(profile)))
+        self.assertFalse(os.path.exists(refused_marker(profile)))
         d2 = self._dir()
         profile2 = os.path.join(d2, "chrome-profile")
         self.assertEqual(self._run(ChallengeDetected("captcha"), profile2), "blocked")
@@ -889,12 +946,15 @@ class AttachTests(TestCase):
         self.assertEqual(c.events[-1][0], "failed")
         self.assertIn("Chrome is not open", c.events[-1][1])
 
-    def test_a_refused_browser_does_not_turn_the_login_off(self):
+    def test_a_refused_browser_stops_until_the_login_is_reviewed(self):
         from quote_runner.plugins import ChallengeDetected
 
-        state, c = self._run(exc=ChallengeDetected("The portal refused this browser.", safe=True, locks_login=False))
-        self.assertEqual(state, "failed")
-        self.assertIn("refused this browser", c.events[-1][1])
+        state, c = self._run(exc=ChallengeDetected(
+            "The portal refused this browser. An authorized person must review the carrier login before it is used again.",
+            safe=True, locks_login=True, rotate=True))
+        self.assertEqual(state, "blocked")
+        self.assertIn("review the carrier login", c.events[-1][1])
+        self.assertNotIn("profile", c.events[-1][1].lower())
 
     def test_a_real_challenge_still_blocks_and_locks(self):
         from quote_runner.plugins import ChallengeDetected

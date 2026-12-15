@@ -172,7 +172,9 @@ def _assess(service, parsed: dict) -> dict:
     portal_block = None
     cred = None
     if lob and registered:
-        request = lead_to_request(lead)
+        from .quote_automation_policy import attach_approved_coverage
+
+        request = attach_approved_coverage(service.organization, lead_to_request(lead))
         for item in _issues(validate_quote_request(request)):
             if item["severity"] == "error":
                 errors.append(item)
@@ -277,7 +279,9 @@ def lead_is_data_ready(lead, carrier: str, insurance_type: str) -> bool:
 
     if LINE_BY_TYPE.get((insurance_type or "").strip().lower()) != "auto" or carrier != "progressive":
         return False
-    request = lead_to_request(lead)
+    from .quote_automation_policy import attach_approved_coverage
+
+    request = attach_approved_coverage(lead.organization, lead_to_request(lead))
     if has_errors(validate_quote_request(request)):
         return False
     drivers = request.get("drivers") or []

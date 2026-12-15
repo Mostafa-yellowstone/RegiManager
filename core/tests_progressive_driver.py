@@ -143,14 +143,16 @@ class DriverTests(SimpleTestCase):
 
     def test_full_coverage_chooses_comprehensive_and_collision(self):
         p = FakePage(text="Total Auto Premium: $6,332.00")
-        drv(p).set_coverage({"vehicles": [{"comp_collision": True}]})
+        drv(p).set_coverage({"bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000, "snapshot": "Do Not Participate",
+                             "vehicles": [{"comp_collision": True, "deductible_comp": 1000, "deductible_collision": 1000}]})
         self.assertEqual(p.vals[spec.COVERAGE["comp"]], "$1,000")
         self.assertEqual(p.vals[spec.COVERAGE["collision"]], "$1,000")
         self.assertIn("RECALCULATE", p.clicks)
 
     def test_liability_only_leaves_the_deductibles_alone(self):
         p = FakePage(text="Total Auto Premium: $6,332.00")
-        drv(p).set_coverage({"vehicles": [{"comp_collision": False}]})
+        drv(p).set_coverage({"bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000, "snapshot": "Do Not Participate",
+                             "vehicles": [{"comp_collision": False}]})
         self.assertNotIn(spec.COVERAGE["comp"], p.vals)
         self.assertNotIn(spec.COVERAGE["collision"], p.vals)
 
@@ -182,7 +184,8 @@ class FakeCred:
 REQ = {"line_of_business": "auto", "contact": {"phone": "7185550142"}, "effective_date": "2099-01-01",
        "garaging_address": {"street": "1 Centre Street", "city": "New York", "state": "NY", "zip": "10007"},
        "drivers": [{"first_name": "A", "last_name": "B", "date_of_birth": "1985-01-15", "gender": "male"}],
-       "vehicles": [{"vin": "1HGCM82633A004352"}]}
+       "vehicles": [{"vin": "1HGCM82633A004352"}],
+       "coverage": {"bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000, "snapshot": "Do Not Participate"}}
 
 
 class WiringTests(SimpleTestCase):
@@ -238,14 +241,17 @@ class WiringTests(SimpleTestCase):
     def test_challenge_locks_the_login(self):
         from core.quote_engine.adapters import progressive_wiring as w
         cred = FakeCred()
-        r = w.make_quote_fn(page_factory=lambda: FakePage(text="Access Denied unusual activity"))({**REQ, "_credential": cred, "otp_provider": lambda: "1"})
+        quoted = {**REQ, "_credential": cred, "otp_provider": lambda: "1",
+                  "vehicles": [{**REQ["vehicles"][0], "coverage": "liability"}]}
+        r = w.make_quote_fn(page_factory=lambda: FakePage(text="Access Denied unusual activity"))(quoted)
         self.assertEqual(r.status, "error")
         self.assertEqual(cred.results[-1], (False, "locked"))
 
     def test_set_coverage_order_and_values(self):
         p = FakePage(text="Total Auto Premium: $6,332.00")
         d = drv(p)
-        d.set_coverage({"bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000})
+        d.set_coverage({"bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000, "snapshot": "Do Not Participate",
+                        "vehicles": [{"comp_collision": False}]})
         self.assertEqual(p.vals[spec.COVERAGE["um_uim"]], "25/50 Excluding Supplementary")
         self.assertEqual(p.vals[spec.COVERAGE["med_pay"]], "$5,000 Per Person")
         self.assertEqual(p.clicks[-1], "RECALCULATE")

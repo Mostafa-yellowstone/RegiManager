@@ -1,16 +1,20 @@
-"""Office runner for Regi quote runs. Runs on the Windows PC. Calls out to Regi over HTTPS; nothing connects in.
+"""Office runner for Regi quote runs. The Windows PC attaches to a browser a person opened. The Linux quote
+server (REGI_RUNNER_MODE=linux) launches its own Chromium, one job at a time, and reads the Progressive login
+from $CREDENTIALS_DIRECTORY. Calls out to Regi over HTTPS; nothing connects in.
 
 Rules (owner's: no trouble with the carrier portals):
 - One plugin per carrier (quote_runner/plugins.py). Generic rules below apply to every carrier.
 - One job at a time. Idle between jobs. Each step is tried once, no retry loops.
 - Any challenge, captcha or lockout: stop at once and report "blocked". Nothing is done to get past it.
-- The Progressive password is read from Windows Credential Manager on this PC. It is never sent to Regi.
-- Screenshots stay on this PC (folder shots/, deleted after 7 days). Nothing with customer data is uploaded.
+- On Windows the Progressive password is read from Credential Manager. On Linux it is read from the credential
+  files and never sent to Regi, never logged, and never put in a screenshot.
+- Screenshots stay on the office PC. The Linux server does not write them.
 - Never creates a test quote on its own: it only runs jobs that Regi hands it.
 
 Run:  python -m quote_runner.regi_runner         (config in %APPDATA%\\regi-runner\\config.json or env REGI_URL / REGI_TOKEN)
 
 config.json keys: url (required), profile_dir, locale (default en-US), timezone (default America/New_York).
+Linux also uses progressive_profile_dir (or PROGRESSIVE_PROFILE_DIR) and REGI_RUNNER_MODE=linux.
 """
 from __future__ import annotations
 
@@ -84,13 +88,22 @@ def get_secret(service: str, name: str) -> str:
 
 def result_to_payload(res) -> dict:
     indicative = bool(res.extra.get("indicative")) if getattr(res, "extra", None) else False
-    return {"carrier": res.carrier, "status": "quoted" if indicative else res.status, "premium_monthly": res.premium_monthly,
+    status = "needs_approval" if indicative else res.status
+    return {"carrier": res.carrier, "status": status, "premium_monthly": res.premium_monthly,
             "premium_term": res.premium_term, "term_months": res.term_months, "quote_ref": res.quote_ref,
             "detail": res.detail[:300], "indicative": indicative}
 
 
+def public_detail(text: str, secret: str = "") -> str:
+    """A sentence safe to store on the job. Drops the password if a portal line echoed it."""
+    text = (text or "").replace("\x00", "")
+    if secret and len(secret) >= 4 and secret in text:
+        text = text.replace(secret, "")
+    return text[:300]
+
+
 def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=time.sleep, clock=time.monotonic,
-            profile_dir: str = "", needs_password: bool = True) -> str:
+            profile_dir: str = "", needs_password: bool = True, server: bool = False) -> str:
     """Run one job with the plugin for its carrier. Returns the final state label. Never raises: a failure is reported to Regi."""
     from core.quote_engine.otp import OtpNotFound
 
@@ -153,27 +166,26 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
         ctl = client.control(jid)
         answers = {k: v for k, v in (ctl.get("overrides") or {}).items() if k in plugin.answer_keys}
         res = plugin.run(page, req, job["username"], password, otp, answers, bool(ctl.get("spend_approved")), ask)
-        client.result(jid, [result_to_payload(res)])
+        payload = result_to_payload(res)
+        payload["detail"] = public_detail(payload.get("detail") or "", password)
+        client.result(jid, [payload])
         return res.status
     except ChallengeDetected as exc:
-        detail = str(exc)[:500]  # portal wording and our own text only, never secrets or customer data
+        detail = public_detail(str(exc), password)  # portal wording and our own text only, never secrets or customer data
         ours = getattr(exc, "safe", False) or detail.startswith(("Sign-in did not go through", "The login code was not accepted"))
-        if profile_dir and getattr(exc, "rotate", False):
-            try:
-                open(refused_marker(profile_dir), "w").close()  # next run starts from a clean browser profile
-            except OSError:
-                pass
-        # "blocked" is the portal's verdict and turns the login off until a person checks it. A stop that says nothing
-        # about the login (a refused browser, a tab that needs a sign-in, the wrong page) is reported as "failed".
+        # A portal refusal is "blocked": the login stays off and the browser profile is left in place.
+        # A stop that is not a portal refusal (Chrome not open, the wrong page) is "failed" and does not lock the login.
         state = "blocked" if getattr(exc, "locks_login", True) else "failed"
-        client.event(jid, state, detail if ours else "The portal showed a challenge or lockout. Stopped. A person must check the login.", steps)
+        said = detail if ours else "The portal showed a challenge or lockout. Stopped. A person must check the login."
+        client.event(jid, state, public_detail(said, password), steps)
         return state
     except RunnerStop as exc:
-        client.event(jid, "failed", str(exc)[:300], steps)  # one plain sentence, already written for the office
+        client.event(jid, "failed", public_detail(str(exc), password), steps)  # one plain sentence, already written for the office
         return "failed"
     except Exception as exc:  # report the kind of failure only: messages can contain customer data
         if type(exc).__name__ == "PortalValidation":
-            client.result(jid, [{"carrier": job.get("carrier", ""), "status": "needs_input", "detail": ("The portal rejected a field: " + "; ".join(getattr(exc, "errors", [])))[:300]}])
+            detail = public_detail("The portal rejected a field: " + "; ".join(getattr(exc, "errors", [])), password)
+            client.result(jid, [{"carrier": job.get("carrier", ""), "status": "needs_input", "detail": detail}])
             return "needs_input"
         try:
             client.event(jid, "failed", f"Runner error: {type(exc).__name__}", steps)
@@ -199,29 +211,112 @@ def profile_path(cfg: dict) -> str:
 
 
 def refused_marker(profile_dir: str) -> str:
-    """Written next to the profile when the portal refused that browser, so the next run starts clean."""
+    """Old marker path. A refusal no longer writes this file or replaces the profile."""
     return os.path.join(os.path.dirname(profile_dir), "profile-refused")
 
 
 def rotate_refused_profile(profile_dir: str) -> bool:
-    """Throw away a profile the portal refused, once, and start from a clean browser next time.
+    """A portal refusal is not cleared by replacing the profile. Always leaves the directory where it is."""
+    return False
 
-    The refusal leaves the portal's own "not trusted" cookie in that profile, so keeping it would get the same answer
-    again for a reason that has nothing to do with the login. A refused profile holds no session worth keeping.
-    """
-    marker = refused_marker(profile_dir)
-    if not os.path.exists(marker):
-        return False
-    if os.path.isdir(profile_dir):
-        try:
-            os.rename(profile_dir, profile_dir + "-refused-" + time.strftime("%Y%m%d-%H%M%S"))
-        except OSError:
-            return False
+
+def runner_mode() -> str:
+    """windows unless REGI_RUNNER_MODE=linux. A Linux box does not switch by itself."""
+    raw = os.environ.get("REGI_RUNNER_MODE", "").strip().lower()
+    return raw if raw in ("linux", "windows") else "windows"
+
+
+def load_progressive_credentials(directory: str | None = None) -> dict:
+    """username and password from systemd LoadCredential. The same sentence on every failure, with no secret in it."""
+    directory = directory if directory is not None else os.environ.get("CREDENTIALS_DIRECTORY", "")
+    if not directory:
+        raise RunnerStop("The server login is not available.")
     try:
-        os.remove(marker)
-    except OSError:
-        pass
-    return True
+        from cryptography.fernet import Fernet
+        with open(os.path.join(directory, "progressive_key"), "rb") as fh:
+            key = fh.read().strip()
+        with open(os.path.join(directory, "progressive_data"), "rb") as fh:
+            token = fh.read().strip()
+        parsed = json.loads(Fernet(key).decrypt(token).decode("utf-8"))
+        username = str(parsed.get("username") or "").strip()
+        password = str(parsed.get("password") or "")
+        if not username or not password:
+            raise ValueError("incomplete")
+    except RunnerStop:
+        raise
+    except Exception:
+        raise RunnerStop("The saved login could not be read.") from None
+    return {"username": username, "password": password}
+
+
+def usernames_match(stored: str, claimed: str) -> bool:
+    return (stored or "").strip().casefold() == (claimed or "").strip().casefold()
+
+
+def linux_profile_dir(cfg: dict) -> str:
+    return cfg.get("progressive_profile_dir") or os.environ.get("PROGRESSIVE_PROFILE_DIR", "/var/lib/regi/progressive-profile")
+
+
+def linux_headless(cfg: dict) -> bool:
+    raw = os.environ.get("REGI_RUNNER_HEADLESS", "").strip().lower()
+    if raw in ("0", "false", "no"):
+        return False
+    if raw in ("1", "true", "yes"):
+        return True
+    return bool(cfg.get("headless", True))
+
+
+def open_linux_browser(cfg: dict, portal_url: str = ""):
+    """Launch Chromium for this job only. Never attaches to the Gmail session and never rotates a refused profile."""
+    from core.quote_engine.adapters.playwright_page import PlaywrightPage
+    from core.quote_engine.adapters.progressive_wiring import LOGIN_URL
+
+    profile = linux_profile_dir(cfg)
+    gmail = os.environ.get("GMAIL_PROFILE_DIR", "")
+    if gmail and os.path.normcase(os.path.abspath(profile)) == os.path.normcase(os.path.abspath(gmail)):
+        raise RunnerStop("The Progressive browser profile must stay separate from the Gmail session.")
+    page = PlaywrightPage(profile, headless=linux_headless(cfg), channel=None, shots_dir=None, server_mode=True,
+                          locale=cfg.get("locale", "en-US"), timezone_id=cfg.get("timezone", "America/New_York"))
+    try:
+        page.goto((portal_url or "").strip() or LOGIN_URL)
+    except Exception:
+        try:
+            page.close()
+        except Exception:
+            pass
+        raise
+    return page
+
+
+def run_linux_job(client, job: dict, cfg: dict | None = None, organization_id=None, page_factory=None, creds=None,
+                  sleep=time.sleep, clock=time.monotonic) -> str:
+    """Check the saved login against the job, then run one Progressive quote. The portal stays closed when they differ."""
+    cfg = cfg or {}
+    jid = job["id"]
+    try:
+        saved = creds if creds is not None else load_progressive_credentials()
+    except RunnerStop as exc:
+        client.event(jid, "failed", public_detail(str(exc)))
+        return "failed"
+    if (job.get("carrier") or "") != "progressive":
+        client.event(jid, "failed", "This server runner only opens Progressive. The portal was not opened.")
+        return "failed"
+    if not usernames_match(saved.get("username", ""), job.get("username") or ""):
+        client.event(jid, "failed", "The saved login does not match the carrier login on this job. The portal was not opened.")
+        return "failed"
+    job_org = job.get("organization_id")
+    if organization_id is not None and job_org is not None and int(job_org) != int(organization_id):
+        client.event(jid, "failed", "This job is for a different organization. The portal was not opened.")
+        return "failed"
+    portal = (job.get("portal_url") or "").strip()
+
+    def factory():
+        if page_factory is not None:
+            return page_factory()
+        return open_linux_browser(cfg, portal)
+
+    return run_job(client, job, factory, saved.get("password") or "", sleep=sleep, clock=clock,
+                   profile_dir=linux_profile_dir(cfg), server=True)
 
 
 def attach_page(cfg: dict, shots_dir: str, portal_url: str = "", ready_markers: tuple[str, ...] = ()):
@@ -254,7 +349,6 @@ def make_page(cfg: dict, shots_dir: str):
     from core.quote_engine.adapters.playwright_page import PlaywrightPage
 
     profile = profile_path(cfg)
-    rotate_refused_profile(profile)
     return PlaywrightPage(profile, headless=False, channel="chrome", shots_dir=shots_dir,
                           locale=cfg.get("locale", "en-US"), timezone_id=cfg.get("timezone", "America/New_York"))
 
@@ -285,6 +379,9 @@ def main() -> int:  # pragma: no cover - needs a real PC and portal
         print(f"Cannot reach Regi at {base}: {type(exc).__name__}. Check the internet and the address in config.json.")
         return 3
     print("Runner started. Waiting for jobs.")
+    mode = runner_mode()
+    if mode == "linux":
+        print("Linux server mode. One Chromium per job. Refused profiles are left as they are.")
     last_error = ""
     while True:
         try:
@@ -303,13 +400,16 @@ def main() -> int:  # pragma: no cover - needs a real PC and portal
             time.sleep(POLL_SECONDS)
             continue
 
-        def factory():
-            plugin = get_plugin(job["carrier"])
-            return attach_page(cfg, os.path.join(os.path.dirname(cfg_path), "screenshots"),
-                               job.get("portal_url") or (plugin.portal_url if plugin else ""),
-                               ready_markers=getattr(plugin, "signed_in_markers", ()))
+        if mode == "linux":
+            state = run_linux_job(client, job, cfg, who.get("organization_id"))
+        else:
+            def factory():
+                plugin = get_plugin(job["carrier"])
+                return attach_page(cfg, os.path.join(os.path.dirname(cfg_path), "screenshots"),
+                                   job.get("portal_url") or (plugin.portal_url if plugin else ""),
+                                   ready_markers=getattr(plugin, "signed_in_markers", ()))
 
-        state = run_job(client, job, factory, "", needs_password=False)  # the window is signed in by hand: no password
+            state = run_job(client, job, factory, "", needs_password=False)  # the window is signed in by hand: no password
         print(time.strftime("%H:%M:%S"), "job", job["id"], state)
 
 

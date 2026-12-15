@@ -43,7 +43,8 @@ def enqueue(lead, extra: dict, user, org, spend_approved: bool = False, credenti
         why = pacing.can_start(cred)
         if why:
             return None, why
-        req = lead_to_request(lead, extra)
+        from ..quote_automation_policy import attach_approved_coverage
+        req = attach_approved_coverage(org, lead_to_request(lead, extra))
         job = QuoteEngineJob.objects.create(
             lead=lead, created_by=user, status="queued", spend_approved=spend_approved, automatic=automatic,
             carrier_key=cred.carrier_key,
@@ -112,6 +113,7 @@ def claim_next(device):
         job.save()
     payload = json.loads(decrypt_secret(job.payload_enc)) if job.payload_enc else {}
     return {"id": job.id, "carrier": job.carrier_key, "username": cred.username, "portal_url": cred.portal_url,
+            "organization_id": device.organization_id,
             "spend_approved": job.spend_approved, "request": payload.get("request", {}), "extra": payload.get("extra", {}),
             "limits": {"min_gap_minutes": int(pacing.min_gap(job.carrier_key).total_seconds() // 60), "daily_cap": pacing.daily_cap(job.carrier_key)}}
 
@@ -148,6 +150,9 @@ def control_state(job) -> dict:
     from ..quote_engine_models import QuoteEngineJob, QuoteRunNote
 
     job.refresh_from_db()
+    if job.status in ("claimed", "running", "waiting_otp", "needs_input", "needs_approval"):
+        job.lease_expires_at = timezone.now() + timedelta(minutes=LEASE_MINUTES)
+        job.save(update_fields=["lease_expires_at"])
     code = ""
     if job.otp_code_enc:
         code = decrypt_secret(job.otp_code_enc)
@@ -171,9 +176,9 @@ def finish(job, results: list[dict]) -> int:
                       "term_months": r.get("term_months"), "detail": str(r.get("detail", ""))[:300], "quote_ref": str(r.get("quote_ref", ""))[:60],
                       "indicative": bool(r.get("indicative"))})
     run = QuoteEngineRun.objects.create(lead=job.lead, created_by=job.created_by, line_of_business="auto", blocked=False, issues=[], results=clean)
-    # Only a final rate (after MVR/CLUE) becomes a pipeline option. An indicative rate stays on the run page.
+    # A final rate is status quoted, after MVR/CLUE, and not marked indicative. Anything else stays off the lead.
     report = RunReport(issues=[], results=[QuoteResult(c["carrier"], c["status"], c["premium_monthly"], c["premium_term"], c["term_months"], c["detail"], c["quote_ref"])
-                                           for c in clean if not c["indicative"]])
+                                           for c in clean if c["status"] == "quoted" and not c["indicative"] and c.get("premium_term")])
     n = file_results_to_pipeline(job.lead, report, user=job.created_by)
     job.status, job.run = "done", run
     job.message = f"{n} quote(s) added to the lead." if n else ("Indicative rate only. See the run page." if any(c["indicative"] for c in clean) else "Finished. No quote was added.")

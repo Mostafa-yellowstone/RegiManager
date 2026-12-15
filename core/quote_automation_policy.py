@@ -37,6 +37,81 @@ def carrier_row(policy: QuoteAutomationPolicy, carrier: str, line: str) -> Quote
     return policy.carriers.filter(carrier_key=carrier, line_of_business=line).first()
 
 
+def _named_coverage_type(value) -> str:
+    raw = str(value or "").strip().lower()
+    return raw if raw in ("liability", "full") else ""
+
+
+def approve_coverage_template(organization, user, template: dict) -> QuoteAutomationPolicy:
+    """Store the organization's coverage choices and mark them approved. An incomplete template is refused."""
+    from .quote_engine.adapters.progressive import COVERAGE_FIELDS
+
+    if not isinstance(template, dict) or any(template.get(key) in (None, "") for key in COVERAGE_FIELDS):
+        raise ValueError("The coverage template is incomplete.")
+    stored = {key: template[key] for key in COVERAGE_FIELDS}
+    kind = _named_coverage_type(template.get("coverage_type"))
+    if template.get("coverage_type") not in (None, "") and not kind:
+        raise ValueError("Coverage type must be liability or full.")
+    if kind:
+        stored["coverage_type"] = kind
+        if kind == "full" and (template.get("deductible_comp") in (None, "") or template.get("deductible_collision") in (None, "")):
+            raise ValueError("Full coverage needs both deductibles on the template.")
+        if kind == "full":
+            stored["deductible_comp"] = template["deductible_comp"]
+            stored["deductible_collision"] = template["deductible_collision"]
+    policy = policy_for(organization)
+    policy.coverage_template = stored
+    policy.coverage_template_approved_at = timezone.now()
+    policy.updated_by = user
+    policy.save(update_fields=["coverage_template", "coverage_template_approved_at", "updated_by", "updated_at"])
+    QuoteAutomationAudit.objects.create(
+        organization=organization, actor=user, action="coverage_template_approved",
+        detail="Organization coverage template approved.",
+    )
+    return policy
+
+
+def _approved_template(organization) -> dict | None:
+    policy = QuoteAutomationPolicy.objects.filter(organization=organization).first()
+    raw = policy.coverage_template if policy and policy.coverage_template_approved_at else None
+    return raw if isinstance(raw, dict) else None
+
+
+def attach_approved_coverage(organization, req: dict) -> dict:
+    """Copy an approved template onto the request only when the quote itself does not already name coverage."""
+    from .quote_engine.adapters.progressive import coverage_from_request
+
+    out = dict(req)
+    if coverage_from_request(out) is None:
+        raw = _approved_template(organization)
+        if isinstance(raw, dict):
+            approved = {**raw, "approved": True}
+            if coverage_from_request({"approved_coverage": approved}) is not None:
+                out["approved_coverage"] = approved
+    vehicles = out.get("vehicles") or []
+    if not vehicles or all(_named_coverage_type(v.get("coverage")) for v in vehicles):
+        return out
+    raw = _approved_template(organization)
+    kind = _named_coverage_type(raw.get("coverage_type")) if isinstance(raw, dict) else ""
+    if not kind:
+        return out
+    if kind == "full" and (raw.get("deductible_comp") in (None, "") or raw.get("deductible_collision") in (None, "")):
+        return out
+    copied = []
+    for vehicle in vehicles:
+        row = dict(vehicle)
+        if not _named_coverage_type(row.get("coverage")):
+            row["coverage"] = kind
+            if kind == "full":
+                if row.get("deductible_comp") in (None, ""):
+                    row["deductible_comp"] = raw["deductible_comp"]
+                if row.get("deductible_collision") in (None, ""):
+                    row["deductible_collision"] = raw["deductible_collision"]
+        copied.append(row)
+    out["vehicles"] = copied
+    return out
+
+
 def authorization(organization, carrier: str, insurance_type: str) -> tuple[bool, str]:
     """Return (allowed, code). Allowed only for an enabled Progressive personal-auto policy."""
     known = next((row for row in AUTOMATIC_INTEGRATIONS if row["carrier"] == carrier and row["insurance_type"] == insurance_type), None)

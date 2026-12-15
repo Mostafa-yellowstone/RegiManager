@@ -10,16 +10,34 @@ from .plugins import CarrierPlugin, ChallengeDetected, register
 
 
 def prepare(req: dict):
+    from core.quote_engine.adapters.progressive import COVERAGE_MISSING, coverage_from_request
+
     drivers, vehicles, why = to_driver_input(req)
-    return {**req, "drivers": drivers, "vehicles": vehicles}, why
+    if why:
+        return {**req, "drivers": drivers, "vehicles": vehicles}, why
+    if coverage_from_request(req) is None:
+        return {**req, "drivers": drivers, "vehicles": vehicles}, COVERAGE_MISSING
+    source = req.get("vehicles") or []
+    if len(source) == 1:
+        named = str(source[0].get("coverage") or "").strip().lower()
+        if named not in ("liability", "full"):
+            return {**req, "drivers": drivers, "vehicles": vehicles}, (
+                "Vehicle 1 does not say liability or full coverage. "
+                "Put it on the quote or approve it on the organization coverage template."
+            )
+        if named == "full" and (source[0].get("deductible_comp") in (None, "") or source[0].get("deductible_collision") in (None, "")):
+            return {**req, "drivers": drivers, "vehicles": vehicles}, "Vehicle 1 is full coverage and the deductibles are missing."
+    return {**req, "drivers": drivers, "vehicles": vehicles}, None
 
 
 def run(page, req, username, password, otp, answers, spend_approved, ask=None):
     # A page attached to the window the agent opened by hand is signed in by that person, so the driver never types.
+    # server_mode is the Linux quote server: no invented customer facts, and login uses the visible boxes.
+    server = bool(getattr(page, "server_mode", False))
     driver = ProgressiveBrowserDriver(page, username, password, ask=ask,
-                                      attended=bool(getattr(page, "attached", False)))
+                                      attended=bool(getattr(page, "attached", False)), server_mode=server)
     try:
-        return run_progressive(req, driver, otp, spend_approved, answers=answers)
+        return run_progressive(req, driver, otp, spend_approved, answers=answers, strict_facts=server)
     except PortalBlocked as exc:
         raise ChallengeDetected(str(exc), safe=getattr(exc, "safe", True), rotate=getattr(exc, "rotate", False),
                                 locks_login=getattr(exc, "locks_login", True)) from exc

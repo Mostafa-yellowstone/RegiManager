@@ -46,9 +46,29 @@ class NoPortalTab(Exception):
     """Chrome is listening, but it has no tab on the portal."""
 
 
+def linux_launch_options(headless: bool = True, locale: str = "en-US",
+                         timezone_id: str = "America/New_York") -> dict:
+    """Chromium on the quote server. Playwright's own flags stay, including the automation flag, and the sandbox stays on.
+
+    No custom user agent, no removed automation switch, and no --no-sandbox. Pure, so a test can check it without a browser.
+    """
+    opts = {
+        "headless": headless,
+        "locale": locale,
+        "timezone_id": timezone_id,
+        "args": ["--no-first-run", "--no-default-browser-check"],
+    }
+    if headless:
+        opts["viewport"] = {"width": 1366, "height": 768}
+    else:
+        opts["no_viewport"] = True
+        opts["args"] = opts["args"] + ["--start-maximized"]
+    return opts
+
+
 def launch_options(headless: bool = True, channel: str | None = None, locale: str = "en-US",
                    timezone_id: str = "America/New_York", user_agent: str | None = None) -> dict:
-    """Options for the persistent context. Pure, so a test can check them without a browser."""
+    """Options for the office PC's own Chrome. Pure, so a test can check them without a browser."""
     opts = {
         "headless": headless,
         "channel": channel,
@@ -71,8 +91,13 @@ class PlaywrightPage:
     def __init__(self, profile_dir: str | None = None, headless: bool = True, channel: str | None = None,
                  shots_dir: str | None = None, wait_seconds: float = 20.0, action_seconds: float = 15.0,
                  locale: str = "en-US", timezone_id: str = "America/New_York", user_agent: str | None = None,
-                 cdp_url: str | None = None, portal_host: str = "", ready_markers: tuple[str, ...] = ()):
-        self.shots_dir, self.wait_seconds, self.action_ms = shots_dir, wait_seconds, int(action_seconds * 1000)
+                 cdp_url: str | None = None, portal_host: str = "", ready_markers: tuple[str, ...] = (),
+                 server_mode: bool = False):
+        if server_mode and cdp_url:
+            raise ValueError("The server browser does not attach to another browser.")
+        self.server_mode = bool(server_mode)
+        self.shots_dir = None if self.server_mode else shots_dir
+        self.wait_seconds, self.action_ms = wait_seconds, int(action_seconds * 1000)
         self.attached = bool(cdp_url)  # driving a window a person opened, not a browser we started
         self.portal_host = (portal_host or "").strip().lower()
         self._new_pages: list = []  # tabs and windows the portal opened after a click
@@ -81,6 +106,11 @@ class PlaywrightPage:
         try:
             if self.attached:
                 self._attach(cdp_url, portal_host, ready_markers)
+            elif self.server_mode:
+                os.makedirs(profile_dir, exist_ok=True)
+                self._ctx = self._pw.chromium.launch_persistent_context(
+                    profile_dir, **linux_launch_options(headless=headless, locale=locale, timezone_id=timezone_id))
+                self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
             else:
                 os.makedirs(profile_dir, exist_ok=True)
                 self._ctx = self._pw.chromium.launch_persistent_context(
@@ -477,8 +507,37 @@ class PlaywrightPage:
                 return got
         return {}
 
+    def count_visible(self, selector: str) -> int:
+        """How many elements match, using the selector as given (include :visible when the caller requires it)."""
+        return self.page.locator(selector).count()
+
+    def fill_selector(self, selector: str, value: str) -> None:
+        loc = self.page.locator(selector)
+        if loc.count() != 1:
+            raise LookupError("The field was not a single visible box.")
+        loc.fill(value, timeout=self.action_ms)
+
+    def count_exact(self, name: str) -> int:
+        """Visible controls whose accessible name is exactly `name`."""
+        loc = self.page.get_by_role("button", name=name, exact=True)
+        shown = 0
+        for i in range(loc.count()):
+            try:
+                if loc.nth(i).is_visible():
+                    shown += 1
+            except Exception:
+                continue
+        return shown
+
+    def click_exact(self, name: str) -> None:
+        if self.count_exact(name) != 1:
+            raise LookupError("The button was not a single visible control.")
+        self.page.get_by_role("button", name=name, exact=True).click(timeout=self.action_ms)
+
     def diag_dump(self, name: str, lines: list) -> str:
         """Diagnostics only. Write the same lines and every frame's HTML to a file on this PC. Returns the path."""
+        if getattr(self, "server_mode", False):
+            return ""
         import tempfile
         base = os.path.dirname(self.shots_dir) if self.shots_dir else ""
         folder = os.path.join(base, "dump") if base else os.path.join(tempfile.gettempdir(), "dump")
@@ -592,12 +651,13 @@ class PlaywrightPage:
         """Message for the run page: step detail with page host/path/title and a local screenshot name. No customer data.
         A text file with the visible headings, buttons, links and field labels is saved next to the screenshot, on this PC only."""
         shot = ""
-        try:
-            png = self.screenshot(tag)
-            shot = " Screenshot saved on this PC: " + os.path.basename(png)
-            self._dump_controls(png[:-4] + ".json")
-        except Exception:
-            pass
+        if not getattr(self, "server_mode", False):
+            try:
+                png = self.screenshot(tag)
+                shot = " Screenshot saved on this PC: " + os.path.basename(png)
+                self._dump_controls(png[:-4] + ".json")
+            except Exception:
+                pass
         try:
             from urllib.parse import urlparse
             u = urlparse(self.page.url)
@@ -757,6 +817,8 @@ class PlaywrightPage:
             raise
 
     def screenshot(self, tag: str = "progressive") -> str:
+        if getattr(self, "server_mode", False):
+            return ""
         folder = self.shots_dir or "/tmp"
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, f"{tag}-{int(time.time())}.png")
