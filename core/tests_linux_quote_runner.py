@@ -648,6 +648,7 @@ class WorkflowRouteTests(SimpleTestCase):
         self.assertEqual(verify["nodes"][0]["parameters"]["path"], "regi/v1/quotes/verification")
         self.assertNotIn("otp_code", json.dumps(verify))
         self.assertNotIn("message", verify["nodes"][1]["parameters"]["jsonBody"])
+        self.assertIn("$json.stored", json.dumps(verify["nodes"][2]))
         self.assertFalse(any("/attention/" in url for url in urls))
         self.assertEqual(attention["nodes"][0]["parameters"]["path"], "regi/v1/quotes/attention")
         self.assertEqual(results["nodes"][0]["parameters"]["path"], "regi/v1/quotes/results")
@@ -657,13 +658,71 @@ class WorkflowRouteTests(SimpleTestCase):
 
 
 class MailboxAndNavTests(SimpleTestCase):
-    def test_mailbox_text_returns_one_code_and_a_missing_profile_returns_none(self):
-        from quote_runner.gmail_otp import read_authorized_code
+    def test_running_gmail_service_is_attached_and_not_relaunched(self):
+        from quote_runner.gmail_otp import MailboxUnavailable, read_authorized_code
 
-        self.assertIsNone(read_authorized_code(""))
-        code = read_authorized_code("C:/profiles", fetch=lambda folder: "Your Progressive verification code is 482913. It expires in 10 minutes.")
+        class Page:
+            def __init__(self):
+                self.closed = False
+                self.url = ""
+
+            def goto(self, url, **kwargs):
+                self.url = url
+
+            def inner_text(self, selector):
+                return "Your Progressive verification code is 482913. It expires in 10 minutes."
+
+            def close(self):
+                self.closed = True
+
+        class Context:
+            def __init__(self):
+                self.page = Page()
+
+            def new_page(self):
+                return self.page
+
+        class Browser:
+            def __init__(self):
+                self.closed = False
+                self.context = Context()
+
+            @property
+            def contexts(self):
+                return [self.context]
+
+            def close(self):
+                self.closed = True
+
+        browser = Browser()
+
+        def connect(url):
+            self.assertTrue(url.startswith("http://127.0.0.1:"))
+            page = browser.context.new_page()
+            page.goto("https://mail.google.com/mail/u/0/#search/from%3Aprogressive+newer_than%3A1d")
+            text = page.inner_text("body")
+            page.close()
+            return text
+
+        code = read_authorized_code(cdp_url="http://127.0.0.1:9333", connect=connect, attempts=1)
         self.assertEqual(code, "482913")
-        self.assertIsNone(read_authorized_code("C:/profiles", fetch=lambda folder: "nothing to read"))
+        self.assertFalse(browser.closed)
+        self.assertTrue(browser.context.page.closed)
+        self.assertIn("mail.google.com", browser.context.page.url)
+        source = open(__import__("quote_runner.gmail_otp", fromlist=["read_authorized_code"]).read_authorized_code.__code__.co_filename, encoding="utf-8").read()
+        self.assertNotIn("launch_persistent_context", source)
+        with self.assertRaises(MailboxUnavailable):
+            read_authorized_code(cdp_url="http://203.0.113.8:9333", connect=connect, attempts=1)
+
+    def test_visible_controls_wait_for_a_late_field_and_stop_on_two(self):
+        from core.quote_engine.adapters.playwright_page import count_until_present
+
+        late = iter([0, 0, 1])
+        moments = iter([0.0, 0.3, 0.6, 1.0])
+        self.assertEqual(count_until_present(lambda: next(late), timeout=15, sleep=lambda _s: None, clock=lambda: next(moments)), 1)
+        self.assertEqual(count_until_present(lambda: 2, timeout=15, sleep=lambda _s: (_ for _ in ()).throw(AssertionError("waited")), clock=lambda: 0), 2)
+        moments = iter([0.0, 16.0])
+        self.assertEqual(count_until_present(lambda: 0, timeout=15, sleep=lambda _s: None, clock=lambda: next(moments)), 0)
 
     def test_workspace_modules_are_listed_once(self):
         from django.test import RequestFactory
@@ -685,7 +744,6 @@ class MailboxAndNavTests(SimpleTestCase):
         self.assertNotIn("Dashboard", labels)
 
     def test_authorized_mailbox_continues_without_putting_the_code_in_the_log(self):
-        from unittest.mock import patch
         from quote_runner.plugins import CarrierPlugin, register
         from quote_runner.regi_runner import run_job
 
@@ -697,11 +755,10 @@ class MailboxAndNavTests(SimpleTestCase):
 
         register(CarrierPlugin("linux-mail", "Progressive", "https://x", lambda r: (r, None), run))
         blank = {"cancel": False, "spend_approved": False, "otp_code": "", "overrides": {}}
-        authorized = {**blank, "verification_authorized": True}
-        client = Client([dict(blank), dict(blank), authorized])
-        with patch("quote_runner.gmail_otp.read_authorized_code", return_value="654321"):
-            state = run_job(client, {"id": 13, "carrier": "linux-mail", "username": "u", "request": {}},
-                            lambda: LoginPage(), SECRET, sleep=lambda s: None)
+        ready = {**blank, "otp_code": "654321"}
+        client = Client([dict(blank), dict(blank), ready])
+        state = run_job(client, {"id": 13, "carrier": "linux-mail", "username": "u", "request": {}},
+                        lambda: LoginPage(), SECRET, sleep=lambda s: None)
         self.assertEqual(codes, ["654321"])
         self.assertEqual(state, "needs_input")
         self.assertNotIn("654321", json.dumps(client.events))

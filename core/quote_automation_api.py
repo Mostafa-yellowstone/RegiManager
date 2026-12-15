@@ -682,10 +682,24 @@ def quote_job_verification(request, job_id: int):
     if job.lease_expires_at and job.lease_expires_at < timezone.now():
         return JsonResponse({"accepted": False, "code": "verification_expired"}, status=409)
     window = timedelta(minutes=10)
-    if job.otp_verification_requested_at:
-        if timezone.now() - job.otp_verification_requested_at > window and not job.otp_code_enc:
-            return JsonResponse({"accepted": False, "code": "verification_expired"}, status=409)
-        return JsonResponse({"accepted": True, "job_id": job.id, "duplicate": True})
-    job.otp_verification_requested_at = timezone.now()
-    job.save(update_fields=["otp_verification_requested_at", "updated_at"])
-    return JsonResponse({"accepted": True, "job_id": job.id, "duplicate": False})
+    now = timezone.now()
+    if job.otp_code_enc or job.otp_verification_used_at:
+        return JsonResponse({"accepted": True, "job_id": job.id, "duplicate": True, "stored": True, "pending": False})
+    if job.otp_verification_requested_at and now - job.otp_verification_requested_at > window:
+        return JsonResponse({"accepted": False, "code": "verification_expired"}, status=409)
+    if not job.otp_verification_requested_at:
+        job.otp_verification_requested_at = now
+        job.save(update_fields=["otp_verification_requested_at", "updated_at"])
+    from quote_runner.gmail_otp import MailboxUnavailable, read_authorized_code
+    from .carrier_credentials_models import encrypt_secret
+
+    try:
+        code = read_authorized_code()
+    except MailboxUnavailable:
+        return JsonResponse({"accepted": False, "job_id": job.id, "code": "verification_unavailable"}, status=503)
+    if not code:
+        return JsonResponse({"accepted": True, "job_id": job.id, "stored": False, "pending": True, "duplicate": False})
+    job.otp_code_enc = encrypt_secret(code)
+    job.otp_verification_used_at = now
+    job.save(update_fields=["otp_code_enc", "otp_verification_used_at", "updated_at"])
+    return JsonResponse({"accepted": True, "job_id": job.id, "stored": True, "pending": False, "duplicate": False})

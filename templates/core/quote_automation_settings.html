@@ -5,6 +5,7 @@
 
 {% block portal_head %}
 <link rel="stylesheet" href="{% static 'core/css/insurance_quote_pipeline.css' %}?v=26">
+<link rel="stylesheet" href="{% static 'core/css/insurance_area.css' %}?v=ina-9">
 {% endblock %}
 
 {% block portal_content %}
@@ -15,11 +16,11 @@
         <a class="iqp-records__back" href="{% url 'quote-records' %}">← Quote records</a>
         <a class="iqp-records__back" href="{% url 'insurance-home' %}">Insurance</a>
         <h1>Settings</h1>
-        <p>Automatic quoting is off until you turn it on. It starts Progressive personal auto only. A person still approves any MVR charge. Login codes are read from the authorized mailbox when that mailbox is available.</p>
+        <p>Automatic quoting is off until you turn it on. It starts Progressive personal auto only. A person still approves any MVR charge. A login code is read from the Gmail browser that is already running on this server. A person is asked only when that browser cannot be reached.</p>
       </div>
     </header>
 
-    <form method="post" class="iqp-records__filters">
+    <form method="post" class="qa-settings">
       {% csrf_token %}
       <h2>General automation</h2>
       <label class="iqp-check-pill">
@@ -68,7 +69,7 @@
       <p>Quote engine: {% if runner_available %}available{% else %}offline{% endif %}.</p>
       <p>Supported line: personal auto. Other carriers stay off.</p>
       <h2>Verification</h2>
-      <p>When Progressive asks for a login code, the quote stays open. The authorized mailbox is checked once. If it is unavailable, the person who owns the quote types the code on the quote page.</p>
+      <p>When Progressive asks for a login code, the quote stays open. RegiManager reads it from the Gmail browser that is already running, without opening a second browser. A person types the code only if that browser cannot be reached.</p>
       <h2>Notifications and audit</h2>
       {% if policy.enabled_at %}
       <p>Last turned on: {{ policy.enabled_at }}{% if policy.updated_by %} by {{ policy.updated_by.get_full_name|default:policy.updated_by.username }}{% endif %}.</p>

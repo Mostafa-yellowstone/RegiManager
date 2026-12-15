@@ -76,7 +76,7 @@
       <span class="prg-pill is-off">Stopped by the portal: a person must check it</span>
       {% endif %}
     </div>
-    <p>A quote run opens the Progressive portal with this login. When Progressive emails a code, the run page asks you to type it. Nothing reads the mailbox. The run never binds a policy or takes a payment. Point of Sale still needs the approval on the run page, because it can order reports that cost money.</p>
+    <p>A quote run opens the Progressive portal with this login. A login code is read from the Gmail browser already running on the server. A person types the code only if that browser cannot be reached. The run never binds a policy or takes a payment. Point of Sale still needs the approval on the run page, because it can order reports that cost money.</p>
   </article>
 
   <form method="post" class="prg" autocomplete="off">
@@ -103,7 +103,7 @@
 
     <article class="prg-card">
       <h2>2. Where the login code is sent</h2>
-      <p>The email address Progressive sends the sign-in code to. It is shown on the run page so you know which inbox to open. You type the code there. This does not store a mailbox password.</p>
+      <p>The email address Progressive sends the sign-in code to. It is shown on the run page. The server reads that code from the Gmail browser that is already open. This does not store a mailbox password.</p>
       <div class="prg-grid">
         <label>Email address
           <input type="email" name="otp_email" value="{{ progressive_login.otp_email|default:'' }}" placeholder="quotes@youragency.com" autocomplete="off">

@@ -5,7 +5,7 @@
 
 {% block portal_head %}
 <link rel="stylesheet" href="{% static 'core/css/insurance_quote_pipeline.css' %}?v=26">
-<link rel="stylesheet" href="{% static 'core/css/quote_engine.css' %}?v=8">
+<link rel="stylesheet" href="{% static 'core/css/quote_engine.css' %}?v=10">
 {% endblock %}
 
 {% block portal_content %}
@@ -34,24 +34,21 @@
     </span>
   </header>
 
-  {% if uses_runner %}
-  <section class="qe-runner" aria-label="How this run works">
-    <div>
-      <p class="qe-runner__kicker">Office computer</p>
-      <p class="qe-runner__title">Quotes run on the office PC</p>
-    </div>
-    <p class="qe-runner__body">The run waits until that computer picks it up. If the carrier asks for something the automation will not guess, answer it in the run window and the same page continues.</p>
+  <section class="qe-readiness" aria-label="Ready to quote">
+    <div><span>Carrier</span><strong>Progressive</strong></div>
+    <div><span>Lead</span><strong>{% if ready %}Ready{% else %}Missing information{% endif %}</strong></div>
+    <div><span>Coverage</span><strong>{% if flat.bodily_injury_limit %}{{ flat.bodily_injury_limit }}{% else %}Not set{% endif %}</strong></div>
+    <div><span>Engine</span><strong>{% if uses_runner %}Server{% else %}Not configured{% endif %}</strong></div>
   </section>
-  {% endif %}
 
   {% if messages %}{% for m in messages %}<div class="qe-note qe-note--{{ m.tags }}">{{ m }}</div>{% endfor %}{% endif %}
 
   <section class="qe-card qe-snapshot">
-    <h2>From the lead</h2>
-    <p class="qe-sub">This is the car, contact, and paperwork already saved on the quote. It is what the run uses.</p>
+    <h2>Lead</h2>
+    <p class="qe-sub">Customer, vehicle, and documents already saved. The run uses these.</p>
     <div class="qe-snapshot__grid">
       <article class="qe-snap">
-        <h3>Contact</h3>
+        <h3>Customer</h3>
         <p>{{ lead.client_name }}{% if lead.gender %} · {{ lead.get_gender_display }}{% endif %}</p>
         <p>{{ lead.phone }}{% if lead.email %} · {{ lead.email }}{% endif %}</p>
         <p class="qe-muted">{% if lead.date_of_birth %}Born {{ lead.date_of_birth|date:"M j, Y" }}{% else %}Date of birth is still missing{% endif %}</p>
@@ -63,7 +60,7 @@
         </p>
       </article>
       <article class="qe-snap">
-        <h3>Car</h3>
+        <h3>Vehicle</h3>
         {% if lead.vehicle_year or lead.vehicle_make or lead.vehicle_model %}
         <p class="qe-car">{{ lead.vehicle_year }} {{ lead.vehicle_make }} {{ lead.vehicle_model }}</p>
         {% else %}
@@ -108,8 +105,14 @@
 
   <form method="post" class="qe-card qe-form" id="qe-form">
     {% csrf_token %}
+    <div class="qe-actions qe-actions--lead">
+      <button type="submit" name="action" value="save" class="qe-btn qe-btn--ghost">Save details</button>
+      <button type="button" class="qe-btn qe-btn--primary" id="qe-open-confirm">Run quotes</button>
+    </div>
+    <details class="qe-fold" {% if errors %}open{% endif %}>
+      <summary>Coverage, history, and driver details</summary>
     <h2>Quote details</h2>
-    <p class="qe-sub">The lead already filled the car and the customer. Add only what the carrier still needs.</p>
+    <p class="qe-sub">The lead already filled the vehicle and the customer. Add only what the carrier still needs.</p>
     <div class="qe-grid">
       <label>Effective date<input type="date" name="effective_date" value="{{ flat.effective_date }}"></label>
       {% if is_commercial %}
@@ -169,10 +172,7 @@
       <label>Radius (miles)<input type="number" name="radius_miles" value="{{ flat.radius_miles }}"></label>
     </div>
     {% endif %}
-    <div class="qe-actions">
-      <button type="submit" name="action" value="save" class="qe-btn qe-btn--ghost">Save details</button>
-      <button type="button" class="qe-btn qe-btn--primary" id="qe-open-confirm">Run quotes</button>
-    </div>
+    </details>
     <dialog id="qe-confirm" class="qe-dialog">
       <h3>Run quotes and order MVR?</h3>
       <p>The run goes through the carrier steps on its own. Point of Sale orders CLUE and MVR, and the carrier may charge a fee.</p>
@@ -264,17 +264,20 @@
   <section id="qe-results" class="qe-card">
     <h2>Results</h2>
     <table class="qe-table">
-      <thead><tr><th>Carrier</th><th>Status</th><th>Per month</th><th>Term total</th><th>Note</th></tr></thead>
+      <thead><tr><th>Carrier</th><th>Kind</th><th>Status</th><th>Monthly</th><th>Term premium</th><th>Term</th><th>Reference</th><th>Note</th></tr></thead>
       <tbody>
       {% for r in report.results %}
         <tr class="qe-row qe-row--{{ r.status }}">
           <td data-label="Carrier">{{ r.carrier }}</td>
-          <td data-label="Status"><span class="qe-pill qe-pill--{{ r.status }}">{{ r.status|cut:"_"|title }}</span></td>
-          <td data-label="Per month">{% if r.premium_monthly %}${{ r.premium_monthly|floatformat:2 }}{% else %}—{% endif %}</td>
-          <td data-label="Term total">{% if r.premium_term %}${{ r.premium_term|floatformat:2 }}{% else %}—{% endif %}</td>
+          <td data-label="Kind">{% if r.indicative %}Indicative{% elif r.status == "quoted" %}Final{% else %}Unavailable{% endif %}</td>
+          <td data-label="Status"><span class="qe-pill qe-pill--{{ r.status }}">{% if r.status == "needs_approval" %}Needs approval{% elif r.status == "needs_input" %}Needs input{% else %}{{ r.status|cut:"_"|title }}{% endif %}</span></td>
+          <td data-label="Monthly">{% if r.premium_monthly %}${{ r.premium_monthly|floatformat:2 }}{% else %}Unavailable{% endif %}</td>
+          <td data-label="Term premium">{% if r.premium_term %}${{ r.premium_term|floatformat:2 }}{% else %}Unavailable{% endif %}</td>
+          <td data-label="Term">{% if r.term_months %}{{ r.term_months }} months{% else %}Unavailable{% endif %}</td>
+          <td data-label="Reference">{% if r.quote_ref %}{{ r.quote_ref }}{% else %}Unavailable{% endif %}</td>
           <td data-label="Note">{{ r.detail }}</td>
         </tr>
-      {% empty %}<tr class="qe-empty"><td colspan="5">Progressive has no enabled login.{% if progressive_login_url %} Save it in the <a href="{{ progressive_login_url }}">Progressive</a> section.{% endif %}</td></tr>{% endfor %}
+      {% empty %}<tr class="qe-empty"><td colspan="8">Progressive has no enabled login.{% if progressive_login_url %} Save it in the <a href="{{ progressive_login_url }}">Progressive</a> section.{% endif %}</td></tr>{% endfor %}
       </tbody>
     </table>
   </section>
@@ -650,10 +653,24 @@
     next.hidden = false;
   }
 
+  function paintReached(done) {
+    var map = { login: 2, new_quote: 1, drivers: 3, vehicles: 4, coverage: 5, point_of_sale: 6, rate: 7 };
+    var reached = {};
+    (done || []).forEach(function (key) {
+      if (map[key] !== undefined) reached[map[key]] = true;
+    });
+    var current = reached[5] && !reached[6] ? 6 : -1;
+    steps.forEach(function (li, index) {
+      li.className = '';
+      if (reached[index]) li.classList.add('is-done');
+      else if (index === current) li.classList.add('is-waiting');
+    });
+  }
+
   function watchJob(statusUrl, otpUrl) {
     window.__qeOtpUrl = otpUrl;
     window.__qeAnswerUrl = otpUrl ? otpUrl.replace('/otp/', '/answer/') : '';
-    paint(1, 'working');
+    paint(-1, 'clear');
     setPhase('working');
     status.textContent = 'Opening the carrier…';
     function tick() {
@@ -711,7 +728,7 @@
           status.textContent = j.message || 'Opening the carrier…';
         } else if (j.status === 'needs_approval') {
           if (spendBox) spendBox.hidden = false;
-          paint(6, 'waiting');
+          paintReached(j.steps_done);
           setPhase('approval');
           title.textContent = 'Approve the paid reports';
           status.textContent = j.message || 'Approve the MVR and CLUE charge to continue. The quote stays open.';

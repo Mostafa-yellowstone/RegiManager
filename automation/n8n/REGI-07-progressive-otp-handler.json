@@ -25,7 +25,7 @@
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ authorize: true }) }}",
-        "options": { "timeout": 15000 }
+        "options": { "timeout": 60000 }
       },
       "id": "regi07-http",
       "name": "Authorize the quote engine",
@@ -42,7 +42,7 @@
           "conditions": [
             {
               "id": "authorized",
-              "leftValue": "={{ $json.accepted }}",
+              "leftValue": "={{ $json.stored }}",
               "rightValue": true,
               "operator": { "type": "boolean", "operation": "true" }
             }
@@ -59,7 +59,7 @@
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({ accepted: true, job_id: $json.job_id, duplicate: $json.duplicate === true }) }}"
+        "responseBody": "={{ JSON.stringify({ accepted: true, job_id: $json.job_id, stored: true }) }}"
       },
       "id": "regi07-ok",
       "name": "Verification authorized",

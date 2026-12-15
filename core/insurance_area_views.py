@@ -344,13 +344,29 @@ def insurance_home(request):
     def extra(organization, membership):
         manager = is_renewal_manager(request.user, membership)
         mine = request.GET.get("scope") == "mine" if manager else True
-        from .insurance_desk import desk_today
+        from django.utils import timezone
 
+        from .carrier_credentials_models import CarrierCredential
+        from .insurance_desk import desk_today
+        from .insurance_quote_permissions import can_manage_quote_distribution
+        from .insurance_quote_pipeline_models import InsuranceQuoteLead
+        from .quote_engine_models import QuoteEngineJob
+
+        start = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+        jobs = QuoteEngineJob.objects.filter(lead__organization=organization)
         return {
             "today": today_board(organization, request.user, mine=mine),
             "today_is_manager": manager,
             "today_radar": radar_summary(organization, request.user, manager=manager and not mine),
             "desk": desk_today(organization, request.user, mine=mine if manager else True),
+            "ops": {
+                "new_leads": InsuranceQuoteLead.objects.filter(organization=organization, created_at__gte=start).count(),
+                "active": jobs.filter(status__in=QuoteEngineJob.ACTIVE_RUNNER_STATUSES).count(),
+                "pending": jobs.filter(status__in=("waiting_otp", "needs_input", "needs_approval")).count(),
+                "completed": jobs.filter(status="done", updated_at__gte=start).count(),
+                "carriers": CarrierCredential.objects.filter(organization=organization, enabled=True).count(),
+            },
+            "can_manage_quotes": can_manage_quote_distribution(request.user, organization, membership=membership),
         }
 
     return _render_page(request, "home", "core/insurance_area/home.html", extra=extra)

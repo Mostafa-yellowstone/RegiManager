@@ -6,6 +6,37 @@
 {% endblock %}
 
 {% block insurance_page %}
+<section class="ops" aria-label="Today">
+  <a class="ops__item" href="{% url 'insurance-pipeline' %}">
+    <span class="ops__label">New leads</span>
+    <span class="ops__value">{{ ops.new_leads }}</span>
+  </a>
+  <a class="ops__item" href="{% if can_manage_quotes %}{% url 'insurance-quote-engine' %}{% else %}{% url 'insurance-pipeline' %}{% endif %}">
+    <span class="ops__label">Active quotes</span>
+    <span class="ops__value">{{ ops.active }}</span>
+  </a>
+  <a class="ops__item" href="{% if can_manage_quotes %}{% url 'insurance-quote-engine' %}{% else %}{% url 'insurance-pipeline' %}{% endif %}">
+    <span class="ops__label">Pending actions</span>
+    <span class="ops__value">{{ ops.pending }}</span>
+  </a>
+  <a class="ops__item" href="{% url 'quote-records' %}">
+    <span class="ops__label">Completed today</span>
+    <span class="ops__value">{{ ops.completed }}</span>
+  </a>
+  <a class="ops__item" href="{% url 'insurance-pipeline' %}">
+    <span class="ops__label">Follow-ups</span>
+    <span class="ops__value">{{ today.open_total|default:0 }}</span>
+  </a>
+  <a class="ops__item" href="{% if can_manage_quotes %}{% url 'insurance-quote-engine' %}{% else %}{% url 'insurance-pipeline' %}{% endif %}">
+    <span class="ops__label">Carriers</span>
+    <span class="ops__value">{{ ops.carriers }}</span>
+  </a>
+  <a class="ops__item" href="{% url 'insurance-pipeline' %}">
+    <span class="ops__label">Conversion</span>
+    <span class="ops__value">{{ comp_current.conversion }}%</span>
+  </a>
+</section>
+
 {% include "core/insurance_area/_today_board.html" %}
 
 <section class="ina-tiles" aria-label="At a glance">
