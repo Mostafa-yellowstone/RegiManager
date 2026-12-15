@@ -273,5 +273,8 @@ class ServiceWorkerEndpointTests(TestCase):
 
         with open(finders.find("core/js/offline-queue-db.js"), encoding="utf-8") as handle:
             source = handle.read()
-        for word in ("auth", "admin", "api", "password", "login", "logout", "ocr", "search", "esign", "pdf", "hq/agents"):
+        for word in ("auth", "admin", "api", "password", "login", "logout", "ocr", "search", "esign", "pdf"):
             self.assertIn(word, source)
+        # Slashes are escaped inside the JavaScript regex, so the live HQ ask path is hq\/agents.
+        self.assertIn("hq\\/agents", source)
+        self.assertIn("SKIP_LIVE", source)
