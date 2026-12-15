@@ -563,7 +563,9 @@ class ProgressivePageRunnerCheckboxTests(Base):
         c.refresh_from_db()
         self.assertTrue(c.enabled and c.password_on_runner)
         self.assertEqual(c.password_enc, "")  # neither the old nor the newly typed password is kept
-        self.assertContains(self.client.get(self.url), "Password is on the office computer")
+        page = self.client.get(self.url)
+        self.assertContains(page, "Password is stored for the quote engine")
+        self.assertNotContains(page, "office computer")
 
     def test_without_checkbox_still_needs_a_saved_password(self):
         r = self.client.post(self.url, {"username": "agent1", "enabled": "1"})
