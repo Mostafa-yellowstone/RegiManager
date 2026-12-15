@@ -45,6 +45,8 @@ class QuoteEngineJob(models.Model):
     otp_hint_email = models.CharField(max_length=200, blank=True, default="", help_text="Display only: where the code is sent.")
     otp_code_enc = models.TextField(blank=True, default="")
     otp_cancelled = models.BooleanField(default=False)
+    otp_verification_requested_at = models.DateTimeField(null=True, blank=True)
+    otp_verification_used_at = models.DateTimeField(null=True, blank=True)
     message = models.CharField(max_length=300, blank=True, default="")
     # Runner fields. The request (license numbers, VINs) is kept encrypted only while the job is active.
     carrier_key = models.CharField(max_length=40, blank=True, default="")

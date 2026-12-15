@@ -48,10 +48,11 @@ PSB_DATA_TABS = frozenset({"radar"})
 # (tab key, URL name, label, icon, finance managers only)
 NAV_GROUPS = (
     ("Overview", (
-        ("home", "insurance-home", "Home", "home", False),
+        ("home", "insurance-home", "Overview", "home", False),
     )),
     ("Sales", (
-        ("quote-pipeline", "insurance-pipeline", "Quote Pipeline", "pipeline", False),
+        ("quote-pipeline", "insurance-pipeline", "Leads", "pipeline", False),
+        ("quotes", "quote-records", "Quotes", "reports", False),
         ("insurance", "insurance-policies", "Policies", "policies", False),
         ("renewals", "insurance-renewals", "Renewals", "renewals", False),
         ("radar", "insurance-radar", "DMV Radar", "radar", False),
@@ -59,7 +60,7 @@ NAV_GROUPS = (
     ("Money", (
         ("daily-payments", "insurance-payments", "Daily Payments", "payments", False),
         ("banking", "insurance-finance", "Finance", "finance", True),
-        ("companies", "insurance-companies", "Companies", "companies", True),
+        ("companies", "insurance-companies", "Carriers", "companies", True),
         ("producers", "insurance-producers", "Producers", "producers", True),
     )),
     ("Insights", (
@@ -90,6 +91,7 @@ PAGE_SECTIONS = {
     "renewals": set(),
     "radar": set(),
     "progressive": set(),
+    "quote-engine": set(),
 }
 
 
@@ -152,14 +154,23 @@ def _nav_groups(current_tab, can_view_banking, has_dmv_data=False, can_manage_qu
             groups.append({"title": title, "links": links})
     if can_manage_quotes:
         groups.append({
-            "title": "Progressive",
-            "links": [{
-                "tab": "progressive",
-                "url": reverse("insurance-progressive"),
-                "label": "Progressive",
-                "icon": "progressive",
-                "active": current_tab == "progressive",
-            }],
+            "title": "Quote Engine",
+            "links": [
+                {
+                    "tab": "quote-engine",
+                    "url": reverse("insurance-quote-engine"),
+                    "label": "Quote Engine",
+                    "icon": "car",
+                    "active": current_tab in ("quote-engine", "progressive"),
+                },
+                {
+                    "tab": "automation",
+                    "url": reverse("quote-automation-settings"),
+                    "label": "Settings",
+                    "icon": "targets",
+                    "active": current_tab == "automation",
+                },
+            ],
         })
     return groups
 
@@ -403,6 +414,50 @@ def insurance_agents(request):
 @login_required
 def insurance_esign(request):
     return _render_page(request, "esign", "core/insurance_area/esign.html")
+
+
+@login_required
+def insurance_quote_engine(request):
+    """Operational view of the server-side quote engine. Counts come from stored jobs only."""
+    from django.utils import timezone
+
+    from .carrier_credentials_models import CarrierCredential
+    from .insurance_quote_permissions import can_manage_quote_distribution
+    from .quote_engine.runner_queue import runner_online
+    from .quote_engine_models import QuoteEngineJob
+
+    def extra(organization, membership):
+        if not can_manage_quote_distribution(request.user, organization, membership=membership):
+            deny_access("Only an owner or manager can open the quote engine.")
+        jobs = QuoteEngineJob.objects.filter(lead__organization=organization)
+        active_states = QuoteEngineJob.ACTIVE_RUNNER_STATUSES
+        today = timezone.localdate()
+        carriers = []
+        for cred in CarrierCredential.objects.filter(organization=organization, line="auto").order_by("carrier_key"):
+            carriers.append({
+                "name": cred.label or cred.carrier_key.replace("_", " ").title(),
+                "key": cred.carrier_key,
+                "line": "Personal auto" if cred.line == "auto" else cred.line,
+                "enabled": cred.enabled,
+                "status": cred.get_status_display() if hasattr(cred, "get_status_display") else cred.status,
+                "url": reverse("insurance-progressive") if cred.carrier_key == "progressive" else "",
+            })
+        recent = list(
+            jobs.select_related("lead").order_by("-updated_at")[:8]
+        )
+        return {
+            "engine_online": runner_online(organization),
+            "carriers": carriers,
+            "active_count": jobs.filter(status__in=active_states).count(),
+            "queued_count": jobs.filter(status="queued").count(),
+            "attention_count": jobs.filter(status__in=("waiting_otp", "needs_input", "needs_approval", "blocked")).count(),
+            "completed_today": jobs.filter(status="done", updated_at__date=today).count(),
+            "recent_jobs": recent,
+        }
+
+    return _render_page(
+        request, "quote-engine", "core/insurance_area/quote_engine.html", extra=extra, label="Quote Engine"
+    )
 
 
 @login_required

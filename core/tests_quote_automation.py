@@ -326,6 +326,43 @@ class QuoteAutomationApiTests(TestCase):
         self.assertNotIn(STREET, shown)
         self.assertNotIn(DL, shown)
 
+    def test_verification_is_one_use_and_hides_the_code(self):
+        from datetime import timedelta
+        job = QuoteEngineJob.objects.create(
+            lead=self.lead, status="waiting_otp", carrier_key="progressive", credential=self.cred,
+            automatic=True, lease_expires_at=timezone.now() + timedelta(minutes=10),
+        )
+        url = reverse("automation-quote-job-verification", args=[job.id])
+        first = self.client.post(url, data=json.dumps({"authorize": True}), content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {self.token}")
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.json()["accepted"])
+        self.assertFalse(first.json()["duplicate"])
+        self.assertNotIn("482913", first.content.decode())
+        again = self.client.post(url, data=json.dumps({"authorize": True}), content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {self.token}")
+        self.assertTrue(again.json()["duplicate"])
+        other = self.client.post(url, data=json.dumps({"authorize": True}), content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {self.other_token}")
+        self.assertEqual(other.status_code, 404)
+        QuoteEngineJob.objects.filter(pk=job.id).update(status="blocked")
+        blocked = QuoteEngineJob.objects.create(
+            lead=self.lead, status="blocked", carrier_key="progressive", automatic=True,
+            lease_expires_at=timezone.now() + timedelta(minutes=10),
+        )
+        refused = self.client.post(
+            reverse("automation-quote-job-verification", args=[blocked.id]),
+            data=json.dumps({"authorize": True}), content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {self.token}",
+        )
+        self.assertEqual(refused.json()["code"], "carrier_refused")
+        expired = QuoteEngineJob.objects.create(
+            lead=self.lead, status="waiting_otp", carrier_key="progressive", automatic=True,
+            lease_expires_at=timezone.now() + timedelta(minutes=10),
+            otp_verification_requested_at=timezone.now() - timedelta(minutes=11),
+        )
+        late = self.client.post(
+            reverse("automation-quote-job-verification", args=[expired.id]),
+            data=json.dumps({"authorize": True}), content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {self.token}",
+        )
+        self.assertEqual(late.json()["code"], "verification_expired")
+
     def test_oversized_body_is_rejected(self):
         raw = json.dumps({"request_id": "X" * 20000})
         response = self.client.post(

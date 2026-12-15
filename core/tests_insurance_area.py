@@ -398,11 +398,21 @@ class ProgressiveSectionTests(InsuranceAreaBase):
         self.assertNotIn("portal-secret-xyz", cred.password_enc)
         self.assertEqual(cred.get_password(actor="test"), "portal-secret-xyz")
 
+    def test_quote_engine_lists_progressive_as_a_carrier(self):
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse("insurance-quote-engine"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Quote Engine")
+        self.assertContains(page, "No carrier login is saved")
+        self.assertNotContains(page, "office computer")
+
     def test_agent_cannot_open_progressive(self):
         self.client.force_login(self.agent)
         self.assertEqual(self.client.get(reverse("insurance-progressive")).status_code, 403)
         home = self.client.get(reverse("insurance-home"))
         self.assertNotContains(home, reverse("insurance-progressive"))
+        self.assertNotContains(home, reverse("insurance-quote-engine"))
+        self.assertEqual(self.client.get(reverse("insurance-quote-engine")).status_code, 403)
 
 
 class ProductForPathTests(TestCase):

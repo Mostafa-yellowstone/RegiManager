@@ -135,6 +135,7 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
         def otp() -> str:
             client.event(jid, "waiting_otp", f"Enter the login code {plugin.name} sent.", steps)
             deadline = clock() + OTP_WAIT_SECONDS
+            tried_mailbox = False
             while clock() < deadline:
                 c = client.control(jid)
                 if c.get("cancel"):
@@ -142,6 +143,13 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
                 if c.get("otp_code"):
                     client.event(jid, "running", "Continuing.", steps)
                     return c["otp_code"]
+                if c.get("verification_authorized") and not tried_mailbox:
+                    tried_mailbox = True
+                    from quote_runner.gmail_otp import read_authorized_code
+                    found = read_authorized_code()
+                    if found:
+                        client.event(jid, "running", "Continuing.", steps)
+                        return found
                 sleep(CONTROL_POLL_SECONDS)
             raise OtpNotFound("No login code was entered in time.")
 

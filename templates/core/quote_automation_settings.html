@@ -13,13 +13,15 @@
     <header class="iqp-records__header">
       <div>
         <a class="iqp-records__back" href="{% url 'quote-records' %}">← Quote records</a>
-        <h1>Quote automation</h1>
-        <p>Automatic quoting is off until you turn it on. It starts Progressive personal auto only. A person still enters the login code and approves any MVR charge.</p>
+        <a class="iqp-records__back" href="{% url 'insurance-home' %}">Insurance</a>
+        <h1>Settings</h1>
+        <p>Automatic quoting is off until you turn it on. It starts Progressive personal auto only. A person still approves any MVR charge. Login codes are read from the authorized mailbox when that mailbox is available.</p>
       </div>
     </header>
 
     <form method="post" class="iqp-records__filters">
       {% csrf_token %}
+      <h2>General automation</h2>
       <label class="iqp-check-pill">
         <input type="checkbox" name="enabled" value="1" {% if policy.enabled %}checked{% endif %}>
         <span>Automatic quoting</span>
@@ -28,6 +30,9 @@
         <input type="checkbox" name="progressive_auto" value="1" {% if progressive_enabled %}checked{% endif %}>
         <span>Progressive personal auto</span>
       </label>
+      <h2>Carrier configuration</h2>
+      <p>Progressive personal auto is the carrier this workspace can run. Other carriers stay off.</p>
+      <h2>Coverage template</h2>
       <label>Bodily injury / property damage
         <input name="bi_pd" value="{{ coverage.bi_pd }}" autocomplete="off">
       </label>
@@ -58,9 +63,13 @@
     </form>
 
     <section class="iqp-records__filters">
+      <h2>Execution</h2>
       <p>Status: {% if policy.enabled and progressive_enabled %}on{% else %}off{% endif %}.</p>
-      <p>Runner: {% if runner_available %}online{% else %}offline{% endif %}.</p>
+      <p>Quote engine: {% if runner_available %}available{% else %}offline{% endif %}.</p>
       <p>Supported line: personal auto. Other carriers stay off.</p>
+      <h2>Verification</h2>
+      <p>When Progressive asks for a login code, the quote stays open. The authorized mailbox is checked once. If it is unavailable, the person who owns the quote types the code on the quote page.</p>
+      <h2>Notifications and audit</h2>
       {% if policy.enabled_at %}
       <p>Last turned on: {{ policy.enabled_at }}{% if policy.updated_by %} by {{ policy.updated_by.get_full_name|default:policy.updated_by.username }}{% endif %}.</p>
       {% endif %}

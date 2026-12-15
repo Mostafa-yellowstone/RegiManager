@@ -138,6 +138,7 @@ def automation_status(request):
             "top_notifications": [],
             "user_organizations": [],
             "active_organization": None,
+            "portal_nav": [],
             "site_news_unread_count": 0,
             "site_news_latest_unread": None,
         }
@@ -177,8 +178,11 @@ def automation_status(request):
         site_news_latest_unread = None
         site_news = None
 
+    from .portal_nav import build_portal_nav
+
     return {
         **membership_ctx,
+        "portal_nav": build_portal_nav(request, membership_ctx),
         "notif_unread_count": notif_unread_count,
         "top_notifications": top_notifications,
         "site_news": site_news,

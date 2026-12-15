@@ -1,61 +1,8 @@
-{% if show_agent_portal_nav or nav_has_psb %}
-<a href="{% if show_agent_portal_nav %}{% url 'agent-portal-home' %}{% else %}{% url 'dashboard' %}{% endif %}" class="nav-link {% if request.resolver_match.url_name == 'agent-portal-home' or request.resolver_match.url_name == 'agent-portal-tasks-board' or request.resolver_match.url_name == 'agent-portal-owner-review' %}active{% elif not show_agent_portal_nav and request.resolver_match.url_name == 'dashboard' %}active{% endif %}" role="menuitem">
-    <span class="nav-label nav-label--full">{% if show_agent_portal_nav %}My Portal{% else %}Dashboard{% endif %}</span>
-    <span class="nav-label nav-label--short" aria-hidden="true">{% if show_agent_portal_nav %}Portal{% else %}Home{% endif %}</span>
-</a>
-{% endif %}
-{% if show_agent_portal_nav %}
-<a href="{% url 'agent-portal-tasks-board' %}" class="nav-link {% if request.resolver_match.url_name == 'agent-portal-tasks-board' %}active{% endif %}" role="menuitem">
-    <span class="nav-label nav-label--full">My Tasks</span>
-    <span class="nav-label nav-label--short" aria-hidden="true">Tasks</span>
-</a>
-{% if nav_has_psb %}
-<a href="{% url 'dashboard' %}" class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" role="menuitem">
-    <span class="nav-label nav-label--full">Ops Dashboard</span>
-    <span class="nav-label nav-label--short" aria-hidden="true">Ops</span>
-</a>
-{% endif %}
-{% endif %}
-{% if nav_has_insurance %}
-<a href="{% url 'insurance-home' %}" class="nav-link {% if request.path|slice:':11' == '/insurance/' %}active{% endif %}" role="menuitem">
-    <span class="nav-label nav-label--full">{{ nav_insurance_name|truncatechars:28 }}</span>
-    <span class="nav-label nav-label--short" aria-hidden="true">Insurance</span>
-</a>
-{% endif %}
-<a href="{% url 'all-clients' %}" class="nav-link {% if 'client' in request.path %}active{% endif %}" role="menuitem">Clients</a>
-{% if nav_has_psb %}
-{% if automation_enabled %}
-<a href="{% url 'upcoming-expirations' %}" class="nav-link {% if 'automation' in request.path or 'expirations' in request.path %}active{% endif %}" role="menuitem">
-    <span class="nav-label nav-label--full">Automation Hub</span>
-    <span class="nav-label nav-label--short" aria-hidden="true">Automation</span>
-</a>
-{% endif %}
-{% if can_view_finance_bi %}
-<a href="{% url 'finance-hub' %}" class="nav-link {% if 'finance' in request.path %}active{% endif %}" role="menuitem">
-    <span class="nav-label nav-label--full">Finance &amp; BI</span>
-    <span class="nav-label nav-label--short" aria-hidden="true">Finance</span>
-</a>
-{% endif %}
-{% if can_view_partners %}
-<a href="{% url 'all-referrals' %}" class="nav-link {% if 'referral' in request.path %}active{% endif %}" role="menuitem">Partners</a>
-{% endif %}
-{% if can_view_spaces %}
-<a href="{% url 'spaces-home' %}" class="nav-link {% if 'spaces' in request.path or 'inventory' in request.path %}active{% endif %}" role="menuitem">Spaces</a>
-{% endif %}
-{% endif %}
-{% if user_nav_role == "PSB Owner" %}
-<a href="{% url 'hq-home' %}" class="nav-link {% if request.path == '/hq/' %}active{% endif %}" role="menuitem">HQ</a>
-<a href="{% url 'hq-office' %}" class="nav-link {% if request.path|slice:':11' == '/hq/office/' %}active{% endif %}" role="menuitem">Office</a>
-{% endif %}
-{% if can_manage_email_marketing %}
-<a href="{% url 'email-marketing-home' %}" class="nav-link {% if 'email-marketing' in request.path %}active{% endif %}" role="menuitem">
-    <span class="nav-label nav-label--full">Email Marketing</span>
-    <span class="nav-label nav-label--short" aria-hidden="true">Email</span>
-</a>
-{% endif %}
+{% for item in portal_nav %}
 <span class="nav-link-wrap">
-    <a href="{% url 'site-news-list' %}" class="nav-link {% if 'site-news' in request.path %}active{% endif %}" role="menuitem">News</a>
-    {% if site_news_unread_count and site_news_unread_count > 0 %}
+    <a href="{{ item.url }}" class="nav-link{% if item.active %} active{% endif %}" role="menuitem"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}</a>
+    {% if item.key == "news" and site_news_unread_count and site_news_unread_count > 0 %}
     <span class="nav-news-badge" aria-label="{{ site_news_unread_count }} unread announcements">{{ site_news_unread_count }}</span>
     {% endif %}
 </span>
+{% endfor %}

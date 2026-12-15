@@ -1,0 +1,54 @@
+{% extends "core/insurance_area/base.html" %}
+
+{% block insurance_page %}
+<section class="ina-tiles" aria-label="Quote engine">
+  <div class="ina-tile">
+    <span class="ina-tile__label">Engine</span>
+    <span class="ina-tile__value">{% if engine_online %}Available{% else %}Offline{% endif %}</span>
+    <span class="ina-tile__hint">Server-side quote execution</span>
+  </div>
+  <a class="ina-tile" href="{% url 'quote-records' %}">
+    <span class="ina-tile__label">Active</span>
+    <span class="ina-tile__value">{{ active_count }}</span>
+    <span class="ina-tile__hint">{{ queued_count }} queued</span>
+  </a>
+  <div class="ina-tile">
+    <span class="ina-tile__label">Needs attention</span>
+    <span class="ina-tile__value">{{ attention_count }}</span>
+    <span class="ina-tile__hint">Verification, answers, or approval</span>
+  </div>
+  <div class="ina-tile">
+    <span class="ina-tile__label">Completed today</span>
+    <span class="ina-tile__value">{{ completed_today }}</span>
+    <span class="ina-tile__hint">Finished runs for this workspace</span>
+  </div>
+</section>
+
+<section class="ina-panel">
+  <h2>Carriers</h2>
+  {% for carrier in carriers %}
+  <p>
+    {% if carrier.url %}<a href="{{ carrier.url }}">{{ carrier.name }}</a>{% else %}{{ carrier.name }}{% endif %}
+    · {{ carrier.line }}
+    · {% if carrier.enabled %}enabled{% else %}off{% endif %}
+    · {{ carrier.status }}
+  </p>
+  {% empty %}
+  <p>No carrier login is saved for this workspace.</p>
+  {% endfor %}
+  <p><a href="{% url 'quote-automation-settings' %}">Automation settings</a></p>
+</section>
+
+<section class="ina-panel">
+  <h2>Recent executions</h2>
+  {% for job in recent_jobs %}
+  <p>
+    <a href="{% url 'quote-engine-lead' job.lead_id %}">{{ job.lead.client_name }}</a>
+    · {{ job.get_status_display }}
+    · {{ job.updated_at }}
+  </p>
+  {% empty %}
+  <p>No quote executions yet.</p>
+  {% endfor %}
+</section>
+{% endblock %}

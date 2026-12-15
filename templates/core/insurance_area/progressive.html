@@ -56,7 +56,7 @@
     <p>This section is just the Progressive agent portal. It is not connected to the Companies list. Other carriers are not part of the quote run.</p>
     <div class="prg-status">
       {% if progressive_login and progressive_login.password_on_runner %}
-      <span class="prg-pill is-on">Password is on the office computer</span>
+      <span class="prg-pill is-on">Password is stored for the quote engine</span>
       {% elif progressive_login and progressive_login.has_password %}
       <span class="prg-pill is-on">Portal password saved</span>
       {% else %}
@@ -97,7 +97,7 @@
       </div>
       <label class="prg-check">
         <input type="checkbox" name="password_on_runner" value="1" {% if progressive_login.password_on_runner %}checked{% endif %}>
-        The password stays on the office computer (the runner). Regi does not store it. Saving with this ticked removes any password saved here.
+        The password stays with the quote engine. Regi does not store it. Saving with this ticked removes any password saved here.
       </label>
     </article>
 

@@ -69,7 +69,38 @@
               "leftValue": "={{ $json.action }}",
               "rightValue": "otp",
               "operator": { "type": "string", "operation": "equals" }
-            },
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "regi03-otp",
+      "name": "Login code",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1180, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://automation.regimanager.com/webhook/regi/v1/quotes/verification",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ job_id: $json.job_id, quote_lead_id: $json.quote_lead_id, request_id: $json.request_id, status: $json.status, action: $json.action }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "regi03-regi07",
+      "name": "Ask REGI-07 to verify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1460, 80],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
             {
               "id": "is-spend",
               "leftValue": "={{ $json.action }}",
@@ -77,11 +108,11 @@
               "operator": { "type": "string", "operation": "equals" }
             }
           ],
-          "combinator": "or"
+          "combinator": "and"
         }
       },
       "id": "regi03-verify",
-      "name": "Verification or paid-report approval",
+      "name": "Paid-report approval",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [1200, 220]
@@ -172,8 +203,14 @@
     "Every minute": { "main": [[{ "node": "List watched jobs", "type": "main", "index": 0 }]] },
     "List watched jobs": { "main": [[{ "node": "One item per job", "type": "main", "index": 0 }]] },
     "One item per job": { "main": [[{ "node": "Needs a notice", "type": "main", "index": 0 }]] },
-    "Needs a notice": { "main": [[{ "node": "Verification or paid-report approval", "type": "main", "index": 0 }], []] },
-    "Verification or paid-report approval": {
+    "Needs a notice": { "main": [[{ "node": "Login code", "type": "main", "index": 0 }], []] },
+    "Login code": {
+      "main": [
+        [{ "node": "Ask REGI-07 to verify", "type": "main", "index": 0 }],
+        [{ "node": "Paid-report approval", "type": "main", "index": 0 }]
+      ]
+    },
+    "Paid-report approval": {
       "main": [
         [{ "node": "Ask REGI-04 to notify", "type": "main", "index": 0 }],
         [{ "node": "Quote result", "type": "main", "index": 0 }]

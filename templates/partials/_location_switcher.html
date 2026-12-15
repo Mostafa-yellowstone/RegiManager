@@ -14,8 +14,8 @@
         <svg class="location-switcher__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
     </button>
     <div id="{% if dropdown_id %}{{ dropdown_id }}{% else %}locDropdown{% endif %}" class="portal-dropdown loc-dropdown" role="menu">
-        <div class="loc-dropdown-header">Switch Location</div>
-        <a href="{% url 'switch-organization' 0 %}" class="loc-dropdown-link {% if not active_organization %}active{% endif %}">All Locations</a>
+        <div class="loc-dropdown-header">Workspace</div>
+        <a href="{% url 'switch-organization' 0 %}" class="loc-dropdown-link {% if not active_organization %}active{% endif %}">All workspaces</a>
         {% for org in user_organizations %}
         <a href="{% url 'switch-organization' org.id %}" class="loc-dropdown-link {% if active_organization.id == org.id %}active{% endif %}">
             {{ org.name }} <span class="nav-meta">({{ org.city }})</span>

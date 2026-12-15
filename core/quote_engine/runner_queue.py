@@ -127,6 +127,8 @@ def record_event(job, status: str, message: str = "", steps_done=None, question=
         job.steps_done = [str(s)[:40] for s in steps_done][:20]
     job.pending_question = {k: str(v)[:200] for k, v in (question or {}).items() if k in ("field", "text")} if status == "needs_input" else {}
     job.lease_expires_at = timezone.now() + timedelta(minutes=LEASE_MINUTES)
+    if status == "running" and job.otp_verification_requested_at and not job.otp_verification_used_at:
+        job.otp_verification_used_at = timezone.now()
     if status in ("blocked", "failed"):
         _wipe(job)
         if status == "blocked" and job.credential_id:
@@ -156,10 +158,20 @@ def control_state(job) -> dict:
     code = ""
     if job.otp_code_enc:
         code = decrypt_secret(job.otp_code_enc)
-        QuoteEngineJob.objects.filter(id=job.id, otp_code_enc=job.otp_code_enc).update(otp_code_enc="")
+        QuoteEngineJob.objects.filter(id=job.id, otp_code_enc=job.otp_code_enc).update(
+            otp_code_enc="", otp_verification_used_at=timezone.now(),
+        )
+    authorized = False
+    if (
+        job.status == "waiting_otp"
+        and job.otp_verification_requested_at
+        and not job.otp_verification_used_at
+        and timezone.now() - job.otp_verification_requested_at <= timedelta(minutes=10)
+    ):
+        authorized = True
     overrides = {n.key: n.value for n in QuoteRunNote.objects.filter(job=job, kind="override")}
     return {"cancel": bool(job.cancel_requested or job.otp_cancelled), "spend_approved": job.spend_approved,
-            "otp_code": code, "overrides": overrides, "status": job.status}
+            "otp_code": code, "verification_authorized": authorized, "overrides": overrides, "status": job.status}
 
 
 def finish(job, results: list[dict]) -> int:

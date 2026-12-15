@@ -642,12 +642,69 @@ class WorkflowRouteTests(SimpleTestCase):
         self.assertIn("https://automation.regimanager.com/webhook/regi/v1/quotes/attention", urls)
         self.assertIn("https://automation.regimanager.com/webhook/regi/v1/quotes/results", urls)
         self.assertIn("https://automation.regimanager.com/webhook/regi/v1/quotes/errors", urls)
+        self.assertIn("https://automation.regimanager.com/webhook/regi/v1/quotes/verification", urls)
+        verify = json.loads((folder / "REGI-07-progressive-otp-handler.json").read_text(encoding="utf-8"))
+        self.assertFalse(verify["active"])
+        self.assertEqual(verify["nodes"][0]["parameters"]["path"], "regi/v1/quotes/verification")
+        self.assertNotIn("otp_code", json.dumps(verify))
+        self.assertNotIn("message", verify["nodes"][1]["parameters"]["jsonBody"])
         self.assertFalse(any("/attention/" in url for url in urls))
         self.assertEqual(attention["nodes"][0]["parameters"]["path"], "regi/v1/quotes/attention")
         self.assertEqual(results["nodes"][0]["parameters"]["path"], "regi/v1/quotes/results")
         self.assertEqual(errors["nodes"][2]["parameters"]["path"], "regi/v1/quotes/errors")
         self.assertIn("saved_quote: false", results["nodes"][2]["parameters"]["responseBody"])
         self.assertIn("final: $json.action === 'final_quote'", results["nodes"][2]["parameters"]["responseBody"])
+
+
+class MailboxAndNavTests(SimpleTestCase):
+    def test_mailbox_text_returns_one_code_and_a_missing_profile_returns_none(self):
+        from quote_runner.gmail_otp import read_authorized_code
+
+        self.assertIsNone(read_authorized_code(""))
+        code = read_authorized_code("C:/profiles", fetch=lambda folder: "Your Progressive verification code is 482913. It expires in 10 minutes.")
+        self.assertEqual(code, "482913")
+        self.assertIsNone(read_authorized_code("C:/profiles", fetch=lambda folder: "nothing to read"))
+
+    def test_workspace_modules_are_listed_once(self):
+        from django.test import RequestFactory
+        from core.portal_nav import build_portal_nav
+
+        request = RequestFactory().get("/dashboard/")
+        request.resolver_match = type("Match", (), {"url_name": "dashboard"})()
+        items = build_portal_nav(request, {
+            "show_agent_portal_nav": True, "nav_has_psb": True, "nav_has_insurance": True,
+            "user_organizations": [1], "automation_enabled": True, "can_view_finance_bi": True,
+            "can_view_partners": True, "can_view_spaces": True, "user_nav_role": "PSB Owner",
+            "can_manage_email_marketing": True,
+        })
+        labels = [item["label"] for item in items]
+        self.assertEqual(labels, list(dict.fromkeys(labels)))
+        self.assertEqual(labels.count("Insurance"), 1)
+        self.assertEqual(labels.count("Home"), 1)
+        self.assertIn("Operations", labels)
+        self.assertNotIn("Dashboard", labels)
+
+    def test_authorized_mailbox_continues_without_putting_the_code_in_the_log(self):
+        from unittest.mock import patch
+        from quote_runner.plugins import CarrierPlugin, register
+        from quote_runner.regi_runner import run_job
+
+        codes = []
+
+        def run(page, req, username, password, otp, answers, spend, ask=None):
+            codes.append(otp())
+            return QuoteResult("Progressive", "needs_input", detail="Stopped after the code.")
+
+        register(CarrierPlugin("linux-mail", "Progressive", "https://x", lambda r: (r, None), run))
+        blank = {"cancel": False, "spend_approved": False, "otp_code": "", "overrides": {}}
+        authorized = {**blank, "verification_authorized": True}
+        client = Client([dict(blank), dict(blank), authorized])
+        with patch("quote_runner.gmail_otp.read_authorized_code", return_value="654321"):
+            state = run_job(client, {"id": 13, "carrier": "linux-mail", "username": "u", "request": {}},
+                            lambda: LoginPage(), SECRET, sleep=lambda s: None)
+        self.assertEqual(codes, ["654321"])
+        self.assertEqual(state, "needs_input")
+        self.assertNotIn("654321", json.dumps(client.events))
 
 
 class WindowsCompatibilityTests(SimpleTestCase):

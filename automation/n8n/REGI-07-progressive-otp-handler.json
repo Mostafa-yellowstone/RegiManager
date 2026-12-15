@@ -1,0 +1,112 @@
+{
+  "name": "REGI-07 — Progressive OTP Handler",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "regi/v1/quotes/verification",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "regi07-webhook",
+      "name": "Verification requested",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "regi07-verification"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://www.regimanager.com/api/automation/quotes/jobs/{{ $json.body.job_id }}/verification/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ authorize: true }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "regi07-http",
+      "name": "Authorize the quote engine",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 300],
+      "credentials": { "httpHeaderAuth": { "name": "REGI - Automation Service" } },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "authorized",
+              "leftValue": "={{ $json.accepted }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "regi07-if",
+      "name": "Authorized",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [760, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: true, job_id: $json.job_id, duplicate: $json.duplicate === true }) }}"
+      },
+      "id": "regi07-ok",
+      "name": "Verification authorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1040, 180]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://automation.regimanager.com/webhook/regi/v1/quotes/attention",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ job_id: $('Verification requested').item.json.body.job_id, quote_lead_id: $('Verification requested').item.json.body.quote_lead_id, action: 'otp' }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "regi07-person",
+      "name": "Ask a person",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1040, 420],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: false, job_id: $('Verification requested').item.json.body.job_id, notified: true }) }}"
+      },
+      "id": "regi07-fallback",
+      "name": "Person notified",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1300, 420]
+    }
+  ],
+  "connections": {
+    "Verification requested": { "main": [[{ "node": "Authorize the quote engine", "type": "main", "index": 0 }]] },
+    "Authorize the quote engine": { "main": [[{ "node": "Authorized", "type": "main", "index": 0 }]] },
+    "Authorized": {
+      "main": [
+        [{ "node": "Verification authorized", "type": "main", "index": 0 }],
+        [{ "node": "Ask a person", "type": "main", "index": 0 }]
+      ]
+    },
+    "Ask a person": { "main": [[{ "node": "Person notified", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "meta": { "templateCredsSetupCompleted": false }
+}

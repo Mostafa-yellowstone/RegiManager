@@ -802,6 +802,7 @@ urlpatterns = [
     path("api/automation/quotes/jobs/", quote_automation_api.quote_jobs, name="automation-quote-job-create"),
     path("api/automation/quotes/jobs/<int:job_id>/", quote_automation_api.quote_job_status, name="automation-quote-job-status"),
     path("api/automation/quotes/jobs/<int:job_id>/attention/", quote_automation_api.quote_job_attention, name="automation-quote-job-attention"),
+    path("api/automation/quotes/jobs/<int:job_id>/verification/", quote_automation_api.quote_job_verification, name="automation-quote-job-verification"),
     path("api/automation/quotes/events/ack/", quote_automation_api.ack_quote_event, name="automation-quote-event-ack"),
     path(
         "dashboard/insurance-quotes/<int:lead_id>/quote-engine/",
@@ -892,6 +893,7 @@ urlpatterns = [
     path("insurance/finance/", insurance_area_views.insurance_finance, name="insurance-finance"),
     path("insurance/finance/commission-statement/", insurance_desk_views.import_commission_statement, name="insurance-commission-import"),
     path("insurance/companies/", insurance_area_views.insurance_companies, name="insurance-companies"),
+    path("insurance/quote-engine/", insurance_area_views.insurance_quote_engine, name="insurance-quote-engine"),
     path("insurance/progressive/", insurance_area_views.insurance_progressive, name="insurance-progressive"),
     path("insurance/wholesalers/save/", insurance_wholesaler_views.save_insurance_wholesaler, name="insurance-wholesaler-save"),
     path(

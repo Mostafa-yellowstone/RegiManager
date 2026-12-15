@@ -649,3 +649,43 @@ def quote_job_attention(request, job_id: int):
         "action": expected,
         "created": created > 0,
     })
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def quote_job_verification(request, job_id: int):
+    """Let n8n authorize one automated login-code read. The code itself never enters this response."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    service, denied = _service(request, "status")
+    if denied:
+        return denied
+    body, denied = _json(request)
+    if denied:
+        return denied
+    if body.get("authorize") is not True:
+        return JsonResponse({"error": "invalid_request", "code": "authorize_required"}, status=400)
+    job = (
+        QuoteEngineJob.objects.filter(pk=job_id, lead__organization=service.organization, automatic=True)
+        .first()
+    )
+    if job is None:
+        return JsonResponse({"error": "not_found", "code": "quote_job_not_found"}, status=404)
+    if (job.carrier_key or "progressive") != "progressive":
+        return JsonResponse({"accepted": False, "code": "verification_unsupported"}, status=422)
+    if job.status == "blocked":
+        return JsonResponse({"accepted": False, "code": "carrier_refused"}, status=409)
+    if job.status != "waiting_otp":
+        return JsonResponse({"accepted": False, "code": "not_waiting"}, status=409)
+    if job.lease_expires_at and job.lease_expires_at < timezone.now():
+        return JsonResponse({"accepted": False, "code": "verification_expired"}, status=409)
+    window = timedelta(minutes=10)
+    if job.otp_verification_requested_at:
+        if timezone.now() - job.otp_verification_requested_at > window and not job.otp_code_enc:
+            return JsonResponse({"accepted": False, "code": "verification_expired"}, status=409)
+        return JsonResponse({"accepted": True, "job_id": job.id, "duplicate": True})
+    job.otp_verification_requested_at = timezone.now()
+    job.save(update_fields=["otp_verification_requested_at", "updated_at"])
+    return JsonResponse({"accepted": True, "job_id": job.id, "duplicate": False})

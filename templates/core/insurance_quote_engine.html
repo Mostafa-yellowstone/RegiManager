@@ -15,7 +15,7 @@
   <div class="qe-banner">
     <p>This run uses Progressive only.
       {% if progressive_login and progressive_login.enabled and progressive_login.has_password_or_local %}
-        {% if progressive_login.password_on_runner %}The password stays on the office computer{% else %}Portal password is saved{% endif %}{% if progressive_login.otp_email %} · the login code goes to {{ progressive_login.otp_email }}{% endif %}. You type that code here when the portal asks.
+        {% if progressive_login.password_on_runner %}The carrier password is stored for the quote engine{% else %}Portal password is saved{% endif %}{% if progressive_login.otp_email %} · login codes go to {{ progressive_login.otp_email }}{% endif %}. The quote stays open while the account is verified.
       {% else %}
         The portal login is not turned on yet.
       {% endif %}
@@ -670,8 +670,8 @@
         if (j.status === 'queued' || j.status === 'claimed') {
           paint(1, 'waiting');
           setPhase('queued');
-          title.textContent = j.status === 'claimed' ? 'The office computer has the quote' : 'Waiting for the office computer';
-          status.textContent = j.message || (j.status === 'claimed' ? 'Starting the carrier on that computer.' : 'The quote is in line until the office computer picks it up.');
+          title.textContent = j.status === 'claimed' ? 'Connecting to the carrier' : 'Preparing the quote';
+          status.textContent = j.message || (j.status === 'claimed' ? 'The quote engine is signing in.' : 'The quote is queued.');
         } else if (j.status === 'needs_input') {
           answerBox.hidden = false;
           paint(3, 'waiting');
@@ -697,13 +697,13 @@
           otpBox.hidden = false;
           paint(2, 'waiting');
           setPhase('working');
-          title.textContent = 'Signing in';
-          status.textContent = 'Waiting for the login code.';
+          title.textContent = 'Verifying the account';
+          status.textContent = 'Progressive asked for a login code. The quote stays open.';
         } else if (j.status === 'running' && otpSent) {
           paint(3, 'working');
           setPhase('working');
-          title.textContent = 'Working through the carrier';
-          status.textContent = j.message || 'Continuing through the portal.';
+          title.textContent = 'Entering customer information';
+          status.textContent = j.message || 'The carrier account is verified. The quote continues.';
         } else if (j.status === 'running') {
           paint(1, 'working');
           setPhase('working');
