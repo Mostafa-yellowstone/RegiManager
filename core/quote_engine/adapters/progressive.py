@@ -5,9 +5,8 @@ the real site is a `ProgressiveDriver` (browser) that must be written and verifi
 portal; none exists yet, so nothing here has touched Progressive. Tested with a fake driver.
 
 Safety rules baked in:
-- Fully automatic up to the money step, including the login OTP (read from the carrier's OTP mailbox).
-- The only human gate is spend: Point of Sale orders CLUE/MVR and can cost money. Without
-  `spend_approved` the run stops right before it with status "needs_approval".
+- A person types the login code. The runner waits on the open session and continues when that code is saved on the job.
+- Point of Sale orders CLUE/MVR and can cost money. Without `spend_approved` the run reads the indicative premium, and if a waiter is supplied it holds the same session until a person approves. It never approves the charge itself.
 - The driver interface has no bind/pay method. The flow ends at Point of Sale (rate visible).
 - Any unknown question the portal asks that has no default stops the run with needs_input.
 """
@@ -89,7 +88,7 @@ def _close(driver: ProgressiveDriver) -> None:
 
 def run_progressive(req: dict, driver: ProgressiveDriver, otp: Callable[[], str], spend_approved: bool,
                     answers: dict | None = None, coverage: dict | None = None, name: str = "Progressive",
-                    strict_facts: bool = False) -> QuoteResult:
+                    strict_facts: bool = False, await_spend: Callable[[], bool] | None = None) -> QuoteResult:
     if req.get("line_of_business") != "auto":
         _close(driver)
         return QuoteResult(name, "skipped", detail="Automation covers personal auto only for now.")
@@ -155,9 +154,15 @@ def run_progressive(req: dict, driver: ProgressiveDriver, otp: Callable[[], str]
                     indicative = reader()
                 except Exception:
                     indicative = None
-            return QuoteResult(name, "needs_approval", premium_term=indicative,
-                               detail="Indicative rate before MVR/CLUE. Approve the MVR/Point of Sale charge and run again for the final rate.",
-                               extra={"steps_done": run.steps_done, "indicative": indicative is not None})
+            # A waiter holds this same signed-in session. Approval continues to Point of Sale. A decline does not.
+            if await_spend is not None and await_spend():
+                spend_approved = True
+            else:
+                detail = ("Indicative rate before MVR/CLUE. The paid-report charge was not approved, so this was not saved as a final quote."
+                          if await_spend is not None else
+                          "Indicative rate before MVR/CLUE. Approve the MVR/Point of Sale charge and run again for the final rate.")
+                return QuoteResult(name, "needs_approval", premium_term=indicative, detail=detail,
+                                   extra={"steps_done": run.steps_done, "indicative": indicative is not None})
         driver.go_to_point_of_sale()
         run.steps_done.append("point_of_sale")
         rate = driver.read_rate()

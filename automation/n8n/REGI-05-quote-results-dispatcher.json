@@ -3,36 +3,52 @@
   "active": false,
   "nodes": [
     {
-      "parameters": {},
-      "id": "regi05-trigger",
-      "name": "When called",
-      "type": "n8n-nodes-base.executeWorkflowTrigger",
-      "typeVersion": 1.1,
-      "position": [240, 300]
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "regi/v1/quotes/results",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "regi05-webhook",
+      "name": "Result received",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "regi05-results"
     },
     {
       "parameters": {
-        "assignments": {
-          "assignments": [
-            { "id": "result-request", "name": "request_id", "value": "={{ $json.request_id }}", "type": "string" },
-            { "id": "result-job", "name": "job_id", "value": "={{ $json.job_id }}", "type": "number" },
-            { "id": "result-lead", "name": "quote_lead_id", "value": "={{ $json.quote_lead_id }}", "type": "number" },
-            { "id": "result-status", "name": "status", "value": "={{ $json.status }}", "type": "string" },
-            { "id": "result-kind", "name": "result_kind", "value": "={{ $json.result_kind }}", "type": "string" },
-            { "id": "result-human", "name": "human_action", "value": "={{ $json.human_action }}", "type": "string" }
-          ]
-        },
-        "options": {}
+        "method": "POST",
+        "url": "=https://www.regimanager.com/api/automation/quotes/jobs/{{ $json.body.job_id }}/attention/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: $json.body.action }) }}",
+        "options": { "timeout": 15000 }
       },
-      "id": "regi05-set",
-      "name": "Classify result and do not save a quote",
-      "type": "n8n-nodes-base.set",
-      "typeVersion": 3.4,
-      "position": [520, 300]
+      "id": "regi05-http",
+      "name": "Record the result in RegiManager",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 300],
+      "credentials": { "httpHeaderAuth": { "name": "REGI - Automation Service" } }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: true, job_id: $json.job_id, quote_lead_id: $json.quote_lead_id, action: $json.action, result_kind: $('Result received').item.json.body.result_kind, final: $json.action === 'final_quote', saved_quote: false, created: $json.created }) }}"
+      },
+      "id": "regi05-respond",
+      "name": "Return the result receipt",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [820, 300]
     }
   ],
   "connections": {
-    "When called": { "main": [[{ "node": "Classify result and do not save a quote", "type": "main", "index": 0 }]] }
+    "Result received": { "main": [[{ "node": "Record the result in RegiManager", "type": "main", "index": 0 }]] },
+    "Record the result in RegiManager": { "main": [[{ "node": "Return the result receipt", "type": "main", "index": 0 }]] }
   },
   "settings": { "executionOrder": "v1" },
   "pinData": {},

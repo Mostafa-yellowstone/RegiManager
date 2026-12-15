@@ -180,7 +180,25 @@ def quote_engine_page(request, lead_id: int):
         "job_id": request.GET.get("job", ""),
         "override_options": pacing.OVERRIDE_OPTIONS,
         "uses_runner": runner_queue.org_uses_runner(org),
+        "live_job": _live_job_urls(lead),
     })
+
+
+def _live_job_urls(lead) -> dict:
+    """The open runner job on this lead, so the page can collect a code or a paid-report approval."""
+    from .quote_engine_models import QuoteEngineJob
+
+    job = (
+        QuoteEngineJob.objects.filter(lead=lead, status__in=QuoteEngineJob.ACTIVE_RUNNER_STATUSES)
+        .order_by("-id")
+        .first()
+    )
+    if job is None:
+        return {}
+    return {
+        "status_url": reverse("quote-engine-job-status", args=[lead.id, job.id]),
+        "otp_url": reverse("quote-engine-job-otp", args=[lead.id, job.id]),
+    }
 
 
 def _job_for(request, lead_id: int, job_id: int):

@@ -28,6 +28,32 @@
         <input type="checkbox" name="progressive_auto" value="1" {% if progressive_enabled %}checked{% endif %}>
         <span>Progressive personal auto</span>
       </label>
+      <label>Bodily injury / property damage
+        <input name="bi_pd" value="{{ coverage.bi_pd }}" autocomplete="off">
+      </label>
+      <label>Medical payments
+        <input name="med_pay" value="{{ coverage.med_pay }}" autocomplete="off">
+      </label>
+      <label>OBEL
+        <input name="obel" value="{{ coverage.obel }}" autocomplete="off">
+      </label>
+      <label>Snapshot
+        <input name="snapshot" value="{{ coverage.snapshot }}" autocomplete="off">
+      </label>
+      <label>Vehicle coverage
+        <select name="coverage_type">
+          <option value="">Select</option>
+          <option value="liability" {% if coverage.coverage_type == "liability" %}selected{% endif %}>Liability</option>
+          <option value="full" {% if coverage.coverage_type == "full" %}selected{% endif %}>Full</option>
+        </select>
+      </label>
+      <label>Comprehensive deductible
+        <input name="deductible_comp" value="{{ coverage.deductible_comp }}" autocomplete="off">
+      </label>
+      <label>Collision deductible
+        <input name="deductible_collision" value="{{ coverage.deductible_collision }}" autocomplete="off">
+      </label>
+      <p>Leave these blank to keep the saved coverage. Filling them approves that coverage for leads that do not already name it. Full coverage also needs both deductibles.</p>
       <button type="submit" class="iqp-btn iqp-btn--primary">Save</button>
     </form>
 

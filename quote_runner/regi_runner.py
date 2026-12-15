@@ -18,6 +18,7 @@ Linux also uses progressive_profile_dir (or PROGRESSIVE_PROFILE_DIR) and REGI_RU
 """
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import sys
@@ -163,9 +164,27 @@ def run_job(client: RegiClient, job: dict, page_factory, password: str, sleep=ti
                     return val
             return None
 
+        def await_spend() -> bool:
+            """Hold the signed-in quote until a person approves the paid reports. This does not approve them."""
+            client.event(jid, "needs_approval", "Approve the MVR and CLUE charge to continue. The quote stays open.", steps)
+            deadline = clock() + PAUSE_MAX_SECONDS
+            while clock() < deadline:
+                c = client.control(jid)
+                if c.get("cancel"):
+                    return False
+                if c.get("spend_approved"):
+                    client.event(jid, "running", "Continuing to the paid reports.", steps)
+                    return True
+                sleep(CONTROL_POLL_SECONDS)
+            return False
+
         ctl = client.control(jid)
         answers = {k: v for k, v in (ctl.get("overrides") or {}).items() if k in plugin.answer_keys}
-        res = plugin.run(page, req, job["username"], password, otp, answers, bool(ctl.get("spend_approved")), ask)
+        run_args = (page, req, job["username"], password, otp, answers, bool(ctl.get("spend_approved")), ask)
+        if "await_spend" in inspect.signature(plugin.run).parameters:
+            res = plugin.run(*run_args, await_spend=await_spend)
+        else:
+            res = plugin.run(*run_args)
         payload = result_to_payload(res)
         payload["detail"] = public_detail(payload.get("detail") or "", password)
         client.result(jid, [payload])

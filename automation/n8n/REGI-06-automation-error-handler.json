@@ -8,7 +8,7 @@
       "name": "On error",
       "type": "n8n-nodes-base.errorTrigger",
       "typeVersion": 1,
-      "position": [240, 300]
+      "position": [240, 120]
     },
     {
       "parameters": {
@@ -24,11 +24,56 @@
       "name": "Record the error and stop",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
-      "position": [520, 300]
+      "position": [520, 120]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "regi/v1/quotes/errors",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "regi06-webhook",
+      "name": "Business stop received",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 420],
+      "webhookId": "regi06-errors"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://www.regimanager.com/api/automation/quotes/jobs/{{ $json.body.job_id }}/attention/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: $json.body.action }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "regi06-http",
+      "name": "Record the stop in RegiManager",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [540, 420],
+      "credentials": { "httpHeaderAuth": { "name": "REGI - Automation Service" } }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: true, job_id: $json.job_id, quote_lead_id: $json.quote_lead_id, action: $json.action, created: $json.created }) }}"
+      },
+      "id": "regi06-respond",
+      "name": "Return the stop receipt",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [840, 420]
     }
   ],
   "connections": {
-    "On error": { "main": [[{ "node": "Record the error and stop", "type": "main", "index": 0 }]] }
+    "On error": { "main": [[{ "node": "Record the error and stop", "type": "main", "index": 0 }]] },
+    "Business stop received": { "main": [[{ "node": "Record the stop in RegiManager", "type": "main", "index": 0 }]] },
+    "Record the stop in RegiManager": { "main": [[{ "node": "Return the stop receipt", "type": "main", "index": 0 }]] }
   },
   "settings": { "executionOrder": "v1" },
   "pinData": {},

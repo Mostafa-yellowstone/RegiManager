@@ -61,21 +61,110 @@
     },
     {
       "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "is-otp",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "otp",
+              "operator": { "type": "string", "operation": "equals" }
+            },
+            {
+              "id": "is-spend",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "spend_approval",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "or"
+        }
+      },
+      "id": "regi03-verify",
+      "name": "Verification or paid-report approval",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1200, 220]
+    },
+    {
+      "parameters": {
         "method": "POST",
-        "url": "=https://www.regimanager.com/api/automation/quotes/jobs/{{ $json.job_id }}/attention/",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
+        "url": "https://automation.regimanager.com/webhook/regi/v1/quotes/attention",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ action: $json.action }) }}",
+        "jsonBody": "={{ JSON.stringify({ job_id: $json.job_id, quote_lead_id: $json.quote_lead_id, request_id: $json.request_id, status: $json.status, action: $json.action, result_kind: $json.result_kind }) }}",
         "options": { "timeout": 15000 }
       },
-      "id": "regi03-attention",
-      "name": "Record notice in RegiManager",
+      "id": "regi03-regi04",
+      "name": "Ask REGI-04 to notify",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1200, 220],
-      "credentials": { "httpHeaderAuth": { "name": "REGI - Automation Service" } },
+      "position": [1480, 80],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "is-final",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "final_quote",
+              "operator": { "type": "string", "operation": "equals" }
+            },
+            {
+              "id": "is-indicative",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "indicative",
+              "operator": { "type": "string", "operation": "equals" }
+            },
+            {
+              "id": "is-empty",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "completed_without_quote",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "or"
+        }
+      },
+      "id": "regi03-result",
+      "name": "Quote result",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1480, 320]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://automation.regimanager.com/webhook/regi/v1/quotes/results",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ job_id: $json.job_id, quote_lead_id: $json.quote_lead_id, request_id: $json.request_id, status: $json.status, action: $json.action, result_kind: $json.result_kind }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "regi03-regi05",
+      "name": "Send the result to REGI-05",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 220],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://automation.regimanager.com/webhook/regi/v1/quotes/errors",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ job_id: $json.job_id, quote_lead_id: $json.quote_lead_id, request_id: $json.request_id, status: $json.status, action: $json.action, result_kind: $json.result_kind }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "regi03-regi06",
+      "name": "Send the stop to REGI-06",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 440],
       "onError": "continueRegularOutput"
     }
   ],
@@ -83,7 +172,19 @@
     "Every minute": { "main": [[{ "node": "List watched jobs", "type": "main", "index": 0 }]] },
     "List watched jobs": { "main": [[{ "node": "One item per job", "type": "main", "index": 0 }]] },
     "One item per job": { "main": [[{ "node": "Needs a notice", "type": "main", "index": 0 }]] },
-    "Needs a notice": { "main": [[{ "node": "Record notice in RegiManager", "type": "main", "index": 0 }], []] }
+    "Needs a notice": { "main": [[{ "node": "Verification or paid-report approval", "type": "main", "index": 0 }], []] },
+    "Verification or paid-report approval": {
+      "main": [
+        [{ "node": "Ask REGI-04 to notify", "type": "main", "index": 0 }],
+        [{ "node": "Quote result", "type": "main", "index": 0 }]
+      ]
+    },
+    "Quote result": {
+      "main": [
+        [{ "node": "Send the result to REGI-05", "type": "main", "index": 0 }],
+        [{ "node": "Send the stop to REGI-06", "type": "main", "index": 0 }]
+      ]
+    }
   },
   "settings": { "executionOrder": "v1" },
   "pinData": {},

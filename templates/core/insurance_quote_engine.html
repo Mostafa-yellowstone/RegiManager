@@ -185,6 +185,7 @@
   </form>
 
   {{ override_options|json_script:"qe-override-options" }}
+  {{ live_job|json_script:"qe-live-job" }}
   <dialog id="qe-progress" class="qe-dialog qe-progress" aria-labelledby="qe-progress-title">
     <header class="qe-progress__head">
       <p class="qe-kicker" id="qe-progress-kicker">Running the quote</p>
@@ -210,6 +211,14 @@
       <div class="qe-actions">
         <button type="button" class="qe-btn qe-btn--ghost" id="qe-otp-cancel">Cancel run</button>
         <button type="button" class="qe-btn qe-btn--primary" id="qe-otp-send">Continue</button>
+      </div>
+    </div>
+    <div class="qe-otp" id="qe-spend" hidden>
+      <p class="qe-panel__kicker">Paid reports</p>
+      <p class="qe-panel__lead">Point of Sale orders CLUE and MVR. The carrier may charge a fee. This quote stays open until you approve that charge.</p>
+      <div class="qe-actions">
+        <button type="button" class="qe-btn qe-btn--ghost" id="qe-spend-cancel">Cancel run</button>
+        <button type="button" class="qe-btn qe-btn--primary" id="qe-spend-send">Approve the paid reports</button>
       </div>
     </div>
     <div class="qe-otp qe-ask" id="qe-answer" hidden>
@@ -357,6 +366,7 @@
     paint(0, 'working');
     status.textContent = 'Checking the lead…';
     document.getElementById('qe-otp').hidden = true;
+    document.getElementById('qe-spend').hidden = true;
     document.getElementById('qe-progress-link').hidden = true;
     if (answerBox) {
       answerBox.hidden = true;
@@ -655,6 +665,8 @@
           answerBox.hidden = true;
           delete answerBox.dataset.open;
         }
+        var spendBox = document.getElementById('qe-spend');
+        if (spendBox && j.status !== 'needs_approval') spendBox.hidden = true;
         if (j.status === 'queued' || j.status === 'claimed') {
           paint(1, 'waiting');
           setPhase('queued');
@@ -698,10 +710,11 @@
           title.textContent = 'Working through the carrier';
           status.textContent = j.message || 'Opening the carrier…';
         } else if (j.status === 'needs_approval') {
+          if (spendBox) spendBox.hidden = false;
           paint(6, 'waiting');
           setPhase('approval');
-          title.textContent = 'Stopped before Point of Sale';
-          status.textContent = j.message || 'Approve the MVR charge to continue.';
+          title.textContent = 'Approve the paid reports';
+          status.textContent = j.message || 'Approve the MVR and CLUE charge to continue. The quote stays open.';
         }
         if (j.status === 'done' || j.status === 'failed' || j.status === 'blocked') {
           showOutcome(j);
@@ -716,6 +729,18 @@
     tick();
   }
 
+  document.getElementById('qe-spend-send').addEventListener('click', function () {
+    var btn = this;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    postAnswer({ action: 'approve_spend' }).then(function (j) {
+      if (!j || !j.ok) btn.disabled = false;
+    });
+  });
+  document.getElementById('qe-spend-cancel').addEventListener('click', function () {
+    postAnswer({ action: 'cancel' });
+  });
+
   var dropSearch = false;
   next.addEventListener('click', function () {
     if (!reloadAfter) {
@@ -727,6 +752,12 @@
     var search = dropSearch ? ('?' + stamp) : (window.location.search ? window.location.search + '&' + stamp : '?' + stamp);
     window.location.assign(window.location.pathname + search + landOn);
   });
+
+  var liveJob = JSON.parse(document.getElementById('qe-live-job').textContent || '{}');
+  if (liveJob.status_url && liveJob.otp_url) {
+    progress.showModal();
+    watchJob(liveJob.status_url, liveJob.otp_url);
+  }
 })();
 </script>
 {% endblock %}

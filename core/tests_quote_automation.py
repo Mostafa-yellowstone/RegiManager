@@ -584,6 +584,27 @@ class QuoteAutomationPolicyTests(QuoteAutomationApiTests):
         self.assertTrue(QuoteAutomationPolicy.objects.get(organization=self.org).enabled)
         self.assertEqual(QuoteAutomationOutbox.objects.filter(organization=self.org).count(), 0)
 
+    def test_owner_approves_coverage_from_the_settings_page(self):
+        from django.contrib.auth import get_user_model
+        from core.models import OrganizationMembership
+        from core.quote_automation_models import QuoteAutomationPolicy
+
+        owner = get_user_model().objects.create_user("quote-owner-coverage", password="local-pass")
+        OrganizationMembership.objects.create(
+            user=owner, organization=self.org, role=OrganizationMembership.Role.OWNER, is_active=True,
+        )
+        client = Client()
+        client.force_login(owner)
+        saved = client.post(reverse("quote-automation-settings"), {
+            "bi_pd": "25/50/25", "med_pay": "5000", "obel": "25000", "snapshot": "Do Not Participate",
+            "coverage_type": "liability",
+        })
+        self.assertEqual(saved.status_code, 302)
+        policy = QuoteAutomationPolicy.objects.get(organization=self.org)
+        self.assertIsNotNone(policy.coverage_template_approved_at)
+        self.assertEqual(policy.coverage_template["coverage_type"], "liability")
+        self.assertNotIn("deductible_comp", policy.coverage_template)
+
     def test_incomplete_or_unsupported_lead_is_not_dispatched(self):
         from datetime import timedelta
         from core.quote_automation_models import QuoteAutomationOutbox

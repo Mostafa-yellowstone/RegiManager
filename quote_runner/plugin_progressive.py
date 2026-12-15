@@ -30,14 +30,14 @@ def prepare(req: dict):
     return {**req, "drivers": drivers, "vehicles": vehicles}, None
 
 
-def run(page, req, username, password, otp, answers, spend_approved, ask=None):
+def run(page, req, username, password, otp, answers, spend_approved, ask=None, await_spend=None):
     # A page attached to the window the agent opened by hand is signed in by that person, so the driver never types.
     # server_mode is the Linux quote server: no invented customer facts, and login uses the visible boxes.
     server = bool(getattr(page, "server_mode", False))
     driver = ProgressiveBrowserDriver(page, username, password, ask=ask,
                                       attended=bool(getattr(page, "attached", False)), server_mode=server)
     try:
-        return run_progressive(req, driver, otp, spend_approved, answers=answers, strict_facts=server)
+        return run_progressive(req, driver, otp, spend_approved, answers=answers, strict_facts=server, await_spend=await_spend)
     except PortalBlocked as exc:
         raise ChallengeDetected(str(exc), safe=getattr(exc, "safe", True), rotate=getattr(exc, "rotate", False),
                                 locks_login=getattr(exc, "locks_login", True)) from exc

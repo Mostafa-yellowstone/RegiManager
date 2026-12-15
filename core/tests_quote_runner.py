@@ -407,6 +407,12 @@ class RunPageRunnerTests(Base):
         self.assertContains(r, "marital_status")
         self.assertNotContains(r, "license_number\":")
 
+    def test_open_job_is_on_the_page_for_the_operator(self):
+        job = QuoteEngineJob.objects.create(lead=self.lead, status="needs_approval", carrier_key="progressive")
+        r = self.client.get(self.url)
+        self.assertContains(r, reverse("quote-engine-job-status", args=[self.lead.id, job.id]))
+        self.assertContains(r, 'id="qe-spend-send"')
+
     def test_run_button_queues_job_when_runner_online_and_nothing_runs_in_server(self):
         flat = {"effective_date": "2027-01-05", "gender": "female", "license_state": "NY"}
         r = self.client.post(self.url, {"action": "run", "spend_approved": "1", **flat}, HTTP_X_REQUESTED_WITH="quote-engine")

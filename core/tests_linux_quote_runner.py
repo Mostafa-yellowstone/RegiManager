@@ -544,6 +544,111 @@ class QuoteResultTests(SimpleTestCase):
         self.assertEqual(codes, ["654321"])
         self.assertEqual(client.results[-1][0]["detail"], "Cancelled.")
 
+    def test_spend_approval_resumes_the_open_session(self):
+        from quote_runner.plugins import CarrierPlugin, register
+        from quote_runner.regi_runner import run_job
+
+        seen = []
+
+        def run(page, req, username, password, otp, answers, spend, ask=None, await_spend=None):
+            seen.append(spend)
+            self.assertTrue(await_spend())
+            return QuoteResult("Progressive", "quoted", premium_term=480.0, term_months=6, quote_ref="Q1")
+
+        register(CarrierPlugin("linux-spend", "Progressive", "https://x", lambda r: (r, None), run))
+        waiting = {"cancel": False, "spend_approved": False, "otp_code": "", "overrides": {}}
+        approved = {"cancel": False, "spend_approved": True, "otp_code": "", "overrides": {}}
+        client = Client([dict(waiting), dict(waiting), approved])
+        state = run_job(client, {"id": 12, "carrier": "linux-spend", "username": "u", "request": {}},
+                        lambda: LoginPage(), SECRET, sleep=lambda s: None)
+        self.assertEqual(seen, [False])
+        self.assertEqual(state, "quoted")
+        self.assertIn("needs_approval", [status for status, _ in client.events])
+        self.assertEqual(client.results[0][0]["premium_term"], 480.0)
+        self.assertEqual(client.results[0][0]["term_months"], 6)
+        self.assertFalse(client.results[0][0]["indicative"])
+
+    def test_same_session_spend_approval_reaches_the_final_rate(self):
+        from core.quote_engine.adapters.progressive import run_progressive
+
+        req = {"line_of_business": "auto", "garaging_address": {"state": "NY"},
+               "drivers": [{"first_name": "Ann"}],
+               "vehicles": [{"vin": "1", "ownership": "owned", "coverage": "liability"}],
+               "coverage": {"bi_pd": "25/50/25", "med_pay": 5000, "obel": 25000, "snapshot": "Do Not Participate"}}
+
+        class Fake:
+            def __init__(self):
+                self.calls = []
+
+            def login(self, otp):
+                self.calls.append("login")
+                otp()
+
+            def new_auto_quote(self, state):
+                self.calls.append("new")
+
+            def enter_drivers(self, d, a):
+                self.calls.append("drivers")
+
+            def enter_vehicles(self, v, a):
+                self.calls.append("vehicles")
+
+            def set_coverage(self, c):
+                self.calls.append("cov")
+
+            def read_indicative(self):
+                self.calls.append("indicative")
+                return {"premium_term": "100.00", "term_months": 6}
+
+            def go_to_point_of_sale(self):
+                self.calls.append("pos")
+
+            def read_rate(self):
+                self.calls.append("rate")
+                return {"premium_term": 120.0, "term_months": 6, "ref": "Q9"}
+
+            def close(self):
+                self.calls.append("close")
+
+        held = Fake()
+        declined = run_progressive(req, held, lambda: "1", False, await_spend=lambda: False)
+        self.assertEqual(declined.status, "needs_approval")
+        self.assertTrue(declined.extra["indicative"])
+        self.assertNotIn("pos", held.calls)
+        self.assertEqual(held.calls[-1], "close")
+
+        kept = Fake()
+        quoted = run_progressive(req, kept, lambda: "1", False, await_spend=lambda: True)
+        self.assertEqual(quoted.status, "quoted")
+        self.assertEqual((quoted.premium_term, quoted.term_months, quoted.quote_ref), (120.0, 6, "Q9"))
+        self.assertEqual(kept.calls.count("login"), 1)
+        self.assertLess(kept.calls.index("indicative"), kept.calls.index("pos"))
+
+
+class WorkflowRouteTests(SimpleTestCase):
+    def test_monitor_routes_verification_results_and_stops(self):
+        import json
+        from pathlib import Path
+
+        folder = Path(__file__).resolve().parents[1] / "automation" / "n8n"
+        monitor = json.loads((folder / "REGI-03-quote-job-status-monitor.json").read_text(encoding="utf-8"))
+        results = json.loads((folder / "REGI-05-quote-results-dispatcher.json").read_text(encoding="utf-8"))
+        errors = json.loads((folder / "REGI-06-automation-error-handler.json").read_text(encoding="utf-8"))
+        attention = json.loads((folder / "REGI-04-human-action-notifications.json").read_text(encoding="utf-8"))
+        self.assertFalse(monitor["active"])
+        self.assertFalse(results["active"])
+        self.assertFalse(errors["active"])
+        urls = [node["parameters"].get("url", "") for node in monitor["nodes"]]
+        self.assertIn("https://automation.regimanager.com/webhook/regi/v1/quotes/attention", urls)
+        self.assertIn("https://automation.regimanager.com/webhook/regi/v1/quotes/results", urls)
+        self.assertIn("https://automation.regimanager.com/webhook/regi/v1/quotes/errors", urls)
+        self.assertFalse(any("/attention/" in url for url in urls))
+        self.assertEqual(attention["nodes"][0]["parameters"]["path"], "regi/v1/quotes/attention")
+        self.assertEqual(results["nodes"][0]["parameters"]["path"], "regi/v1/quotes/results")
+        self.assertEqual(errors["nodes"][2]["parameters"]["path"], "regi/v1/quotes/errors")
+        self.assertIn("saved_quote: false", results["nodes"][2]["parameters"]["responseBody"])
+        self.assertIn("final: $json.action === 'final_quote'", results["nodes"][2]["parameters"]["responseBody"])
+
 
 class WindowsCompatibilityTests(SimpleTestCase):
     def test_windows_stays_the_default_and_still_runs_without_a_typed_password(self):
