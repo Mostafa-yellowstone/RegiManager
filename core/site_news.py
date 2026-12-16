@@ -1,8 +1,13 @@
-"""Site news visibility and read-state helpers."""
+"""Site news visibility and read-state helpers.
+
+Every announcement belongs to one organization. Lists, alerts, and APIs
+use news_scope_for_organizations so another organization's items are not returned.
+The public site does not render these rows; keep any future public page on this scope.
+"""
 
 from django.db.models import Q
 
-from .models import Organization, SiteNews, SiteNewsRead
+from .models import OrganizationMembership, SiteNews, SiteNewsRead
 
 
 def organizations_for_request(request):
@@ -30,24 +35,37 @@ def organizations_for_request(request):
     return all_orgs
 
 
+def manageable_organizations(user, organizations):
+    """Organizations whose news this user may publish or edit."""
+    if not getattr(user, "is_authenticated", False):
+        return organizations.none()
+    if not getattr(user, "is_superuser", False) and not getattr(user, "is_staff", False):
+        allowed = OrganizationMembership.objects.filter(
+            user=user,
+            is_active=True,
+            organization__in=organizations,
+        ).filter(
+            Q(can_manage_news=True) | Q(role=OrganizationMembership.Role.OWNER)
+        ).values("organization_id")
+        return organizations.filter(id__in=allowed)
+    return organizations
+
+
 def news_organization_for_post(request, organizations):
-    """Pick the PSB a new announcement belongs to."""
+    """Pick the organization a new announcement belongs to. Never a shared row."""
+    manageable = manageable_organizations(request.user, organizations)
     active_org_id = request.session.get("active_org_id")
     if active_org_id:
-        org = organizations.filter(id=active_org_id).first()
-        if org:
-            return org
-    return organizations.first()
+        return manageable.filter(id=active_org_id).first()
+    return manageable.first()
 
 
 def news_scope_for_organizations(organizations):
-    """News visible to members of the given PSB scope."""
+    """News visible to members of the given organizations. Other organizations are excluded."""
     org_ids = list(organizations.values_list("id", flat=True))
     if not org_ids:
         return SiteNews.objects.none()
-    return SiteNews.objects.filter(
-        Q(organization_id__in=org_ids) | Q(organization__isnull=True)
-    )
+    return SiteNews.objects.filter(organization_id__in=org_ids)
 
 
 def unread_news_for_user(user, organizations):
@@ -64,9 +82,13 @@ def unread_news_count(user, organizations) -> int:
 
 
 def user_can_access_news(user, news, organizations) -> bool:
-    if news.organization_id is None:
-        return news_scope_for_organizations(organizations).filter(pk=news.pk).exists()
-    return organizations.filter(id=news.organization_id).exists()
+    if news is None or news.organization_id is None:
+        return False
+    return news_scope_for_organizations(organizations).filter(pk=news.pk).exists()
+
+
+def user_can_manage_news(user, organizations) -> bool:
+    return manageable_organizations(user, organizations).exists()
 
 
 def mark_news_read(user, news):

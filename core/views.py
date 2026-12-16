@@ -7106,40 +7106,32 @@ def mark_balance_paid(request, record_id):
 
 @login_required
 def site_news_list(request):
-    from .models import SiteNews, OrganizationMembership
-    from django.db.models import Q
+    from .models import SiteNews
     from .site_news import (
         clear_reads_for_news,
+        manageable_organizations,
         mark_all_news_read,
         news_organization_for_post,
         news_scope_for_organizations,
         organizations_for_request,
-        user_can_access_news,
+        user_can_manage_news,
     )
 
     organizations = organizations_for_request(request)
 
-    can_manage = request.user.is_superuser or request.user.is_staff or OrganizationMembership.objects.filter(
-        user=request.user,
-        is_active=True
-    ).filter(
-        Q(can_manage_news=True) | Q(role=OrganizationMembership.Role.OWNER)
-    ).exists()
+    can_manage = user_can_manage_news(request.user, organizations)
+    scoped_news = news_scope_for_organizations(organizations)
 
     def _can_manage_item(news):
-        if not can_manage:
+        if news is None or news.organization_id is None:
             return False
-        if request.user.is_superuser:
-            return True
-        if news.organization_id is None:
-            return True
-        return organizations.filter(id=news.organization_id).exists()
+        return manageable_organizations(request.user, organizations).filter(id=news.organization_id).exists()
 
     if request.method == "POST" and can_manage:
         action = request.POST.get("action", "")
         if action == "delete":
             news_id = request.POST.get("news_id")
-            news = SiteNews.objects.filter(id=news_id).first()
+            news = scoped_news.filter(id=news_id).first()
             if news and _can_manage_item(news):
                 news.delete()
                 messages.success(request, "News item deleted.")
@@ -7150,7 +7142,7 @@ def site_news_list(request):
             title = request.POST.get("title", "").strip()
             content = request.POST.get("content", "").strip()
             is_active = request.POST.get("is_active") == "on"
-            news = SiteNews.objects.filter(id=news_id).first()
+            news = scoped_news.filter(id=news_id).first()
             if news and _can_manage_item(news) and title and content:
                 changed = news.title != title or news.content != content
                 news.title = title
@@ -7168,8 +7160,8 @@ def site_news_list(request):
             title = request.POST.get("title", "").strip()
             content = request.POST.get("content", "").strip()
             is_active = request.POST.get("is_active") == "on"
-            if title and content:
-                org = news_organization_for_post(request, organizations)
+            org = news_organization_for_post(request, organizations)
+            if title and content and org is not None:
                 SiteNews.objects.create(
                     title=title,
                     content=content,
@@ -7178,8 +7170,10 @@ def site_news_list(request):
                     published_by=request.user,
                 )
                 messages.success(request, "News item published successfully.")
-            else:
+            elif not title or not content:
                 messages.error(request, "Title and content are required.")
+            else:
+                messages.error(request, "Choose an organization before publishing news.")
         return redirect("site-news-list")
 
     mark_all_news_read(request.user, organizations)
@@ -7193,10 +7187,10 @@ def site_news_list(request):
 @login_required
 @require_POST
 def mark_site_news_read(request):
-    from .models import SiteNews
     from .site_news import (
         mark_all_news_read,
         mark_news_read,
+        news_scope_for_organizations,
         organizations_for_request,
         unread_news_count,
         user_can_access_news,
@@ -7212,7 +7206,7 @@ def mark_site_news_read(request):
             news_id = int(news_id)
         except (TypeError, ValueError):
             return JsonResponse({"error": "Invalid news id."}, status=400)
-        news = SiteNews.objects.filter(id=news_id, is_active=True).first()
+        news = news_scope_for_organizations(organizations).filter(id=news_id, is_active=True).first()
         if not news or not user_can_access_news(request.user, news, organizations):
             return JsonResponse({"error": "News not found."}, status=404)
         mark_news_read(request.user, news)

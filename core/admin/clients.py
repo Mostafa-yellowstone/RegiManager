@@ -67,3 +67,6 @@ class SiteNewsAdmin(admin.ModelAdmin):
     autocomplete_fields = ("organization", "published_by")
     ordering = ("-created_at",)
 
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(organization__isnull=False)
+

@@ -6,7 +6,7 @@ from .models import OrganizationMembership
 
 
 def nav_cache_key(user_id, active_org_id):
-    return f"nav_ctx:{user_id}:{active_org_id}"
+    return f"nav_ctx:v2:{user_id}:{active_org_id}"
 
 
 def invalidate_nav_cache(user_id, org_ids=()):
@@ -101,10 +101,18 @@ def _membership_context(request):
     nav_has_psb = request.user.is_superuser or can_use_psb_portal(
         request.user, product_org, product_membership
     )
+    area_org = active_organization
+    if area_org is None and user_organizations:
+        area_org = min(user_organizations, key=lambda org: ((org.name or "").lower(), org.pk))
+    # No office in the session keeps the links available for an owner, matching the previous nav.
+    show_hq = bool(area_org.show_hq) if area_org is not None else True
+    show_office = bool(area_org.show_office) if area_org is not None else True
 
     result = {
         "nav_has_insurance": nav_has_insurance,
         "nav_has_psb": nav_has_psb,
+        "show_hq": show_hq,
+        "show_office": show_office,
         "nav_insurance_name": insurance_brand_name(product_org),
         "automation_enabled": enabled,
         "user_nav_role": user_nav_role,
