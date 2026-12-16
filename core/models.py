@@ -111,6 +111,16 @@ class Organization(models.Model):
         verbose_name="Insurance",
         help_text="Insurance area (policies, quotes, daily payments, finance, producers, e-signature, reports).",
     )
+    show_hq = models.BooleanField(
+        default=True,
+        verbose_name="Show HQ",
+        help_text="Show HQ in this organization's portal. Turn off to remove it from navigation and close it for staff sessions.",
+    )
+    show_office = models.BooleanField(
+        default=True,
+        verbose_name="Show Office",
+        help_text="Show Office in this organization's portal. Turn off to remove it from navigation and close it for staff sessions.",
+    )
     is_halloween_theme_enabled = models.BooleanField(
         default=True,
         verbose_name="Enable Halloween Theme & Animations",
@@ -1356,9 +1366,7 @@ class SiteNews(models.Model):
         Organization,
         on_delete=models.CASCADE,
         related_name="site_news",
-        null=True,
-        blank=True,
-        help_text="PSB this announcement belongs to. Leave blank for legacy global posts.",
+        help_text="Organization this announcement belongs to. It is shown only to that organization.",
     )
     published_by = models.ForeignKey(
         User,

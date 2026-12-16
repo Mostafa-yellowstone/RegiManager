@@ -125,10 +125,12 @@ class OrganizationAdmin(admin.ModelAdmin):
         "is_thanksgiving_theme_enabled",
         "has_psb_portal",
         "has_insurance",
+        "show_hq",
+        "show_office",
         "backup_download_link",
     )
-    list_editable = ("is_halloween_theme_enabled", "is_thanksgiving_theme_enabled")
-    list_filter = ("has_psb_portal", "has_insurance", "state", "city", "is_public_intake_enabled", "is_public_insurance_intake_enabled", "is_automation_enabled", "is_halloween_theme_enabled", "is_thanksgiving_theme_enabled")
+    list_editable = ("is_halloween_theme_enabled", "is_thanksgiving_theme_enabled", "show_hq", "show_office")
+    list_filter = ("has_psb_portal", "has_insurance", "show_hq", "show_office", "state", "city", "is_public_intake_enabled", "is_public_insurance_intake_enabled", "is_automation_enabled", "is_halloween_theme_enabled", "is_thanksgiving_theme_enabled")
     search_fields = ("name", "address_line", "city", "state", "phone_number", "email", "psbc_license")
     readonly_fields = ("intake_link_display", "insurance_intake_link_display", "backup_download_link")
     inlines = [MembershipInline]
@@ -160,6 +162,14 @@ class OrganizationAdmin(admin.ModelAdmin):
             "description": (
                 "Turn on what this office uses. PSB portal + Insurance = both; Insurance only = an insurance agency "
                 "(no DMV pages, sign-in opens Insurance). Then give each agent PSB portal / Insurance access below."
+            ),
+        }),
+        ("HQ & Office", {
+            "fields": ("show_hq", "show_office"),
+            "description": (
+                "Show or hide HQ and Office for this organization. Hidden areas stay out of the portal navigation "
+                "and are closed to a normal staff session. These switches stay on this page so an owner who can "
+                "manage them can turn the areas back on."
             ),
         }),
         ("Access & Limits", {"fields": ("invite_code", "portal_token", "client_app_portal_no", "max_agents", "is_active")}),

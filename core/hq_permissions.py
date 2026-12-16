@@ -26,6 +26,24 @@ def can_administer_hq(user, organization) -> bool:
     return owner_membership(user, organization) is not None
 
 
+def area_is_visible(organization, area: str) -> bool:
+    """HQ and Office stay available unless this organization turned that area off."""
+    if organization is None:
+        return False
+    if area == "office":
+        return bool(organization.show_office)
+    return bool(organization.show_hq)
+
+
+def can_manage_area_visibility(user) -> bool:
+    """Django admins who can edit the organization still open the visibility switches."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+    return bool(getattr(user, "is_staff", False) and user.has_perm("core.change_organization"))
+
+
 def hq_organization_for(request):
     """The office in the session, when the signed-in user is its owner."""
     organization = active_organization_for(request)
