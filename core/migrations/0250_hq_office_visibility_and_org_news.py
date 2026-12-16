@@ -31,6 +31,11 @@ def bind_shared_news_to_one_organization(apps, schema_editor):
         item.save(update_fields=["organization"])
 
 
+def flush_pending_constraints(apps, schema_editor):
+    if schema_editor.connection.vendor == "postgresql":
+        schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -57,6 +62,7 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.RunPython(bind_shared_news_to_one_organization, migrations.RunPython.noop),
+        migrations.RunPython(flush_pending_constraints, migrations.RunPython.noop),
         migrations.AlterField(
             model_name="sitenews",
             name="organization",
