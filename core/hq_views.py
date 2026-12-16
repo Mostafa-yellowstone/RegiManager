@@ -20,7 +20,7 @@ from .hq_models import (
 )
 from .hq_desk import company_rate_line, newest_quote, refresh_newest_quote
 from .hq_runtime import ask_agent
-from .hq_permissions import hq_organization_for
+from .hq_permissions import area_is_visible, can_manage_area_visibility, hq_organization_for
 from .hq_services import (
     add_department_member,
     assign_department_manager,
@@ -33,10 +33,12 @@ from .http import deny_access
 from .models import OrganizationMembership
 
 
-def _organization_or_deny(request):
+def _organization_or_deny(request, area="hq"):
     organization = hq_organization_for(request)
     if organization is None:
         deny_access("Only the owner can administer HQ.")
+    if not area_is_visible(organization, area) and not can_manage_area_visibility(request.user):
+        deny_access("This area is hidden for this organization.")
     return organization
 
 
@@ -103,7 +105,7 @@ def hq_initialize(request):
 @login_required
 @require_POST
 def hq_seat_agents(request):
-    organization = _organization_or_deny(request)
+    organization = _organization_or_deny(request, area="office")
     try:
         created = seat_division_agents(organization, request.user)
     except ValidationError as exc:
@@ -208,7 +210,7 @@ OFFICE_PODS = {
 @login_required
 @require_http_methods(["GET"])
 def hq_office(request):
-    organization = _organization_or_deny(request)
+    organization = _organization_or_deny(request, area="office")
     initialize_hq(organization, request.user)
     seat_company_rate_agents(organization, request.user)
     quote = refresh_newest_quote(organization) or newest_quote(organization)
@@ -280,7 +282,7 @@ def hq_office(request):
 @login_required
 @require_POST
 def hq_ask_agent(request, member_id):
-    organization = _organization_or_deny(request)
+    organization = _organization_or_deny(request, area="office")
     member = get_object_or_404(
         HqWorkforceMember.objects.select_related("department", "role"),
         id=member_id,
@@ -304,7 +306,7 @@ def hq_ask_agent(request, member_id):
 @login_required
 @require_http_methods(["GET"])
 def hq_office_relay(request):
-    organization = _organization_or_deny(request)
+    organization = _organization_or_deny(request, area="office")
     from .hq_quote_relay import relay_snapshot
 
     payload = relay_snapshot(organization)
@@ -314,7 +316,7 @@ def hq_office_relay(request):
 @login_required
 @require_POST
 def hq_office_relay_heard(request):
-    organization = _organization_or_deny(request)
+    organization = _organization_or_deny(request, area="office")
     from .hq_quote_relay import mark_brief_spoken
 
     raw = (request.POST.get("relay_id") or "").strip()

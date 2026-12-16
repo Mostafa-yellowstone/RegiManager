@@ -57,7 +57,8 @@ class APISecurityTests(TestCase):
 
 class SiteNewsSecurityTests(TestCase):
     def setUp(self):
-        SiteNews.objects.create(title="Private", content="Staff only", is_active=True)
+        org = Organization.objects.create(name="News Org", city="NYC")
+        SiteNews.objects.create(title="Private", content="Staff only", is_active=True, organization=org)
 
     def test_latest_news_requires_login(self):
         response = self.client.get(reverse("get-latest-news"))

@@ -46,8 +46,11 @@ def build_portal_nav(request, flags: dict) -> list[dict]:
     if psb and flags.get("can_view_spaces"):
         add("spaces", "Spaces", "spaces-home")
     if flags.get("user_nav_role") == "PSB Owner":
-        add("hq", "HQ", "hq-home")
-        add("office", "Office", "hq-office")
+        # Missing flags keep the previous nav: owners see both areas.
+        if flags.get("show_hq", True):
+            add("hq", "HQ", "hq-home")
+        if flags.get("show_office", True):
+            add("office", "Office", "hq-office")
     if flags.get("can_manage_email_marketing"):
         add("email", "Email", "email-marketing-home")
     add("news", "News", "site-news-list")

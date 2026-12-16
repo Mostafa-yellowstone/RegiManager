@@ -1760,6 +1760,7 @@ class NewsPermissionTests(TestCase):
             title="Original Title",
             content="Original content",
             is_active=True,
+            organization=self.org,
         )
         self.client.login(username="owner", password="password123")
         response = self.client.post(reverse("site-news-list"), {
