@@ -96,8 +96,8 @@ export function PulseTabBar({ state, descriptors, emitter, navigateToTab }: Prop
                 borderRadius: 14,
                 paddingVertical: 8,
                 paddingHorizontal: 2,
-                backgroundColor: focused ? '#F4F7FB' : 'transparent',
-                shadowColor: focused ? Colors.navy : 'transparent',
+                backgroundColor: focused ? Colors.white : 'transparent',
+                shadowColor: focused ? '#0F172A' : 'transparent',
                 shadowOpacity: focused ? 0.08 : 0,
                 shadowRadius: 8,
                 shadowOffset: { width: 0, height: 2 },
@@ -111,7 +111,7 @@ export function PulseTabBar({ state, descriptors, emitter, navigateToTab }: Prop
                   style={{
                     fontFamily: Fonts.bold,
                     fontSize: fs(compact ? 10 : 11),
-                    color: focused ? '#07090C' : Colors.muted,
+                    color: focused ? Colors.navy : Colors.muted,
                   }}
                 >
                   {label}

@@ -17,6 +17,7 @@ import { PulseLogo } from '@/components/PulseLogo';
 import { ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { hapticMedium, hapticSuccess } from '@/lib/haptics';
+import { Colors, Fonts } from '@/lib/theme';
 
 export default function LoginScreen() {
   const insets = useSafeAreaInsets();
@@ -51,10 +52,10 @@ export default function LoginScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: '#07090C' }}
+      style={{ flex: 1, backgroundColor: Colors.cream }}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <LinearGradient colors={['#12352A', '#0E141C', '#07090C']} style={{ flex: 1 }}>
+      <LinearGradient colors={[Colors.cream, Colors.cream]} style={{ flex: 1 }}>
         <ScrollView
           contentContainerStyle={{
             flexGrow: 1,
@@ -69,7 +70,7 @@ export default function LoginScreen() {
             <PulseLogo size="large" showText showTagline animated />
           </View>
 
-          <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 15, lineHeight: 22, textAlign: 'center' }}>
+          <Text style={{ color: Colors.muted, fontFamily: Fonts.medium, fontSize: 15, lineHeight: 22, textAlign: 'center' }}>
             Owner access only. Sign in with your RegiManager organization owner account (same username and
             password as the web CRM).
           </Text>
@@ -78,16 +79,17 @@ export default function LoginScreen() {
             <TextInput
               className="text-body"
               style={{
-                color: '#F4F7FB',
+                color: Colors.navy,
+                fontFamily: Fonts.medium,
                 borderWidth: 1,
-                borderColor: 'rgba(255,255,255,0.22)',
-                backgroundColor: 'rgba(255,255,255,0.08)',
+                borderColor: Colors.border,
+                backgroundColor: Colors.white,
                 borderRadius: 12,
                 paddingHorizontal: 16,
                 paddingVertical: 14,
               }}
               placeholder="Username or email"
-              placeholderTextColor="rgba(255,255,255,0.45)"
+              placeholderTextColor={Colors.mutedLight}
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="email-address"
@@ -98,35 +100,36 @@ export default function LoginScreen() {
             <TextInput
               className="text-body"
               style={{
-                color: '#F4F7FB',
+                color: Colors.navy,
+                fontFamily: Fonts.medium,
                 borderWidth: 1,
-                borderColor: 'rgba(255,255,255,0.22)',
-                backgroundColor: 'rgba(255,255,255,0.08)',
+                borderColor: Colors.border,
+                backgroundColor: Colors.white,
                 borderRadius: 12,
                 paddingHorizontal: 16,
                 paddingVertical: 14,
               }}
               placeholder="Password"
-              placeholderTextColor="rgba(255,255,255,0.45)"
+              placeholderTextColor={Colors.mutedLight}
               secureTextEntry
               textContentType="password"
               value={password}
               onChangeText={setPassword}
             />
             {error ? (
-              <Text className="text-caption font-semibold text-red-300">{error}</Text>
+              <Text style={{ fontFamily: Fonts.semibold, fontSize: 13, color: Colors.danger }}>{error}</Text>
             ) : null}
             <Pressable
               onPress={onSubmit}
               disabled={loading || !username || !password}
-              className="mt-1 items-center rounded-xl bg-gold py-3.5"
+              className="mt-1 items-center rounded-xl bg-teal py-3.5"
               android_ripple={{ color: 'rgba(0,0,0,0.12)' }}
               style={{ opacity: loading || !username || !password ? 0.6 : 1 }}
             >
               {loading ? (
-                <ActivityIndicator color="#1A2B48" />
+                <ActivityIndicator color={Colors.white} />
               ) : (
-                <Text className="text-body font-extrabold" style={{ color: '#07090C' }}>Sign in</Text>
+                <Text className="text-body font-extrabold" style={{ color: Colors.white, fontFamily: Fonts.extrabold }}>Sign in</Text>
               )}
             </Pressable>
           </View>

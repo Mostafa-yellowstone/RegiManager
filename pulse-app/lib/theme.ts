@@ -1,41 +1,41 @@
 export const Colors = {
-  // Dark desk from the Pulse boards. Green for money in, blue for what's left, amber for money out.
-  teal: '#3DDC97',
-  tealDeep: '#1FA971',
-  tealSoft: '#12352A',
-  tealMid: '#67E8B5',
+  // Light desk. Green is money that is healthy. Blue is an action. Amber is something to look at.
+  teal: '#0F6E56',
+  tealDeep: '#0C5C48',
+  tealSoft: '#E7F6F1',
+  tealMid: '#1F8A6E',
 
-  orange: '#F5A524',
-  orangeSoft: '#3A2A12',
-  orangeDeep: '#E08A12',
+  orange: '#B45309',
+  orangeSoft: '#FFF6E8',
+  orangeDeep: '#9A4408',
 
-  green: '#3DDC97',
-  greenSoft: '#12352A',
-  greenDeep: '#1FA971',
+  green: '#0F6E56',
+  greenSoft: '#E7F6F1',
+  greenDeep: '#0C5C48',
 
-  purple: '#7AA2FF',
-  purpleSoft: '#152038',
-  purpleDeep: '#4C74D4',
+  purple: '#3730A3',
+  purpleSoft: '#EEF2FF',
+  purpleDeep: '#312E81',
 
-  blue: '#4C8DFF',
-  blueSoft: '#152033',
+  blue: '#093DE6',
+  blueSoft: '#E8EEFF',
 
-  navy: '#F4F7FB',
-  navyMid: '#A7B0C0',
-  navySoft: '#1C232E',
+  navy: '#0F172A',
+  navyMid: '#64748B',
+  navySoft: '#E8EEF5',
 
-  cream: '#07090C',
-  white: '#141922',
-  ink: '#F4F7FB',
-  muted: '#8E98A8',
-  mutedLight: '#66707F',
-  border: '#2A3342',
+  cream: '#F1F5F9',
+  white: '#FFFFFF',
+  ink: '#0F172A',
+  muted: '#64748B',
+  mutedLight: '#94A3B8',
+  border: '#E2E8F0',
 
-  success: '#3DDC97',
-  danger: '#FF6B6B',
-  warning: '#F5A524',
-  gold: '#E2B340',
-  goldSoft: '#3A3014',
+  success: '#0F6E56',
+  danger: '#B91C1C',
+  warning: '#B45309',
+  gold: '#A16207',
+  goldSoft: '#FBF6E8',
 } as const;
 
 export const Fonts = {
@@ -52,9 +52,9 @@ export const MetricAccents: Record<
   MetricAccent,
   { main: string; soft: string; deep: string; border: string }
 > = {
-  teal: { main: Colors.teal, soft: Colors.tealSoft, deep: Colors.tealDeep, border: '#1E4D38' },
-  orange: { main: Colors.orange, soft: Colors.orangeSoft, deep: Colors.orangeDeep, border: '#5A3E12' },
-  green: { main: Colors.green, soft: Colors.greenSoft, deep: Colors.greenDeep, border: '#1E4D38' },
-  purple: { main: Colors.purple, soft: Colors.purpleSoft, deep: Colors.purpleDeep, border: '#24365C' },
-  blue: { main: Colors.blue, soft: Colors.blueSoft, deep: Colors.blue, border: '#24365C' },
+  teal: { main: Colors.teal, soft: Colors.tealSoft, deep: Colors.tealDeep, border: '#C9E8DE' },
+  orange: { main: Colors.orange, soft: Colors.orangeSoft, deep: Colors.orangeDeep, border: '#F3D7B0' },
+  green: { main: Colors.green, soft: Colors.greenSoft, deep: Colors.greenDeep, border: '#C9E8DE' },
+  purple: { main: Colors.purple, soft: Colors.purpleSoft, deep: Colors.purpleDeep, border: '#D9E0FF' },
+  blue: { main: Colors.blue, soft: Colors.blueSoft, deep: Colors.blue, border: '#D4DFFE' },
 };

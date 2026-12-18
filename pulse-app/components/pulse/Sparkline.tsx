@@ -8,10 +8,8 @@ type Props = {
 };
 
 export function Sparkline({ color, values, width = 56, height = 28 }: Props) {
-  const pts =
-    values && values.length > 1
-      ? values
-      : [12, 18, 14, 22, 17, 26, 24];
+  if (!values || values.length < 2) return null;
+  const pts = values;
   const min = Math.min(...pts);
   const max = Math.max(...pts);
   const span = Math.max(1, max - min);

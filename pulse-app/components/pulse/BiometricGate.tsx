@@ -82,8 +82,8 @@ export function BiometricGate({ children }: Props) {
 
   if (!ready || checking) {
     return (
-      <View style={{ flex: 1, backgroundColor: Colors.navy, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ fontFamily: Fonts.bold, color: Colors.teal }}>Pulse</Text>
+      <View style={{ flex: 1, backgroundColor: Colors.cream, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ fontFamily: Fonts.bold, color: Colors.navy }}>Pulse</Text>
       </View>
     );
   }
@@ -94,7 +94,7 @@ export function BiometricGate({ children }: Props) {
     <View
       style={{
         flex: 1,
-        backgroundColor: Colors.navy,
+        backgroundColor: Colors.cream,
         paddingHorizontal: 24,
         justifyContent: 'center',
       }}
@@ -103,7 +103,7 @@ export function BiometricGate({ children }: Props) {
         style={{
           fontFamily: Fonts.extrabold,
           fontSize: 34,
-          color: Colors.teal,
+          color: Colors.navy,
           letterSpacing: -0.6,
         }}
       >
@@ -114,7 +114,7 @@ export function BiometricGate({ children }: Props) {
           marginTop: 10,
           fontFamily: Fonts.medium,
           fontSize: 15,
-          color: 'rgba(255,255,255,0.72)',
+          color: Colors.muted,
           lineHeight: 22,
         }}
       >

@@ -161,7 +161,7 @@ export default function RootLayout() {
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <BottomSheetModalProvider>
-            <StatusBar style="light" />
+            <StatusBar style="dark" />
             <AuthGate>
               <BiometricGate>
                 <Stack

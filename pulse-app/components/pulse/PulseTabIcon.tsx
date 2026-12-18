@@ -12,7 +12,7 @@ type Props = {
 
 export function PulseTabIcon({ name, focused, compact }: Props) {
   const size = compact ? 22 : 26;
-  const color = focused ? '#07090C' : Colors.muted;
+  const color = focused ? Colors.navy : Colors.muted;
   const stroke = {
     fill: 'none',
     stroke: color,

@@ -36,7 +36,7 @@ export function PulseLogo({
   showTagline = false,
   animated = true,
   textColor = Colors.navy,
-  taglineColor = 'rgba(255,255,255,0.65)',
+  taglineColor = Colors.muted,
 }: PulseLogoProps) {
   const scale = useSharedValue(animated ? 0.72 : 1);
   const opacity = useSharedValue(animated ? 0 : 1);
