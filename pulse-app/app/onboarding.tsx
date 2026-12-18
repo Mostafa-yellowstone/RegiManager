@@ -56,8 +56,8 @@ const SLIDES: Slide[] = [
     id: 'profit',
     badge: 'Money pulse',
     title: 'See what you\nactually earned',
-    body: 'Money in, money out, and what is left, plus DMV Profit and insurance profit for the range you pick.',
-    points: ['Money in and money out', "What's left versus last period", 'DMV Profit and insurance profit'],
+    body: 'Desk profit is DMV processing plus insurance commission and broker fee, for the range you pick.',
+    points: ['DMV processing profit', 'Insurance commission and broker fee', 'Compared with the previous period'],
     accent: Colors.gold,
     kind: 'profit',
   },
@@ -149,8 +149,8 @@ function ProfitCards() {
   return (
     <Animated.View style={[{ width: '100%', gap: 10 }, style]}>
       {[
-        { label: 'Money in', value: 'Today', soft: Colors.tealSoft, color: Colors.tealDeep },
-        { label: "What's left", value: 'This range', soft: Colors.goldSoft, color: Colors.navy },
+        { label: 'DMV', value: 'Processing', soft: Colors.tealSoft, color: Colors.tealDeep },
+        { label: 'Insurance', value: 'Commission', soft: Colors.goldSoft, color: Colors.navy },
       ].map((card) => (
         <View
           key={card.label}
@@ -209,7 +209,7 @@ function StaffDots({ color }: { color: string }) {
 function OpsBlocks({ color }: { color: string }) {
   return (
     <View style={{ width: '100%', gap: 10 }}>
-      <Text style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, fontWeight: '700' }}>
+      <Text style={{ color: Colors.muted, fontSize: 11, fontWeight: '700' }}>
         Example areas
       </Text>
       {['DMV space', 'Insurance', 'Expenses'].map((label, i) => (
@@ -218,9 +218,9 @@ function OpsBlocks({ color }: { color: string }) {
           style={{
             height: 48,
             borderRadius: 14,
-            backgroundColor: 'rgba(255,255,255,0.08)',
+            backgroundColor: Colors.white,
             borderWidth: 1,
-            borderColor: 'rgba(255,255,255,0.1)',
+            borderColor: Colors.border,
             paddingHorizontal: 16,
             flexDirection: 'row',
             alignItems: 'center',
@@ -232,10 +232,10 @@ function OpsBlocks({ color }: { color: string }) {
               width: 8,
               height: 8,
               borderRadius: 4,
-              backgroundColor: i === 0 ? color : 'rgba(255,255,255,0.35)',
+              backgroundColor: i === 0 ? color : Colors.mutedLight,
             }}
           />
-          <Text style={{ color: '#F4F7FB', fontWeight: '700', fontSize: 14 }}>{label}</Text>
+          <Text style={{ color: Colors.navy, fontWeight: '700', fontSize: 14 }}>{label}</Text>
         </View>
       ))}
     </View>
@@ -303,9 +303,9 @@ function SlidePage({
               style={{
                 height: artHeight,
                 borderRadius: 24,
-                backgroundColor: 'rgba(255,255,255,0.08)',
+                backgroundColor: Colors.white,
                 borderWidth: 1,
-                borderColor: 'rgba(255,255,255,0.12)',
+                borderColor: Colors.border,
                 alignItems: 'center',
                 justifyContent: 'center',
                 paddingHorizontal: 16,
@@ -330,7 +330,7 @@ function SlidePage({
             <Text
               style={{
                 marginTop: 10,
-                color: '#F4F7FB',
+                color: Colors.navy,
                 fontSize: titleSize,
                 lineHeight: titleLine,
                 fontWeight: '800',
@@ -342,7 +342,7 @@ function SlidePage({
             <Text
               style={{
                 marginTop: 12,
-                color: 'rgba(255,255,255,0.72)',
+                color: Colors.muted,
                 fontSize: 15,
                 lineHeight: 22,
               }}
@@ -355,7 +355,7 @@ function SlidePage({
                   <View
                     style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: item.accent }}
                   />
-                  <Text style={{ color: 'rgba(255,255,255,0.9)', fontSize: 14, fontWeight: '600' }}>
+                  <Text style={{ color: Colors.navy, fontSize: 14, fontWeight: '600' }}>
                     {point}
                   </Text>
                 </View>
@@ -440,7 +440,7 @@ export default function OnboardingScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: Colors.navy }}>
       <LinearGradient
-        colors={['#12352A', '#0E141C', '#07090C']}
+        colors={[Colors.cream, Colors.cream]}
         style={{ flex: 1, paddingTop: insets.top + 8, paddingBottom: footerPad }}
       >
         <View
@@ -454,7 +454,7 @@ export default function OnboardingScreen() {
           }}
         >
           <Pressable onPress={finish} hitSlop={12} style={{ paddingVertical: 8, paddingHorizontal: 4 }}>
-            <Text style={{ color: 'rgba(255,255,255,0.55)', fontWeight: '700', fontSize: 14 }}>
+            <Text style={{ color: Colors.muted, fontWeight: '700', fontSize: 14 }}>
               Skip
             </Text>
           </Pressable>
@@ -494,7 +494,7 @@ export default function OnboardingScreen() {
             style={{
               height: 4,
               borderRadius: 999,
-              backgroundColor: 'rgba(255,255,255,0.12)',
+              backgroundColor: Colors.border,
               overflow: 'hidden',
             }}
           >
@@ -504,13 +504,13 @@ export default function OnboardingScreen() {
           </View>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={{ color: 'rgba(255,255,255,0.45)', fontWeight: '700', fontSize: 13 }}>
+            <Text style={{ color: Colors.muted, fontWeight: '700', fontSize: 13 }}>
               {index + 1} / {SLIDES.length}
             </Text>
             <Pressable
               onPress={next}
               style={{
-                backgroundColor: Colors.gold,
+                backgroundColor: Colors.teal,
                 paddingHorizontal: 22,
                 paddingVertical: 14,
                 borderRadius: 14,
@@ -518,7 +518,7 @@ export default function OnboardingScreen() {
                 alignItems: 'center',
               }}
             >
-              <Text style={{ color: '#07090C', fontWeight: '800', fontSize: 15 }}>
+              <Text style={{ color: Colors.white, fontWeight: '800', fontSize: 15 }}>
                 {index === SLIDES.length - 1 ? 'Get started' : 'Continue'}
               </Text>
             </Pressable>

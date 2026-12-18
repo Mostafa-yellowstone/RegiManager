@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { ConnectedDateRangeSelector } from '@/components/pulse/ConnectedDateRangeSelector';
 import { SkeletonBlock } from '@/components/pulse/SkeletonBlock';
@@ -72,8 +73,13 @@ export default function PulseScreen() {
   const unread = Number(alertsQuery.data?.unread_count || 0);
   const firstName = (user?.full_name || user?.username || '').trim().split(/\s+/)[0] || '';
   const initial = (firstName || 'P').slice(0, 1).toUpperCase();
-  const opening = deskOpening(firstName, lateAgents, attention);
-  const followUps = attention.filter((item) => item.id !== (lateAgents.length ? 'late-staff' : attention[0]?.id));
+  const shownAttention = attention.filter(
+    (item) => item.id !== 'cashflow-unavailable' && item.id !== 'expense-spike',
+  );
+  const opening = deskOpening(firstName, lateAgents, shownAttention);
+  const followUps = shownAttention.filter(
+    (item) => item.id !== (lateAgents.length ? 'late-staff' : shownAttention[0]?.id),
+  );
 
   async function onPickOrg() {
     if (organizations.length < 2) return;
@@ -173,7 +179,7 @@ export default function PulseScreen() {
             <SkeletonBlock height={180} />
           </View>
         ) : (
-          <View style={{ marginTop: 22 }}>
+          <Animated.View entering={FadeInDown.duration(420)} style={{ marginTop: 22 }}>
             <Text
               style={{
                 fontFamily: Fonts.semibold,
@@ -187,15 +193,22 @@ export default function PulseScreen() {
             </Text>
             <Text
               style={{
-                marginTop: 10,
-                fontFamily: Fonts.medium,
-                fontSize: fs(17),
-                lineHeight: fs(24),
+                marginTop: 18,
+                fontFamily: Fonts.extrabold,
+                fontSize: fs(40),
+                lineHeight: fs(46),
+                letterSpacing: -1,
                 color: Colors.navy,
               }}
             >
-              {moneySentence(overview)}
+              {formatMoney(overview.net_profit)}
             </Text>
+            <View style={{ marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <Text style={{ flex: 1, fontFamily: Fonts.medium, fontSize: fs(15), lineHeight: fs(21), color: Colors.muted }}>
+                {profitSentence(overview)}
+              </Text>
+              <Sparkline color={Colors.teal} values={overview.series.map((point) => point.value)} width={84} height={32} />
+            </View>
 
             {followUps.map((item) => (
               <Pressable
@@ -215,38 +228,18 @@ export default function PulseScreen() {
               </Pressable>
             ))}
 
-            <View style={{ marginTop: 28 }}>
-              <LedgerRow
-                label="DMV profit"
+            <View style={{ marginTop: 22, flexDirection: 'row', gap: 16 }}>
+              <ProfitPart
+                label="DMV"
                 hint="Processing fee"
                 value={formatMoney(overview.dmv_net_profit)}
-                onPress={() => router.navigate('/(tabs)/expenses')}
+                onPress={() => router.navigate('/(tabs)/sales')}
               />
-              <LedgerRow
-                label="Insurance profit"
-                hint="Commission plus broker fee"
+              <ProfitPart
+                label="Insurance"
+                hint="Commission and broker fee"
                 value={formatMoney(overview.insurance_profit)}
                 onPress={() => router.navigate('/(tabs)/insurance')}
-              />
-              <LedgerRow
-                label="Money in"
-                hint="Bank deposits"
-                value={overview.cashflow_available ? formatMoney(overview.bank_income) : 'Not ready'}
-                onPress={() => router.navigate('/(tabs)/expenses')}
-              />
-              <LedgerRow
-                label="Money out"
-                hint="Bank expenses"
-                value={overview.cashflow_available ? formatMoney(overview.bank_expenses) : 'Not ready'}
-                onPress={() => router.navigate('/(tabs)/expenses')}
-              />
-              <LedgerRow
-                label="What's left"
-                hint="Money in minus money out"
-                value={overview.cashflow_available ? formatMoney(overview.net_cash_flow) : 'Not ready'}
-                emphasis
-                series={overview.series.map((point) => point.value)}
-                onPress={() => router.navigate('/(tabs)/expenses')}
               />
             </View>
 
@@ -295,7 +288,7 @@ export default function PulseScreen() {
                 </View>
               </View>
             ) : null}
-          </View>
+          </Animated.View>
         )}
       </ScrollView>
     </View>
@@ -318,32 +311,24 @@ function deskOpening(firstName: string, lateAgents: AgentRosterRow[], attention:
   return firstName ? `${firstName}, nothing needs you right now.` : 'Nothing needs you right now.';
 }
 
-function moneySentence(overview: FinancialOverview) {
-  if (!overview.cashflow_available) {
-    return overview.cashflow_warning || 'Bank lines are incomplete, so what’s left is not ready.';
+function profitSentence(overview: FinancialOverview) {
+  const badge = overview.badges.profit;
+  if (badge && !badge.note && Math.abs(badge.delta_pct) >= 10) {
+    const direction = badge.delta_pct < 0 ? 'down' : 'up';
+    return `Desk profit, ${direction} ${Math.round(Math.abs(badge.delta_pct))}% from the previous period. DMV plus insurance.`;
   }
-  const left = formatMoney(overview.net_cash_flow);
-  const delta = overview.left_delta_pct;
-  if (typeof delta === 'number' && Math.abs(delta) >= 10) {
-    const direction = delta < 0 ? 'down' : 'up';
-    return `What’s left is ${left}, ${direction} ${Math.round(Math.abs(delta))}% from the previous period.`;
-  }
-  return `What’s left is ${left}.`;
+  return 'Desk profit. DMV processing plus insurance commission and broker fee.';
 }
 
-function LedgerRow({
+function ProfitPart({
   label,
   hint,
   value,
-  emphasis,
-  series,
   onPress,
 }: {
   label: string;
   hint: string;
   value: string;
-  emphasis?: boolean;
-  series?: number[];
   onPress: () => void;
 }) {
   const { fs } = usePulseScale();
@@ -353,31 +338,11 @@ function LedgerRow({
         void hapticSelection();
         onPress();
       }}
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        paddingVertical: 14,
-        borderTopWidth: 1,
-        borderTopColor: Colors.border,
-      }}
+      style={{ flex: 1, paddingTop: 14, borderTopWidth: 1, borderTopColor: Colors.border }}
     >
-      <View style={{ flex: 1 }}>
-        <Text style={{ fontFamily: emphasis ? Fonts.bold : Fonts.semibold, fontSize: fs(15), color: Colors.navy }}>
-          {label}
-        </Text>
-        <Text style={{ marginTop: 2, fontFamily: Fonts.medium, fontSize: fs(12), color: Colors.muted }}>{hint}</Text>
-      </View>
-      {emphasis && series && series.length > 1 ? <Sparkline color={Colors.teal} values={series} width={72} height={28} /> : null}
-      <Text
-        style={{
-          fontFamily: emphasis ? Fonts.extrabold : Fonts.semibold,
-          fontSize: fs(emphasis ? 18 : 15),
-          color: Colors.navy,
-        }}
-      >
-        {value}
-      </Text>
+      <Text style={{ fontFamily: Fonts.medium, fontSize: fs(12), color: Colors.muted }}>{label}</Text>
+      <Text style={{ marginTop: 4, fontFamily: Fonts.bold, fontSize: fs(18), color: Colors.navy }}>{value}</Text>
+      <Text style={{ marginTop: 2, fontFamily: Fonts.medium, fontSize: fs(12), color: Colors.muted }}>{hint}</Text>
     </Pressable>
   );
 }

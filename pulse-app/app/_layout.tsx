@@ -121,13 +121,19 @@ function AuthGate({ children }: { children: ReactNode }) {
 }
 
 export default function RootLayout() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Manrope_400Regular,
     Manrope_500Medium,
     Manrope_600SemiBold,
     Manrope_700Bold,
     Manrope_800ExtraBold,
   });
+  const [fontWaitOver, setFontWaitOver] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setFontWaitOver(true), 2500);
+    return () => clearTimeout(timer);
+  }, []);
 
   const [queryClient] = useState(
     () =>
@@ -141,7 +147,7 @@ export default function RootLayout() {
       }),
   );
 
-  if (!fontsLoaded) {
+  if (!fontsLoaded && !fontError && !fontWaitOver) {
     return (
       <View
         style={{
