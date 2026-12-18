@@ -63,3 +63,24 @@ class DocumentIntakeContactTests(SimpleTestCase):
             files={"driver_license_image": photo, "title_image": title},
         )
         self.assertTrue(form.is_valid(), form.errors)
+
+    def test_typed_vin_does_not_need_a_title_photo(self):
+        photo = SimpleUploadedFile("license.jpg", b"\xff\xd8\xff\xd9", content_type="image/jpeg")
+        form = ClientIntakeForm(
+            data={
+                "document_intake": "1",
+                "vin_manual": "1",
+                "first_name": "Ann",
+                "last_name": "Lee",
+                "gender": "female",
+                "dob": "2000-01-02",
+                "vin": "1HGBH41JXMN109186",
+                "source": "walk_in",
+                "email": "ann@example.com",
+                "phone_number": "(718) 555-0100",
+                "vehicle_type": "passenger",
+                "fuel_type": "gas",
+            },
+            files={"driver_license_image": photo},
+        )
+        self.assertTrue(form.is_valid(), form.errors)

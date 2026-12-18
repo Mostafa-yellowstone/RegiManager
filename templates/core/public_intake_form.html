@@ -530,6 +530,43 @@
     .doc-submit button:disabled { background: #cbd5e1; cursor: not-allowed; }
     .doc-submit span { color: #64748b; font-size: 0.82rem; max-width: 420px; }
 
+    .doc-vin-switch {
+        margin-top: 1rem;
+        padding: 0.95rem 1.05rem;
+        border-radius: 16px;
+        background: #f8fafc;
+        border: 1px dashed #cbd5e1;
+    }
+
+    .doc-switch {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        font-weight: 800;
+        color: #0f172a;
+        cursor: pointer;
+    }
+
+    .doc-switch input { width: 1.05rem; height: 1.05rem; }
+
+    .doc-vin-panel { margin-top: 0.9rem; }
+
+    .doc-vin-row { display: flex; gap: 0.5rem; align-items: center; }
+
+    .doc-vin-row input { flex: 1; text-transform: uppercase; letter-spacing: 0.04em; }
+
+    .doc-vin-row button {
+        border: 0;
+        border-radius: 10px;
+        background: #0f172a;
+        color: white;
+        font-weight: 800;
+        padding: 0.75rem 1rem;
+        cursor: pointer;
+    }
+
+    .doc-vin-panel p { margin: 0.45rem 0 0; color: #64748b; font-size: 0.8rem; }
+
     @media (max-width: 800px) {
         .doc-grid, .extract-board, .doc-contact-grid { grid-template-columns: 1fr; }
         .doc-intake { padding: 1.25rem; }
@@ -579,6 +616,20 @@
                         <p>The VIN is taken from this photo.</p>
                         <div class="doc-card-status" id="titleStatus">Drop a photo or click to upload</div>
                     </label>
+                </div>
+                <div class="doc-vin-switch">
+                    <label class="doc-switch" for="vinManualSwitch">
+                        <input type="checkbox" id="vinManualSwitch" name="vin_manual" value="1">
+                        <span>Title is unclear — type the VIN</span>
+                    </label>
+                    <div id="vinManualPanel" class="doc-vin-panel" hidden>
+                        <label for="id_vin">VIN</label>
+                        <div class="doc-vin-row">
+                            {{ form.vin }}
+                            <button type="button" id="decodeVinBtn">Decode</button>
+                        </div>
+                        <p>Type the 17-character VIN. Decode fills the year, make, and model.</p>
+                    </div>
                 </div>
                 <div class="extract-board" id="extractBoard">
                     <div class="extract-item" data-key="name"><span class="extract-label">Name</span><span class="extract-value">Required</span></div>
@@ -869,14 +920,6 @@
                     <div hidden></div>
                 </div>
                 <div class="form-grid">
-                    <div class="col-span-2">
-                        <label>VIN (17 Digits)</label>
-                        <div style="display: flex; gap: 8px;">
-                            {{ form.vin }}
-                            <button type="button" id="decodeVinBtn"
-                                style="background: #0f172a; color: white; border: none; padding: 0 1rem; border-radius: 8px; cursor: pointer; font-weight: 700; font-size: 0.8rem;">DECODE</button>
-                        </div>
-                    </div>
                     <div>
                         <label>Year</label>
                         {{ form.year }}
@@ -1291,9 +1334,11 @@
                 ? values[key]
                 : (key === 'address' ? 'Not on the license' : 'Not read yet');
         });
+        const manualVin = vinManualSwitch && vinManualSwitch.checked;
+        const titleReady = manualVin || (publicTitleUpload && publicTitleUpload.files.length);
         const complete = values.name && values.dob && values.gender && values.vin && contactReady()
             && publicDlUpload && publicDlUpload.files.length
-            && publicTitleUpload && publicTitleUpload.files.length;
+            && titleReady;
         if (docSubmit) docSubmit.disabled = !complete;
     }
 
@@ -1360,17 +1405,35 @@
             : 'Still need ' + missing.join(', ') + '. Upload a clearer photo.';
     });
 
+    const vinManualSwitch = document.getElementById('vinManualSwitch');
+    const vinManualPanel = document.getElementById('vinManualPanel');
+    if (vinManualSwitch && vinManualPanel) {
+        vinManualSwitch.addEventListener('change', function () {
+            vinManualPanel.hidden = !vinManualSwitch.checked;
+            if (vinManualSwitch.checked) {
+                const vinField = document.getElementById('id_vin');
+                if (vinField) vinField.focus();
+            }
+            paintExtract();
+        });
+    }
+
     scanDocument(publicTitleUpload, titleCard, titleStatus, '{% url "ocr-vehicle-title" %}', function (data) {
+        const keepTyped = vinManualSwitch && vinManualSwitch.checked && fieldValue('vin');
         if (!data || !data.vin) {
-            setField('vin', '');
+            if (!keepTyped) setField('vin', '');
             if (titleCard) {
                 titleCard.classList.add('is-missing');
                 titleCard.classList.remove('is-ready');
             }
-            if (titleStatus) titleStatus.textContent = 'VIN was not read. Upload a clearer title photo.';
+            if (titleStatus) {
+                titleStatus.textContent = (vinManualSwitch && vinManualSwitch.checked)
+                    ? 'VIN was not read. The typed VIN stays.'
+                    : 'VIN was not read. Upload a clearer title, or switch on Type the VIN.';
+            }
             return;
         }
-        setField('vin', data.vin);
+        if (!keepTyped) setField('vin', data.vin);
         fillIfPresent(data, ['year', 'make', 'model', 'weight', 'color', 'cylinders', 'odometer_reading']);
         if (data.fuel_type) {
             const fuelSelect = document.querySelector('select[name="fuel_type"]');
@@ -1388,7 +1451,7 @@
     });
 
     paintExtract();
-    ['source', 'email', 'phone_number'].forEach(function (name) {
+    ['source', 'email', 'phone_number', 'vin'].forEach(function (name) {
         const field = document.querySelector('[name="' + name + '"]');
         if (!field) return;
         field.addEventListener('input', paintExtract);

@@ -791,12 +791,15 @@ class ClientIntakeForm(forms.ModelForm):
         for field_name in always_required:
             if field_name in self.fields:
                 self.fields[field_name].required = True
+        manual_vin = bool(self.data) and self.data.get("vin_manual") in ("1", "on", "true", "True")
         if self.document_mode:
             self.fields["dob"].required = True
             self.fields["driver_license_image"].required = True
-            self.fields["title_image"].required = True
+            self.fields["title_image"].required = not manual_vin
             self.fields["dob"].error_messages["required"] = "Date of birth must be read from the driver license."
-            self.fields["vin"].error_messages["required"] = "VIN must be read from the title."
+            self.fields["vin"].error_messages["required"] = (
+                "Enter the VIN." if manual_vin else "VIN must be read from the title."
+            )
             self.fields["source"].error_messages["required"] = "Please select how you heard about us."
             self.fields["email"].error_messages["required"] = "Email is required."
             self.fields["phone_number"].error_messages["required"] = "Phone number is required."
