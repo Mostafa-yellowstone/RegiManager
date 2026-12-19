@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
+import { BackButton, screenContent, useScreenTop } from '@/components/pulse/ScreenChrome';
 import { getExpenseWatch, updateExpenseWatch } from '@/data/repositories/leaderboardRepository';
 import { useAuth } from '@/lib/auth';
 import {
@@ -18,6 +19,7 @@ import { Colors, Fonts } from '@/lib/theme';
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const top = useScreenTop();
   const { user, logout, selectedOrg } = useAuth();
   const [loading, setLoading] = useState(true);
   const [enabled, setEnabled] = useState(false);
@@ -174,11 +176,9 @@ export default function SettingsScreen() {
     <ScrollView
       keyboardShouldPersistTaps="handled"
       style={{ flex: 1, backgroundColor: Colors.canvas }}
-      contentContainerStyle={{ padding: 16, paddingBottom: 48 }}
+      contentContainerStyle={{ ...screenContent(top), paddingBottom: 48 }}
     >
-      <Pressable accessibilityLabel="Back" onPress={() => router.back()} style={{ alignSelf: 'flex-start', backgroundColor: Colors.purpleSoft, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' }}>
-        <Text style={{ fontFamily: Fonts.semibold, fontSize: 13, color: Colors.purple }}>{'‹  Back'}</Text>
-      </Pressable>
+      <BackButton onPress={() => router.back()} />
       <Text style={{ marginTop: 16, fontFamily: Fonts.extrabold, fontSize: 32, color: Colors.navy, letterSpacing: -0.6 }}>
         Profile & settings
       </Text>

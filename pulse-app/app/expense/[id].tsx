@@ -1,6 +1,7 @@
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
+import { BackButton, screenContent, useScreenTop } from '@/components/pulse/ScreenChrome';
 import { crmFinanceUrl, openCrmUrl } from '@/lib/crmLinks';
 import { formatMoney } from '@/lib/format';
 import { hapticSelection } from '@/lib/haptics';
@@ -12,6 +13,8 @@ function param(value: string | string[] | undefined) {
 }
 
 export default function ExpenseDetailScreen() {
+  const router = useRouter();
+  const top = useScreenTop();
   const params = useLocalSearchParams<{
     id: string;
     label?: string;
@@ -37,7 +40,8 @@ export default function ExpenseDetailScreen() {
   ].filter((r) => r.value);
 
   return (
-    <ScrollView className="flex-1 bg-cream" contentContainerStyle={{ padding: 16, gap: 12 }}>
+    <ScrollView style={{ flex: 1, backgroundColor: Colors.canvas }} contentContainerStyle={{ ...screenContent(top), gap: 12 }}>
+      <BackButton onPress={() => router.back()} />
       <View
         className="rounded-2xl bg-white p-5"
         style={{ borderWidth: 1, borderColor: Colors.border }}

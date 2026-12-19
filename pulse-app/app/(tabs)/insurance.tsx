@@ -205,7 +205,7 @@ export default function InsuranceScreen() {
 
             <View style={{ gap: 10 }}>
               <Text style={{ fontFamily: Fonts.bold, fontSize: 18, color: Colors.navy }}>
-                Premium by company
+                Carrier performance
               </Text>
               {(data.companies || []).length === 0 ? (
                 <View
@@ -222,8 +222,8 @@ export default function InsuranceScreen() {
                   </Text>
                 </View>
               ) : (
-                <View style={{ gap: 8 }}>
-                  {data.companies.map((company) => (
+                <View style={{ backgroundColor: Colors.white, borderRadius: 22, paddingHorizontal: 16 }}>
+                  {data.companies.map((company, index) => (
                     <Pressable
                       key={company.id}
                       accessibilityRole="button"
@@ -237,107 +237,33 @@ export default function InsuranceScreen() {
                             premium: String(company.period_premium),
                             commission: String(company.period_commission),
                             broker: String(company.period_broker_fee),
+                            earned: String(company.earned_commission),
+                            received: String(company.received_commission),
+                            unearned: String(company.unearned_commission),
+                            book: String(company.book_premium),
                           },
                         } as any)
                       }
                       style={{
-                        borderRadius: 16,
-                        backgroundColor: Colors.white,
-                        paddingHorizontal: 16,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 12,
                         paddingVertical: 14,
-                        borderWidth: 1,
-                        borderColor: Colors.border,
+                        borderTopWidth: index === 0 ? 0 : 1,
+                        borderTopColor: Colors.border,
                       }}
                     >
-                      <View
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'flex-start',
-                          justifyContent: 'space-between',
-                          gap: 12,
-                        }}
-                      >
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text
-                            numberOfLines={1}
-                            style={{ fontFamily: Fonts.bold, fontSize: 15, color: Colors.navy }}
-                          >
-                            {company.name}
-                          </Text>
-                          <Text
-                            style={{
-                              marginTop: 4,
-                              fontFamily: Fonts.medium,
-                              fontSize: 12,
-                              color: Colors.muted,
-                            }}
-                          >
-                            {company.active_count} active · {company.period_bound_count} binds in range
-                          </Text>
-                        </View>
-                        <Text style={{ fontFamily: Fonts.extrabold, fontSize: 16, color: Colors.teal }}>
-                          {formatMoney(company.period_premium)}
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text numberOfLines={1} style={{ fontFamily: Fonts.semibold, fontSize: 15, color: Colors.navy }}>
+                          {company.name}
+                        </Text>
+                        <Text style={{ marginTop: 2, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
+                          {company.period_bound_count} binds · period premium
                         </Text>
                       </View>
-                      <View
-                        style={{
-                          marginTop: 10,
-                          flexDirection: 'row',
-                          flexWrap: 'wrap',
-                          gap: 8,
-                        }}
-                      >
-                        <View
-                          style={{
-                            borderRadius: 999,
-                            paddingHorizontal: 10,
-                            paddingVertical: 5,
-                            backgroundColor: Colors.greenSoft,
-                          }}
-                        >
-                          <Text style={{ fontFamily: Fonts.bold, fontSize: 11, color: Colors.greenDeep }}>
-                            Earned {formatMoney(company.earned_commission, true)}
-                          </Text>
-                        </View>
-                        <View
-                          style={{
-                            borderRadius: 999,
-                            paddingHorizontal: 10,
-                            paddingVertical: 5,
-                            backgroundColor: Colors.orangeSoft,
-                          }}
-                        >
-                          <Text style={{ fontFamily: Fonts.bold, fontSize: 11, color: Colors.orangeDeep }}>
-                            Unearned {formatMoney(company.unearned_commission, true)}
-                          </Text>
-                        </View>
-                        {company.period_broker_fee > 0 ? (
-                          <View
-                            style={{
-                              borderRadius: 999,
-                              paddingHorizontal: 10,
-                              paddingVertical: 5,
-                              backgroundColor: Colors.purpleSoft,
-                            }}
-                          >
-                            <Text style={{ fontFamily: Fonts.bold, fontSize: 11, color: Colors.purple }}>
-                              Broker {formatMoney(company.period_broker_fee, true)}
-                            </Text>
-                          </View>
-                        ) : null}
-                        <View
-                          style={{
-                            borderRadius: 999,
-                            paddingHorizontal: 10,
-                            paddingVertical: 5,
-                            backgroundColor: Colors.tealSoft,
-                          }}
-                        >
-                          <Text style={{ fontFamily: Fonts.bold, fontSize: 11, color: Colors.tealDeep }}>
-                            Book {formatMoney(company.book_premium, true)}
-                          </Text>
-                        </View>
-                      </View>
+                      <Text style={{ fontFamily: Fonts.bold, fontSize: 15, color: Colors.navy }}>
+                        {formatMoney(company.period_premium, true)} ›
+                      </Text>
                     </Pressable>
                   ))}
                 </View>

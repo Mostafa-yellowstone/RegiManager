@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 
+import { BackButton, screenContent, useScreenTop } from '@/components/pulse/ScreenChrome';
 import { fetchOwnerClient } from '@/lib/api';
 import { hapticSelection } from '@/lib/haptics';
 import { usePulseScale } from '@/lib/responsive';
@@ -43,6 +44,7 @@ type Detail = {
 
 export default function ClientProfileScreen() {
   const router = useRouter();
+  const top = useScreenTop();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { fs } = usePulseScale();
   const clientId = Number(id);
@@ -62,8 +64,8 @@ export default function ClientProfileScreen() {
 
   if (detail.isError || !detail.data) {
     return (
-      <View style={{ flex: 1, backgroundColor: Colors.canvas, padding: 20 }}>
-        <Back onPress={() => router.back()} />
+      <View style={{ flex: 1, backgroundColor: Colors.canvas, paddingTop: top + 8, paddingHorizontal: 20 }}>
+        <BackButton onPress={() => router.back()} />
         <Text style={{ marginTop: 16, fontFamily: Fonts.bold, fontSize: fs(18), color: Colors.navy }}>Client unavailable</Text>
         <Pressable onPress={() => void detail.refetch()} style={{ marginTop: 12, minHeight: 44 }}>
           <Text style={{ fontFamily: Fonts.semibold, color: Colors.purple }}>Try again</Text>
@@ -129,8 +131,8 @@ export default function ClientProfileScreen() {
   ];
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: Colors.canvas }} contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-      <Back onPress={() => router.back()} />
+    <ScrollView style={{ flex: 1, backgroundColor: Colors.canvas }} contentContainerStyle={screenContent(top)}>
+      <BackButton onPress={() => router.back()} />
       <Text style={{ marginTop: 16, fontFamily: Fonts.extrabold, fontSize: fs(32), color: Colors.navy, letterSpacing: -0.6 }}>
         Client profile
       </Text>
@@ -204,19 +206,6 @@ export default function ClientProfileScreen() {
         </View>
       )}
     </ScrollView>
-  );
-}
-
-function Back({ onPress }: { onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Back"
-      onPress={onPress}
-      style={{ alignSelf: 'flex-start', backgroundColor: Colors.purpleSoft, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' }}
-    >
-      <Text style={{ fontFamily: Fonts.semibold, fontSize: 13, color: Colors.purple }}>{'‹  Back'}</Text>
-    </Pressable>
   );
 }
 

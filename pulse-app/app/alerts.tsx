@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
+import { BackButton, screenContent, useScreenTop } from '@/components/pulse/ScreenChrome';
 import { SkeletonBlock } from '@/components/pulse/SkeletonBlock';
 import { fetchOwnerNotifications, markAllOwnerNotificationsRead, markOwnerNotificationRead } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -86,6 +87,7 @@ function toMoney(value: string | undefined) {
 
 export default function AlertsScreen() {
   const router = useRouter();
+  const top = useScreenTop();
   const { selectedOrg } = useAuth();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<Filter>('all');
@@ -133,7 +135,7 @@ export default function AlertsScreen() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: Colors.canvas }}
-      contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 40 }}
+      contentContainerStyle={{ ...screenContent(top), gap: 12 }}
       refreshControl={
         <RefreshControl
           refreshing={alerts.isFetching && !alerts.isLoading}
@@ -145,9 +147,7 @@ export default function AlertsScreen() {
         />
       }
     >
-      <Pressable accessibilityLabel="Back" onPress={() => router.back()} style={{ alignSelf: 'flex-start', backgroundColor: Colors.purpleSoft, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' }}>
-        <Text style={{ fontFamily: Fonts.semibold, fontSize: 13, color: Colors.purple }}>{'‹  Back'}</Text>
-      </Pressable>
+      <BackButton onPress={() => router.back()} />
       <Text style={{ fontFamily: Fonts.extrabold, fontSize: 32, color: Colors.navy, letterSpacing: -0.6 }}>Alerts</Text>
       <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }}>
         {unreadBy.all} unread · {alerts.isFetching ? 'Updating' : 'Updated just now'}

@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
+import { BackButton, screenContent, useScreenTop } from '@/components/pulse/ScreenChrome';
 import { crmHomeUrl, crmInsuranceUrl, openCrmUrl } from '@/lib/crmLinks';
 import { hapticSelection } from '@/lib/haptics';
 import { usePulseScale } from '@/lib/responsive';
@@ -13,6 +14,7 @@ function param(value: string | string[] | undefined) {
 
 export default function RecordScreen() {
   const router = useRouter();
+  const top = useScreenTop();
   const { fs } = usePulseScale();
   const params = useLocalSearchParams<{
     kind?: string;
@@ -36,15 +38,8 @@ export default function RecordScreen() {
   const done = /complete|active|bound|approved/i.test(status);
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: Colors.canvas }} contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Back"
-        onPress={() => router.back()}
-        style={{ alignSelf: 'flex-start', backgroundColor: Colors.purpleSoft, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' }}
-      >
-        <Text style={{ fontFamily: Fonts.semibold, fontSize: 13, color: Colors.purple }}>{'‹  Back'}</Text>
-      </Pressable>
+    <ScrollView style={{ flex: 1, backgroundColor: Colors.canvas }} contentContainerStyle={screenContent(top)}>
+      <BackButton onPress={() => router.back()} />
       <Text style={{ marginTop: 16, fontFamily: Fonts.extrabold, fontSize: fs(32), color: Colors.navy, letterSpacing: -0.6 }}>
         {title}
       </Text>

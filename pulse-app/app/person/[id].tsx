@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ScrollView, Text, View } from 'react-native';
 
+import { BackButton, screenContent, useScreenTop } from '@/components/pulse/ScreenChrome';
 import { SkeletonBlock } from '@/components/pulse/SkeletonBlock';
 import { fetchOwnerAgentWorkboard } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -13,6 +14,8 @@ function param(value: string | string[] | undefined) {
 }
 
 export default function PersonScreen() {
+  const router = useRouter();
+  const top = useScreenTop();
   const { selectedOrg } = useAuth();
   const params = useLocalSearchParams<{
     id: string;
@@ -38,7 +41,8 @@ export default function PersonScreen() {
   const activity = board.data?.recent_activity || board.data?.today_activity || [];
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: Colors.cream }} contentContainerStyle={{ padding: 16, gap: 12 }}>
+    <ScrollView style={{ flex: 1, backgroundColor: Colors.canvas }} contentContainerStyle={{ ...screenContent(top), gap: 12 }}>
+      <BackButton onPress={() => router.back()} />
       <Text style={{ fontFamily: Fonts.extrabold, fontSize: 26, color: Colors.navy }}>{name}</Text>
       <Text style={{ fontFamily: Fonts.medium, fontSize: 14, color: Colors.muted }}>
         {[presence, param(params.label), param(params.jobs) ? `${param(params.jobs)} jobs` : '']

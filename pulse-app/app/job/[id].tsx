@@ -1,6 +1,7 @@
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
+import { BackButton, screenContent, useScreenTop } from '@/components/pulse/ScreenChrome';
 import { jobStatusLabel } from '@/data/repositories/workRepository';
 import { crmHomeUrl, openCrmUrl } from '@/lib/crmLinks';
 import { formatMoney } from '@/lib/format';
@@ -13,6 +14,8 @@ function param(value: string | string[] | undefined) {
 }
 
 export default function JobScreen() {
+  const router = useRouter();
+  const top = useScreenTop();
   const params = useLocalSearchParams<{
     id: string;
     title?: string;
@@ -51,7 +54,8 @@ export default function JobScreen() {
   ].filter((row) => row.value);
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: Colors.cream }} contentContainerStyle={{ padding: 16, gap: 12 }}>
+    <ScrollView style={{ flex: 1, backgroundColor: Colors.canvas }} contentContainerStyle={{ ...screenContent(top), gap: 12 }}>
+      <BackButton onPress={() => router.back()} />
       <Text style={{ fontFamily: Fonts.extrabold, fontSize: 26, color: Colors.navy, letterSpacing: -0.4 }}>
         {param(params.title) || 'Job'}
       </Text>

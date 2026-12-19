@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
+import { BackButton, screenContent, useScreenTop } from '@/components/pulse/ScreenChrome';
 import { fetchOwnerClients } from '@/lib/api';
 import { hapticSelection } from '@/lib/haptics';
 import { usePulseScale } from '@/lib/responsive';
@@ -18,6 +19,7 @@ type ClientCard = {
 
 export default function ClientsScreen() {
   const router = useRouter();
+  const top = useScreenTop();
   const { fs } = usePulseScale();
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
@@ -39,17 +41,10 @@ export default function ClientsScreen() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: Colors.canvas }}
-      contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+      contentContainerStyle={screenContent(top)}
       keyboardShouldPersistTaps="handled"
     >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Back"
-        onPress={() => router.back()}
-        style={{ alignSelf: 'flex-start', backgroundColor: Colors.purpleSoft, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' }}
-      >
-        <Text style={{ fontFamily: Fonts.semibold, fontSize: fs(13), color: Colors.purple }}>{'‹  Back'}</Text>
-      </Pressable>
+      <BackButton onPress={() => router.back()} />
 
       <Text style={{ marginTop: 16, fontFamily: Fonts.extrabold, fontSize: fs(32), color: Colors.navy, letterSpacing: -0.6 }}>
         Client search

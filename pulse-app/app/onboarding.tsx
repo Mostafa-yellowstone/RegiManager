@@ -1,401 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  FlatList,
-  NativeScrollEvent,
-  NativeSyntheticEvent,
-  Pressable,
-  ScrollView,
-  Text,
-  useWindowDimensions,
-  View,
-  type ListRenderItemInfo,
-} from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { useCallback, useRef, useState } from 'react';
+import { FlatList, Pressable, Text, useWindowDimensions, View, type ListRenderItemInfo } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, {
-  Easing,
-  Extrapolation,
-  SharedValue,
-  interpolate,
-  useAnimatedStyle,
-  useSharedValue,
-  withDelay,
-  withRepeat,
-  withSequence,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
+import Svg, { Path } from 'react-native-svg';
 
-import { PulseLogo } from '@/components/PulseLogo';
 import { hapticLight, hapticMedium } from '@/lib/haptics';
 import { markOnboardingComplete } from '@/lib/onboarding';
-import { Colors } from '@/lib/theme';
+import { Colors, Fonts } from '@/lib/theme';
 
-type Slide = {
-  id: string;
-  badge: string;
-  title: string;
-  body: string;
-  points: string[];
-  accent: string;
-  kind: 'welcome' | 'profit' | 'staff' | 'ops';
-};
-
-const SLIDES: Slide[] = [
-  {
-    id: 'welcome',
-    badge: 'RegiManager Pulse',
-    title: 'Your business,\nin detail',
-    body: 'Pulse is the owner companion for RegiManager: today, work, money, and the team on one desk.',
-    points: ['Owner CRM login only', 'Built for PSB owners', 'Works alongside your agents'],
-    accent: Colors.teal,
-    kind: 'welcome',
-  },
-  {
-    id: 'profit',
-    badge: 'Money pulse',
-    title: 'Know what you\nactually earned',
-    body: 'Desk profit is DMV processing plus insurance commission and broker fee, for the range you pick.',
-    points: ['DMV processing profit', 'Insurance commission and broker fee', 'Compared with the previous period'],
-    accent: Colors.gold,
-    kind: 'profit',
-  },
-  {
-    id: 'staff',
-    badge: 'Team rhythm',
-    title: 'Stay in tune\nwith your team',
-    body: 'Attendance follows your Egypt team start (4:00 PM Cairo) while the work day stays New York for US ops.',
-    points: ['On-time vs late at a glance', 'Staff strip on home', 'NY work day, Egypt start'],
-    accent: Colors.orange,
-    kind: 'staff',
-  },
-  {
-    id: 'ops',
-    badge: 'Operations',
-    title: 'Stay informed.\nStay in control.',
-    body: 'Filter desk, insurance, Motor Club, and TLC in one list, then open a bank line when you need it.',
-    points: ['One work list', 'A person on every job', 'Bank lines you can open'],
-    accent: Colors.blue,
-    kind: 'ops',
-  },
-];
-
-function WaveBar({ height, delay, color }: { height: number; delay: number; color: string }) {
-  const scaleY = useSharedValue(0.35);
-
-  useEffect(() => {
-    scaleY.value = withDelay(
-      delay,
-      withRepeat(
-        withSequence(
-          withTiming(height, { duration: 720, easing: Easing.inOut(Easing.ease) }),
-          withTiming(Math.max(0.28, height * 0.55), {
-            duration: 720,
-            easing: Easing.inOut(Easing.ease),
-          }),
-        ),
-        -1,
-        true,
-      ),
-    );
-  }, [delay, height, scaleY]);
-
-  const style = useAnimatedStyle(() => ({
-    transform: [{ scaleY: scaleY.value }],
-  }));
-
-  return (
-    <Animated.View
-      style={[
-        {
-          width: 10,
-          height: 88,
-          borderRadius: 6,
-          backgroundColor: color,
-          opacity: 0.88,
-        },
-        style,
-      ]}
-    />
-  );
-}
-
-function WaveBars({ color }: { color: string }) {
-  const bars = [0.35, 0.55, 0.9, 0.65, 1, 0.7, 0.45, 0.8, 0.5];
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, height: 88 }}>
-      {bars.map((h, i) => (
-        <WaveBar key={i} height={h} delay={i * 90} color={color} />
-      ))}
-    </View>
-  );
-}
-
-function ProfitCards() {
-  const y = useSharedValue(20);
-  const opacity = useSharedValue(0);
-
-  useEffect(() => {
-    y.value = withSpring(0, { damping: 14, stiffness: 90 });
-    opacity.value = withTiming(1, { duration: 480 });
-  }, [opacity, y]);
-
-  const style = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ translateY: y.value }],
-  }));
-
-  return (
-    <Animated.View style={[{ width: '100%', gap: 10 }, style]}>
-      {[
-        { label: 'DMV', value: 'Processing', soft: Colors.tealSoft, color: Colors.tealDeep },
-        { label: 'Insurance', value: 'Commission', soft: Colors.goldSoft, color: Colors.navy },
-      ].map((card) => (
-        <View
-          key={card.label}
-          style={{
-            backgroundColor: card.soft,
-            borderRadius: 16,
-            paddingVertical: 14,
-            paddingHorizontal: 16,
-            borderWidth: 1,
-            borderColor: 'rgba(15,61,76,0.08)',
-          }}
-        >
-          <Text style={{ color: Colors.muted, fontSize: 12, fontWeight: '700' }}>{card.label}</Text>
-          <Text style={{ color: card.color, fontSize: 22, fontWeight: '800', marginTop: 4 }}>
-            {card.value}
-          </Text>
-        </View>
-      ))}
-    </Animated.View>
-  );
-}
-
-function StaffDots({ color }: { color: string }) {
-  return (
-    <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-      {['On time', 'On time', 'Late'].map((label, i) => (
-        <View key={`${label}-${i}`} style={{ alignItems: 'center', gap: 8 }}>
-          <View
-            style={{
-              width: 52,
-              height: 52,
-              borderRadius: 26,
-              backgroundColor: i === 2 ? Colors.orangeSoft : Colors.tealSoft,
-              borderWidth: 2,
-              borderColor: i === 2 ? Colors.orange : color,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <View
-              style={{
-                width: 14,
-                height: 14,
-                borderRadius: 7,
-                backgroundColor: i === 2 ? Colors.orange : color,
-              }}
-            />
-          </View>
-          <Text style={{ color: Colors.mutedLight, fontSize: 11, fontWeight: '700' }}>{label}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
-
-function OpsBlocks({ color }: { color: string }) {
-  return (
-    <View style={{ width: '100%', gap: 10 }}>
-      <Text style={{ color: Colors.muted, fontSize: 11, fontWeight: '700' }}>
-        Example areas
-      </Text>
-      {['DMV space', 'Insurance', 'Expenses'].map((label, i) => (
-        <View
-          key={label}
-          style={{
-            height: 48,
-            borderRadius: 14,
-            backgroundColor: Colors.white,
-            borderWidth: 1,
-            borderColor: Colors.border,
-            paddingHorizontal: 16,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 12,
-          }}
-        >
-          <View
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: 4,
-              backgroundColor: i === 0 ? color : Colors.mutedLight,
-            }}
-          />
-          <Text style={{ color: Colors.navy, fontWeight: '700', fontSize: 14 }}>{label}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
-
-function SlideArt({ kind, accent }: { kind: Slide['kind']; accent: string }) {
-  if (kind === 'welcome') {
-    return (
-      <View style={{ alignItems: 'center', gap: 18 }}>
-        <PulseLogo size="large" showText={false} animated />
-        <WaveBars color={accent} />
-      </View>
-    );
-  }
-  if (kind === 'profit') return <ProfitCards />;
-  if (kind === 'staff') return <StaffDots color={accent} />;
-  return <OpsBlocks color={accent} />;
-}
-
-function SlidePage({
-  item,
-  index,
-  scrollX,
-  screenW,
-  artHeight,
-  contentMaxWidth,
-}: {
-  item: Slide;
-  index: number;
-  scrollX: SharedValue<number>;
-  screenW: number;
-  artHeight: number;
-  contentMaxWidth: number;
-}) {
-  const style = useAnimatedStyle(() => {
-    const input = [(index - 1) * screenW, index * screenW, (index + 1) * screenW];
-    return {
-      opacity: interpolate(scrollX.value, input, [0.4, 1, 0.4], Extrapolation.CLAMP),
-      transform: [
-        { translateY: interpolate(scrollX.value, input, [18, 0, 18], Extrapolation.CLAMP) },
-        { scale: interpolate(scrollX.value, input, [0.96, 1, 0.96], Extrapolation.CLAMP) },
-      ],
-    };
-  });
-
-  const titleSize = artHeight < 160 ? 26 : 32;
-  const titleLine = artHeight < 160 ? 32 : 38;
-
-  return (
-    <View style={{ width: screenW, paddingHorizontal: 24 }}>
-      <Animated.View style={[{ flex: 1 }, style]}>
-        <ScrollView
-          style={{ flex: 1 }}
-          contentContainerStyle={{
-            flexGrow: 1,
-            paddingBottom: 12,
-            alignItems: 'center',
-          }}
-          showsVerticalScrollIndicator={false}
-          bounces={false}
-        >
-          <View style={{ width: '100%', maxWidth: contentMaxWidth }}>
-            <View
-              style={{
-                height: artHeight,
-                borderRadius: 24,
-                backgroundColor: Colors.white,
-                borderWidth: 1,
-                borderColor: Colors.border,
-                alignItems: 'center',
-                justifyContent: 'center',
-                paddingHorizontal: 16,
-                marginBottom: 20,
-                overflow: 'hidden',
-              }}
-            >
-              <SlideArt kind={item.kind} accent={item.accent} />
-            </View>
-
-            <Text
-              style={{
-                color: item.accent,
-                fontSize: 12,
-                fontWeight: '800',
-                letterSpacing: 1.1,
-                textTransform: 'uppercase',
-              }}
-            >
-              {item.badge}
-            </Text>
-            <Text
-              style={{
-                marginTop: 10,
-                color: Colors.navy,
-                fontSize: titleSize,
-                lineHeight: titleLine,
-                fontWeight: '800',
-                letterSpacing: -0.7,
-              }}
-            >
-              {item.title}
-            </Text>
-            <Text
-              style={{
-                marginTop: 12,
-                color: Colors.muted,
-                fontSize: 15,
-                lineHeight: 22,
-              }}
-            >
-              {item.body}
-            </Text>
-            <View style={{ marginTop: 16, gap: 8 }}>
-              {item.points.map((point) => (
-                <View key={point} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <View
-                    style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: item.accent }}
-                  />
-                  <Text style={{ color: Colors.navy, fontSize: 14, fontWeight: '600' }}>
-                    {point}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        </ScrollView>
-      </Animated.View>
-    </View>
-  );
-}
+const SLIDES = ['welcome', 'finance', 'team', 'work'] as const;
 
 export default function OnboardingScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { width: screenW, height: screenH } = useWindowDimensions();
-  const listRef = useRef<FlatList<Slide>>(null);
+  const { width } = useWindowDimensions();
+  const listRef = useRef<FlatList<(typeof SLIDES)[number]>>(null);
   const [index, setIndex] = useState(0);
-  const scrollX = useSharedValue(0);
-  const progress = useSharedValue(1 / SLIDES.length);
-
-  const artHeight = Math.max(132, Math.min(220, Math.round(screenH * 0.26)));
-  const contentMaxWidth = Math.min(440, screenW - 48);
-  const footerPad = Math.max(16, insets.bottom + 12);
-
-  const onScroll = useCallback(
-    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const x = e.nativeEvent.contentOffset.x;
-      scrollX.value = x;
-      const nextIndex = Math.round(x / Math.max(1, screenW));
-      if (nextIndex !== index && nextIndex >= 0 && nextIndex < SLIDES.length) {
-        setIndex(nextIndex);
-        progress.value = withSpring((nextIndex + 1) / SLIDES.length, {
-          damping: 18,
-          stiffness: 120,
-        });
-      }
-    },
-    [index, progress, screenW, scrollX],
-  );
 
   const finish = useCallback(async () => {
     await hapticMedium();
@@ -410,121 +30,238 @@ export default function OnboardingScreen() {
       return;
     }
     const nextIndex = index + 1;
-    try {
-      listRef.current?.scrollToIndex({ index: nextIndex, animated: true });
-    } catch {
-      listRef.current?.scrollToOffset({ offset: screenW * nextIndex, animated: true });
-    }
+    listRef.current?.scrollToIndex({ index: nextIndex, animated: true });
     setIndex(nextIndex);
-    progress.value = withSpring((nextIndex + 1) / SLIDES.length, { damping: 18, stiffness: 120 });
-  }, [finish, index, progress, screenW]);
-
-  const progressStyle = useAnimatedStyle(() => ({
-    width: `${progress.value * 100}%`,
-  }));
+  }, [finish, index]);
 
   const renderItem = useCallback(
-    ({ item, index: i }: ListRenderItemInfo<Slide>) => (
-      <SlidePage
-        item={item}
-        index={i}
-        scrollX={scrollX}
-        screenW={screenW}
-        artHeight={artHeight}
-        contentMaxWidth={contentMaxWidth}
-      />
+    ({ item }: ListRenderItemInfo<(typeof SLIDES)[number]>) => (
+      <View style={{ width, paddingHorizontal: 22 }}>
+        {item === 'welcome' ? <WelcomeArt /> : null}
+        {item === 'finance' ? <FinanceArt /> : null}
+        {item === 'team' ? <TeamArt /> : null}
+        {item === 'work' ? <WorkArt /> : null}
+      </View>
     ),
-    [artHeight, contentMaxWidth, scrollX, screenW],
+    [width],
   );
 
+  const slide = COPY[index];
+
   return (
-    <View style={{ flex: 1, backgroundColor: Colors.navy }}>
-      <LinearGradient
-        colors={[Colors.cream, Colors.cream]}
-        style={{ flex: 1, paddingTop: insets.top + 8, paddingBottom: footerPad }}
-      >
-        <View
-          style={{
-            paddingHorizontal: 24,
-            flexDirection: 'row',
-            justifyContent: 'flex-end',
-            maxWidth: contentMaxWidth + 48,
-            alignSelf: 'center',
-            width: '100%',
-          }}
-        >
-          <Pressable onPress={finish} hitSlop={12} style={{ paddingVertical: 8, paddingHorizontal: 4 }}>
-            <Text style={{ color: Colors.muted, fontWeight: '700', fontSize: 14 }}>
-              Skip
-            </Text>
-          </Pressable>
-        </View>
-
-        <FlatList
-          ref={listRef}
-          data={SLIDES}
-          keyExtractor={(item) => item.id}
-          renderItem={renderItem}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          onScroll={onScroll}
-          scrollEventThrottle={16}
-          bounces={false}
-          style={{ flex: 1 }}
-          getItemLayout={(_, i) => ({ length: screenW, offset: screenW * i, index: i })}
-          onScrollToIndexFailed={(info) => {
-            listRef.current?.scrollToOffset({
-              offset: screenW * info.index,
-              animated: true,
-            });
-          }}
-        />
-
-        <View
-          style={{
-            paddingHorizontal: 28,
-            gap: 16,
-            maxWidth: contentMaxWidth + 56,
-            width: '100%',
-            alignSelf: 'center',
-          }}
-        >
-          <View
-            style={{
-              height: 4,
-              borderRadius: 999,
-              backgroundColor: Colors.border,
-              overflow: 'hidden',
-            }}
-          >
-            <Animated.View
-              style={[{ height: 4, borderRadius: 999, backgroundColor: Colors.teal }, progressStyle]}
-            />
+    <View style={{ flex: 1, backgroundColor: Colors.canvas, paddingTop: insets.top + 8, paddingBottom: Math.max(16, insets.bottom + 8) }}>
+      <View style={{ paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: Colors.purpleDeep, alignItems: 'center', justifyContent: 'center' }}>
+            <Svg width={18} height={12} viewBox="0 0 18 12">
+              <Path d="M1 8 H5 L7 2 L10 11 L12 6 H17" stroke="#C6F36A" strokeWidth={1.8} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            </Svg>
           </View>
-
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={{ color: Colors.muted, fontWeight: '700', fontSize: 13 }}>
-              {index + 1} / {SLIDES.length}
-            </Text>
-            <Pressable
-              onPress={next}
-              style={{
-                backgroundColor: Colors.teal,
-                paddingHorizontal: 22,
-                paddingVertical: 14,
-                borderRadius: 14,
-                minWidth: 128,
-                alignItems: 'center',
-              }}
-            >
-              <Text style={{ color: Colors.white, fontWeight: '800', fontSize: 15 }}>
-                {index === SLIDES.length - 1 ? 'Get started' : 'Continue'}
-              </Text>
-            </Pressable>
-          </View>
+          <Text style={{ fontFamily: Fonts.bold, fontSize: 22, color: Colors.navy }}>pulse</Text>
         </View>
-      </LinearGradient>
+        <Pressable accessibilityRole="button" accessibilityLabel="Skip" onPress={() => void finish()} style={{ backgroundColor: Colors.white, borderRadius: 999, paddingHorizontal: 14, minHeight: 32, justifyContent: 'center' }}>
+          <Text style={{ fontFamily: Fonts.semibold, fontSize: 13, color: Colors.navy }}>Skip</Text>
+        </Pressable>
+      </View>
+
+      <FlatList
+        ref={listRef}
+        data={SLIDES}
+        keyExtractor={(item) => item}
+        renderItem={renderItem}
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        bounces={false}
+        style={{ flex: 1, marginTop: 18 }}
+        onMomentumScrollEnd={(event) => {
+          const nextIndex = Math.round(event.nativeEvent.contentOffset.x / Math.max(1, width));
+          if (nextIndex >= 0 && nextIndex < SLIDES.length) setIndex(nextIndex);
+        }}
+        getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
+      />
+
+      <View style={{ paddingHorizontal: 22 }}>
+        <View style={{ flexDirection: 'row', gap: 6, marginBottom: 16 }}>
+          {SLIDES.map((id, i) => (
+            <View key={id} style={{ width: i === index ? 22 : 6, height: 6, borderRadius: 99, backgroundColor: i === index ? Colors.purple : '#D9D4E6' }} />
+          ))}
+        </View>
+        <Text style={{ fontFamily: Fonts.extrabold, fontSize: 32, lineHeight: 38, color: Colors.navy, letterSpacing: -0.7 }}>{slide.title}</Text>
+        <Text style={{ marginTop: 10, fontFamily: Fonts.medium, fontSize: 15, lineHeight: 22, color: Colors.muted }}>{slide.body}</Text>
+        <Pressable accessibilityRole="button" onPress={() => void next()} style={{ marginTop: 22, minHeight: 52, borderRadius: 16, backgroundColor: Colors.purple, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ fontFamily: Fonts.semibold, fontSize: 16, color: Colors.white }}>{index === SLIDES.length - 1 ? 'Get started' : 'Continue'}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+const COPY = [
+  {
+    title: 'Your business. In focus.',
+    body: 'Everything important about your office, from one clear view.',
+  },
+  {
+    title: 'Know what you actually earned.',
+    body: 'Keep operating profit, bank income and bank expenses separate. Understand the difference in seconds.',
+  },
+  {
+    title: 'Stay in tune with your team.',
+    body: 'See who is on duty, who’s late, and the work your team contributes to the business.',
+  },
+  {
+    title: 'Stay informed. Stay in control.',
+    body: 'Review work, expenses and important alerts. When action is needed, open the matching record in RegiManager.',
+  },
+];
+
+function WelcomeArt() {
+  return (
+    <View>
+      <View style={{ backgroundColor: Colors.hero, borderRadius: 22, padding: 16 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: '#D9D4EA' }}>Operating profit</Text>
+          <Pill text="↑ 18.4%" />
+        </View>
+        <Text style={{ marginTop: 8, fontFamily: Fonts.extrabold, fontSize: 34, color: Colors.white }}>$3,740.00</Text>
+        <Text style={{ marginTop: 4, fontFamily: Fonts.medium, fontSize: 12, color: '#C9C3DC' }}>Today’s performance</Text>
+        <View style={{ marginTop: 12, flexDirection: 'row' }}>
+          <Mini label="DMV processing" value="$2,180" />
+          <Mini label="Insurance profit" value="$1,560" />
+        </View>
+      </View>
+      <View style={{ marginTop: 10, flexDirection: 'row', gap: 10 }}>
+        <Stat label="Records" value="49" hint="Today" />
+        <Stat label="Policies bound" value="9" hint="Today" />
+      </View>
+    </View>
+  );
+}
+
+function FinanceArt() {
+  return (
+    <View>
+      <View style={{ backgroundColor: Colors.hero, borderRadius: 22, padding: 16 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: '#D9D4EA' }}>Net bank cash flow</Text>
+          <Pill text="↑ 8.2%" />
+        </View>
+        <Text style={{ marginTop: 8, fontFamily: Fonts.extrabold, fontSize: 34, color: Colors.white }}>$1,640.00</Text>
+        <Text style={{ marginTop: 6, fontFamily: Fonts.medium, fontSize: 12, color: '#C9C3DC' }}>Bank income less bank expenses</Text>
+      </View>
+      <View style={{ marginTop: 10, backgroundColor: Colors.white, borderRadius: 22, padding: 16, gap: 14 }}>
+        <Flow label="Money in" value="$4,860" color={Colors.purple} width="78%" />
+        <Flow label="Money out" value="$3,220" color="#C4B6F8" width="52%" />
+      </View>
+    </View>
+  );
+}
+
+function TeamArt() {
+  return (
+    <View>
+      <View style={{ backgroundColor: Colors.hero, borderRadius: 22, padding: 16 }}>
+        <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: '#D9D4EA' }}>Today’s attendance</Text>
+        <View style={{ marginTop: 12, flexDirection: 'row' }}>
+          <Mini label="On duty" value="12" light />
+          <Mini label="Late" value="3" light valueColor="#E7C27A" />
+          <Mini label="Still out" value="2" light />
+        </View>
+      </View>
+      <View style={{ marginTop: 10, backgroundColor: Colors.white, borderRadius: 22, paddingHorizontal: 14 }}>
+        <Person initials="AM" name="Alex M." status="On time" late={false} />
+        <Person initials="JL" name="Jordan L." status="Late" late />
+      </View>
+    </View>
+  );
+}
+
+function WorkArt() {
+  return (
+    <View>
+      <View style={{ backgroundColor: Colors.white, borderRadius: 22, paddingHorizontal: 16, paddingTop: 14 }}>
+        <Text style={{ fontFamily: Fonts.extrabold, fontSize: 16, color: Colors.navy }}>Needs attention</Text>
+        <Attention title="Title transfer" meta="DMV · Waiting" value="$145" />
+        <Attention title="Office supplies" meta="Expense · Over limit" value="-$245" />
+        <Attention title="Personal auto policy" meta="Insurance · Bound" value="$260" />
+      </View>
+      <View style={{ marginTop: 10, backgroundColor: Colors.hero, borderRadius: 22, padding: 16 }}>
+        <Text style={{ fontFamily: Fonts.bold, fontSize: 16, color: Colors.white }}>Read-only by design</Text>
+        <Text style={{ marginTop: 4, fontFamily: Fonts.medium, fontSize: 13, lineHeight: 18, color: '#D9D4EA' }}>
+          Your business data is never edited from Pulse.
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function Pill({ text }: { text: string }) {
+  return (
+    <View style={{ backgroundColor: Colors.greenSoft, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 }}>
+      <Text style={{ fontFamily: Fonts.bold, fontSize: 12, color: Colors.greenDeep }}>{text}</Text>
+    </View>
+  );
+}
+
+function Mini({ label, value, light, valueColor }: { label: string; value: string; light?: boolean; valueColor?: string }) {
+  return (
+    <View style={{ flex: 1 }}>
+      <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: light ? '#C9C3DC' : '#C9C3DC' }}>{label}</Text>
+      <Text style={{ marginTop: 2, fontFamily: Fonts.bold, fontSize: 18, color: valueColor || Colors.white }}>{value}</Text>
+    </View>
+  );
+}
+
+function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {
+  return (
+    <View style={{ flex: 1, backgroundColor: Colors.white, borderRadius: 18, padding: 14 }}>
+      <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }}>{label}</Text>
+      <Text style={{ marginTop: 6, fontFamily: Fonts.extrabold, fontSize: 26, color: Colors.navy }}>{value}</Text>
+      <Text style={{ marginTop: 2, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>{hint}</Text>
+    </View>
+  );
+}
+
+function Flow({ label, value, color, width }: { label: string; value: string; color: string; width: `${number}%` }) {
+  return (
+    <View>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />
+          <Text style={{ fontFamily: Fonts.medium, fontSize: 14, color: Colors.navy }}>{label}</Text>
+        </View>
+        <Text style={{ fontFamily: Fonts.bold, fontSize: 14, color: Colors.navy }}>{value}</Text>
+      </View>
+      <View style={{ marginTop: 8, height: 6, borderRadius: 99, backgroundColor: '#EEEAF6' }}>
+        <View style={{ width, height: 6, borderRadius: 99, backgroundColor: color }} />
+      </View>
+    </View>
+  );
+}
+
+function Person({ initials, name, status, late }: { initials: string; name: string; status: string; late: boolean }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, borderTopWidth: late ? 1 : 0, borderTopColor: Colors.border }}>
+      <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: Colors.purpleSoft, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ fontFamily: Fonts.bold, fontSize: 11, color: Colors.purple }}>{initials}</Text>
+      </View>
+      <Text style={{ flex: 1, fontFamily: Fonts.semibold, fontSize: 15, color: Colors.navy }}>{name}</Text>
+      <View style={{ backgroundColor: late ? Colors.orangeSoft : Colors.greenSoft, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 }}>
+        <Text style={{ fontFamily: Fonts.semibold, fontSize: 12, color: late ? Colors.orangeDeep : Colors.greenDeep }}>{status}</Text>
+      </View>
+    </View>
+  );
+}
+
+function Attention({ title, meta, value }: { title: string; meta: string; value: string }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderTopWidth: 1, borderTopColor: Colors.border }}>
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontFamily: Fonts.semibold, fontSize: 15, color: Colors.navy }}>{title}</Text>
+        <Text style={{ marginTop: 2, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>{meta}</Text>
+      </View>
+      <Text style={{ fontFamily: Fonts.bold, fontSize: 14, color: Colors.navy }}>{value} ›</Text>
     </View>
   );
 }

@@ -188,10 +188,10 @@ export default function RootLayout() {
                   <Stack.Screen name="client/[id]" options={{ headerShown: false }} />
                   <Stack.Screen name="record" options={{ headerShown: false }} />
                   <Stack.Screen name="carrier" options={{ headerShown: false }} />
-                  <Stack.Screen name="job/[id]" options={{ title: 'Job', headerShown: true }} />
-                  <Stack.Screen name="person/[id]" options={{ title: 'Person', headerShown: true }} />
-                  <Stack.Screen name="expense/[id]" options={{ title: 'Money line', headerShown: true }} />
-                  <Stack.Screen name="performance" options={{ title: 'Performance', headerShown: true }} />
+                  <Stack.Screen name="job/[id]" options={{ headerShown: false }} />
+                  <Stack.Screen name="person/[id]" options={{ headerShown: false }} />
+                  <Stack.Screen name="expense/[id]" options={{ headerShown: false }} />
+                  <Stack.Screen name="performance" options={{ headerShown: false }} />
                 </Stack>
               </BiometricGate>
             </AuthGate>
