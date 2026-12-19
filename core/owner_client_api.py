@@ -94,7 +94,7 @@ class OwnerClientDetailView(APIView):
 
         policies = list(
             InsurancePolicy.objects.filter(client=client, organization_id__in=org_ids)
-            .select_related("company")
+            .select_related("insurance_company")
             .order_by("-id")[:40]
         )
         records = list(
@@ -111,7 +111,7 @@ class OwnerClientDetailView(APIView):
                         "policy_number": policy.policy_number,
                         "stage": policy.stage,
                         "status": policy.status,
-                        "company": policy.company.name if policy.company_id else "",
+                        "company": policy.insurance_company.name if policy.insurance_company_id else "",
                         "premium": str(policy.premium or "0"),
                         "commission": str(policy.commission or "0"),
                         "broker_fee": str(policy.broker_fee or "0"),
