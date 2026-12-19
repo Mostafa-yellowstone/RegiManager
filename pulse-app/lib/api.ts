@@ -293,6 +293,17 @@ export async function fetchOwnerInsuranceTargets() {
   return apiFetch('/api/owner/insurance/targets/');
 }
 
+export async function fetchOwnerClients(query: string, page = 1) {
+  const params = new URLSearchParams();
+  params.set('q', query);
+  params.set('page', String(page));
+  return apiFetch(`/api/owner/clients/?${params.toString()}`);
+}
+
+export async function fetchOwnerClient(clientId: number) {
+  return apiFetch(`/api/owner/clients/${clientId}/`);
+}
+
 export async function fetchOwnerInsuranceSummary(params?: Record<string, string>) {
   const q = new URLSearchParams(params || {}).toString();
   return apiFetch(`/api/owner/insurance/summary/${q ? `?${q}` : ''}`);

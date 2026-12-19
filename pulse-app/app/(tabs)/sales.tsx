@@ -98,10 +98,16 @@ export default function WorkScreen() {
     .filter(Boolean)
     .join(' · ');
 
+  const waiting = rows.filter((job) => jobStatusLabel(job.status) === 'Waiting').length;
+  const done = rows.filter((job) => jobStatusLabel(job.status) === 'Done').length;
+  const review = rows.filter((job) => jobStatusLabel(job.status) === 'Needs you').length;
+  const refunded = rows.filter((job) => jobStatusLabel(job.status) === 'Refunded').length;
+  const total = Math.max(waiting + done + review + refunded, 1);
+
   return (
-    <View style={{ flex: 1, backgroundColor: Colors.cream }}>
+    <View style={{ flex: 1, backgroundColor: Colors.canvas }}>
       <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 120, gap: 12 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 120, gap: 12 }}
         keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
@@ -114,7 +120,45 @@ export default function WorkScreen() {
           />
         }
       >
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' }}>
+          <View style={{ flex: 1, paddingRight: 12 }}>
+            <Text style={{ fontFamily: Fonts.extrabold, fontSize: 32, color: Colors.navy, letterSpacing: -0.6 }}>Work</Text>
+            <Text style={{ marginTop: 2, fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }}>
+              Monitor the desk and every service
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => router.push('/alerts' as any)}
+            style={{ backgroundColor: Colors.purpleSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}
+          >
+            <Text style={{ fontFamily: Fonts.semibold, fontSize: 12, color: Colors.purple }}>Alerts</Text>
+          </Pressable>
+        </View>
         <ConnectedDateRangeSelector />
+        <View style={{ backgroundColor: Colors.white, borderRadius: 22, padding: 16 }}>
+          <View style={{ flexDirection: 'row' }}>
+            <Count label="Waiting" value={waiting} color={Colors.orangeDeep} />
+            <Count label="Done" value={done} color={Colors.navy} />
+            <Count label="Needs review" value={review} color={Colors.danger} />
+          </View>
+          <View style={{ marginTop: 12, height: 6, borderRadius: 3, backgroundColor: Colors.purpleSoft, overflow: 'hidden' }}>
+            <View style={{ width: `${(done / total) * 100}%`, height: '100%', backgroundColor: Colors.purple }} />
+          </View>
+          <View style={{ marginTop: 8, flexDirection: 'row', justifyContent: 'space-between' }}>
+            <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>{done} completed</Text>
+            <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>{refunded} refunded</Text>
+          </View>
+        </View>
+        {review > 0 ? (
+          <View style={{ backgroundColor: Colors.dangerSoft, borderRadius: 18, padding: 14 }}>
+            <Text style={{ fontFamily: Fonts.bold, fontSize: 14, color: Colors.danger }}>
+              {review} job{review === 1 ? '' : 's'} need review
+            </Text>
+            <Text style={{ marginTop: 4, fontFamily: Fonts.medium, fontSize: 13, color: Colors.navy }}>
+              Open the record in RegiManager to investigate.
+            </Text>
+          </View>
+        ) : null}
         <Pressable
           onPress={() => {
             void hapticSelection();
@@ -182,6 +226,10 @@ export default function WorkScreen() {
           </Animated.View>
         ) : null}
 
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Text style={{ fontFamily: Fonts.extrabold, fontSize: 20, color: Colors.navy }}>Recent work</Text>
+          <Text style={{ fontFamily: Fonts.semibold, fontSize: 13, color: Colors.purple }}>Filters</Text>
+        </View>
         {jobsQuery.isError ? (
           <Text style={{ fontFamily: Fonts.semibold, color: Colors.danger }}>
             {(jobsQuery.error as Error)?.message || 'Could not load work'}
@@ -221,43 +269,37 @@ export default function WorkScreen() {
               }}
               style={{
                 backgroundColor: Colors.white,
-                borderRadius: 16,
-                borderWidth: 1,
-                borderColor: Colors.border,
-                padding: 14,
-                gap: 6,
+                borderRadius: 18,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
               }}
             >
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                <Text style={{ fontFamily: Fonts.bold, fontSize: 12, color: Colors.teal }}>{job.kindLabel}</Text>
-                <Text style={{ fontFamily: Fonts.bold, fontSize: 12, color: Colors.muted }}>
-                  {jobStatusLabel(job.status)}
-                </Text>
-              </View>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontFamily: Fonts.bold, fontSize: 16, color: Colors.navy }} numberOfLines={2}>
+                  <Text style={{ fontFamily: Fonts.bold, fontSize: 16, color: Colors.navy }} numberOfLines={1}>
                     {job.title}
                   </Text>
-                  {job.customer ? (
-                    <Text style={{ marginTop: 2, fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }} numberOfLines={2}>
-                      {job.customer}
-                    </Text>
-                  ) : null}
-                  <Text style={{ marginTop: 4, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-                    {[job.person, job.date].filter(Boolean).join(' · ')}
+                  <Text style={{ marginTop: 2, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }} numberOfLines={1}>
+                    {[job.kindLabel, jobStatusLabel(job.status), job.date].filter(Boolean).join(' · ')}
                   </Text>
                 </View>
-                {job.amount ? (
-                  <Text style={{ fontFamily: Fonts.extrabold, fontSize: 15, color: Colors.navy }}>
-                    {formatMoney(job.amount)}
-                  </Text>
-                ) : null}
+                <Text style={{ fontFamily: Fonts.bold, fontSize: 15, color: Colors.navy }}>
+                  {job.amount ? formatMoney(job.amount, true) : '—'} {'>'}
+                </Text>
               </View>
             </Pressable>
           ))
         )}
       </ScrollView>
+    </View>
+  );
+}
+
+function Count({ label, value, color }: { label: string; value: number; color: string }) {
+  return (
+    <View style={{ flex: 1 }}>
+      <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>{label}</Text>
+      <Text style={{ marginTop: 4, fontFamily: Fonts.extrabold, fontSize: 28, color }}>{value}</Text>
     </View>
   );
 }

@@ -87,7 +87,7 @@ export function RevenueChart({ data, title = 'DMV profit', caption = 'Last 12 mo
         </View>
       </View>
 
-      <View className="flex-row">
+      <View accessibilityLabel={`${title}. ${caption}. Monthly values, not a daily trend.`} className="flex-row">
         <View className="mr-1 justify-between py-1" style={{ width: 42, height: HEIGHT }}>
           {yLabels.map((label) => (
             <Text key={label} className="text-[10px] text-muted">

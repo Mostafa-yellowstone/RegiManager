@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
@@ -38,7 +39,7 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'insurance', label: 'Insurance' },
   { id: 'dmv', label: 'DMV' },
-  { id: 'expense', label: 'Expenses' },
+  { id: 'expense', label: 'Expense' },
 ];
 
 function kindOf(row: AlertRow): Kind {
@@ -84,6 +85,7 @@ function toMoney(value: string | undefined) {
 }
 
 export default function AlertsScreen() {
+  const router = useRouter();
   const { selectedOrg } = useAuth();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<Filter>('all');
@@ -130,7 +132,7 @@ export default function AlertsScreen() {
 
   return (
     <ScrollView
-      style={{ flex: 1, backgroundColor: Colors.cream }}
+      style={{ flex: 1, backgroundColor: Colors.canvas }}
       contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 40 }}
       refreshControl={
         <RefreshControl
@@ -143,18 +145,13 @@ export default function AlertsScreen() {
         />
       }
     >
-      {unreadBy.all > 0 ? (
-        <Pressable
-          onPress={() => {
-            void hapticSelection();
-            markAll.mutate();
-          }}
-          hitSlop={8}
-          style={{ alignSelf: 'flex-end' }}
-        >
-          <Text style={{ fontFamily: Fonts.bold, fontSize: 12, color: Colors.teal }}>Mark all read</Text>
-        </Pressable>
-      ) : null}
+      <Pressable accessibilityLabel="Back" onPress={() => router.back()} style={{ alignSelf: 'flex-start', backgroundColor: Colors.purpleSoft, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' }}>
+        <Text style={{ fontFamily: Fonts.semibold, fontSize: 13, color: Colors.purple }}>{'‹  Back'}</Text>
+      </Pressable>
+      <Text style={{ fontFamily: Fonts.extrabold, fontSize: 32, color: Colors.navy, letterSpacing: -0.6 }}>Alerts</Text>
+      <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }}>
+        {unreadBy.all} unread · {alerts.isFetching ? 'Updating' : 'Updated just now'}
+      </Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
         {FILTERS.map((opt) => {
           const active = filter === opt.id;
@@ -173,30 +170,13 @@ export default function AlertsScreen() {
                 borderRadius: 999,
                 paddingHorizontal: 12,
                 paddingVertical: 8,
-                backgroundColor: active ? Colors.teal : Colors.white,
-                borderWidth: 1,
-                borderColor: active ? Colors.teal : Colors.border,
+                minHeight: 44,
+                backgroundColor: active ? Colors.purpleDeep : Colors.white,
               }}
             >
-              <Text style={{ fontFamily: Fonts.bold, fontSize: 12, color: active ? Colors.white : Colors.navy }}>
+              <Text style={{ fontFamily: Fonts.semibold, fontSize: 14, color: active ? Colors.white : Colors.navy }}>
                 {opt.label}
               </Text>
-              {count > 0 ? (
-                <View
-                  style={{
-                    minWidth: 18,
-                    borderRadius: 9,
-                    paddingHorizontal: 5,
-                    paddingVertical: 1,
-                    alignItems: 'center',
-                    backgroundColor: active ? Colors.white : Colors.danger,
-                  }}
-                >
-                  <Text style={{ fontFamily: Fonts.extrabold, fontSize: 10, color: active ? Colors.teal : '#fff' }}>
-                    {count}
-                  </Text>
-                </View>
-              ) : null}
             </Pressable>
           );
         })}
@@ -223,17 +203,20 @@ export default function AlertsScreen() {
       ) : (
         groups.map((group) => (
           <View key={group.label} style={{ gap: 8 }}>
-            <Text
-              style={{
-                fontFamily: Fonts.bold,
-                fontSize: 11,
-                letterSpacing: 0.6,
-                textTransform: 'uppercase',
-                color: Colors.muted,
-              }}
-            >
-              {group.label}
-            </Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ fontFamily: Fonts.extrabold, fontSize: 20, color: Colors.navy }}>{group.label}</Text>
+              {group.label === groups[0]?.label && unreadBy.all > 0 ? (
+                <Pressable
+                  onPress={() => {
+                    void hapticSelection();
+                    markAll.mutate();
+                  }}
+                  style={{ minHeight: 44, justifyContent: 'center' }}
+                >
+                  <Text style={{ fontFamily: Fonts.semibold, fontSize: 13, color: Colors.purple }}>Mark all read</Text>
+                </Pressable>
+              ) : null}
+            </View>
             {group.rows.map((row) => (
               <AlertCard
                 key={row.id}
@@ -260,85 +243,29 @@ function AlertCard({ row, onPress }: { row: AlertRow; onPress: () => void }) {
   const officeLines = lines.filter((line) => line.group === 'office');
   const plainLines = lines.filter((line) => !line.group);
 
+  const wash = kind === 'expense' ? Colors.orangeSoft : Colors.white;
   return (
     <Pressable
       onPress={onPress}
       style={{
-        backgroundColor: Colors.white,
-        borderRadius: 18,
-        borderWidth: 1,
-        borderColor: row.is_read ? Colors.border : tone.fg,
-        padding: 14,
-        gap: 10,
+        backgroundColor: wash,
+        borderRadius: 22,
+        padding: 16,
+        gap: 8,
       }}
     >
-      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
-        <View
-          style={{
-            width: 40,
-            height: 40,
-            borderRadius: 12,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: tone.bg,
-          }}
-        >
-          <KindIcon kind={kind} color={tone.fg} />
-        </View>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Text style={{ flex: 1, fontFamily: Fonts.extrabold, fontSize: 15, color: Colors.navy }} numberOfLines={1}>
-              {row.title || 'Alert'}
-            </Text>
-            {!row.is_read ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tone.fg }} /> : null}
-            <Text style={{ fontFamily: Fonts.medium, fontSize: 11, color: Colors.muted }}>
-              {relativeTime(row.created_at)}
-            </Text>
-          </View>
-          <Text style={{ marginTop: 2, fontFamily: Fonts.bold, fontSize: 13, color: Colors.navyMid }} numberOfLines={1}>
-            {data.client || row.client_name || ''}
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <View style={{ backgroundColor: kind === 'expense' ? Colors.white : Colors.purpleSoft, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
+          <Text style={{ fontFamily: Fonts.semibold, fontSize: 11, color: kind === 'expense' ? Colors.orangeDeep : Colors.purple }}>
+            {kind === 'expense' ? 'Expense' : kind === 'insurance' ? 'Insurance' : kind === 'dmv' ? 'DMV' : 'Alert'}
           </Text>
-          {data.subtitle || data.by ? (
-            <Text style={{ marginTop: 1, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }} numberOfLines={1}>
-              {[data.subtitle, data.by ? `by ${data.by}` : ''].filter(Boolean).join(' · ')}
-            </Text>
-          ) : null}
         </View>
+        <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>{relativeTime(row.created_at)}</Text>
       </View>
-
-      {data.headline ? (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'baseline',
-            justifyContent: 'space-between',
-            borderRadius: 12,
-            paddingHorizontal: 12,
-            paddingVertical: 10,
-            backgroundColor: tone.bg,
-          }}
-        >
-          <Text style={{ fontFamily: Fonts.bold, fontSize: 12, color: tone.fg }}>{data.headline.label}</Text>
-          <Text style={{ fontFamily: Fonts.extrabold, fontSize: 20, color: tone.fg }}>
-            {toMoney(data.headline.amount)}
-          </Text>
-        </View>
-      ) : null}
-
-      {plainLines.length ? <LineList lines={plainLines} /> : null}
-      {officeLines.length ? <LineList title="Office" lines={officeLines} /> : null}
-      {dmvLines.length ? <LineList title="Goes to the DMV" lines={dmvLines} /> : null}
-      {data.note ? (
-        <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }} numberOfLines={2}>
-          {data.note}
-        </Text>
-      ) : null}
-
-      {!data.headline && row.message ? (
-        <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted, lineHeight: 18 }}>
-          {row.message}
-        </Text>
-      ) : null}
+      <Text style={{ fontFamily: Fonts.extrabold, fontSize: 16, color: Colors.navy }}>{row.title || 'Alert'}</Text>
+      <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: Colors.navy, lineHeight: 18 }}>
+        {[data.client || row.client_name, data.subtitle, row.message].filter(Boolean).join(' · ')}
+      </Text>
     </Pressable>
   );
 }

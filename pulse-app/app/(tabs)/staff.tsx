@@ -19,11 +19,17 @@ type TeamMode = 'today' | 'leaderboard';
 export default function TeamScreen() {
   const [mode, setMode] = useState<TeamMode>('today');
   return (
-    <View style={{ flex: 1, backgroundColor: Colors.cream }}>
-      <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 12 }}>
+    <View style={{ flex: 1, backgroundColor: Colors.canvas }}>
+      <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
+        <Text style={{ fontFamily: Fonts.extrabold, fontSize: 32, color: Colors.navy, letterSpacing: -0.6 }}>Team</Text>
+        <Text style={{ marginTop: 2, marginBottom: 12, fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }}>
+          Today&apos;s shift and team performance
+        </Text>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16 }}>
         {(
           [
-            { id: 'today', label: 'Today' },
+            { id: 'today', label: 'Attendance' },
             { id: 'leaderboard', label: 'Leaderboard' },
           ] as const
         ).map((opt) => {
@@ -40,12 +46,10 @@ export default function TeamScreen() {
                 alignItems: 'center',
                 borderRadius: 12,
                 paddingVertical: 10,
-                backgroundColor: active ? Colors.teal : Colors.white,
-                borderWidth: 1,
-                borderColor: active ? Colors.teal : Colors.border,
+                backgroundColor: active ? Colors.purpleDeep : Colors.white,
               }}
             >
-              <Text style={{ fontFamily: Fonts.bold, fontSize: 14, color: active ? Colors.cream : Colors.navy }}>
+              <Text style={{ fontFamily: Fonts.bold, fontSize: 14, color: active ? Colors.white : Colors.navy }}>
                 {opt.label}
               </Text>
             </Pressable>

@@ -85,6 +85,25 @@ class OwnerAPITests(APITestCase):
         self.assertIn("combined_profit", response.data["profit"])
         self.assertEqual(response.data["profit"]["dmv_core"]["today"]["total_records"], 1)
 
+    def test_owner_client_search_stays_inside_owned_offices(self):
+        other = Organization.objects.create(name="Other PSB", city="Buffalo", state="NY")
+        Client.objects.create(organization=other, first_name="Hidden", last_name="Client", email="hidden@example.com")
+        self._auth(self.owner_token)
+        found = self.client.get(reverse("api-owner-clients"), {"q": "Jane"})
+        self.assertEqual(found.status_code, status.HTTP_200_OK)
+        self.assertEqual(found.data["count"], 1)
+        self.assertEqual(found.data["results"][0]["name"], "Jane Doe")
+        hidden = self.client.get(reverse("api-owner-clients"), {"q": "Hidden"})
+        self.assertEqual(hidden.data["count"], 0)
+        detail = self.client.get(reverse("api-owner-client-detail", args=[self.client_obj.id]))
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertNotIn("ssn", detail.data["client"])
+        blocked = self.client.post(reverse("api-owner-clients"), {"q": "Jane"}, format="json")
+        self.assertEqual(blocked.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self._auth(self.agent_token)
+        denied = self.client.get(reverse("api-owner-clients"), {"q": "Jane"})
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
     def test_agent_without_finance_permission_denied(self):
         self._auth(self.agent_token)
         response = self.client.get(reverse("api-owner-overview"))
@@ -248,6 +267,10 @@ class OwnerAPITests(APITestCase):
             Decimal(summary["insurance"]["today"]["total_profit"]),
             Decimal("150.00"),
         )
+        desk = summary["desk"]["today"]
+        self.assertEqual(Decimal(desk["desk_profit"]), dmv_today + Decimal("150.00"))
+        self.assertEqual(Decimal(desk["dmv_profit"]), dmv_today)
+        self.assertEqual(Decimal(desk["insurance_profit"]), Decimal("150.00"))
         self.assertEqual(summary["insurance"]["today"]["bound_count"], 2)
         self.assertNotEqual(
             Decimal(summary["combined_profit"]["today"]),
@@ -279,6 +302,41 @@ class OwnerAPITests(APITestCase):
         )
         self.assertEqual(Decimal(summary["insurance"]["today"]["total_profit"]), Decimal("0.00"))
         self.assertEqual(summary["insurance"]["today"]["bound_count"], 0)
+
+    def test_insurance_money_matches_the_website_period(self):
+        from core.insurance_space_metrics import period_stats
+
+        InsurancePolicy.objects.create(
+            organization=self.org,
+            client=self.client_obj,
+            policy_number="POL-UNDATED",
+            insurance_company=self.company,
+            premium=Decimal("400.00"),
+            commission_rate=Decimal("10.00"),
+            broker_fee=Decimal("25.00"),
+            start_date=timezone.localdate(),
+            end_date=timezone.localdate().replace(month=12, day=31),
+            stage="bound",
+            status="active",
+            bound_date=None,
+            added_by=self.agent,
+        )
+        today = timezone.localdate()
+        summary = build_system_profit_summary(
+            self.org,
+            self.owner_mem,
+            ServiceRecord.objects.filter(organization=self.org),
+            today,
+        )
+        website = period_stats(
+            InsurancePolicy.objects.filter(organization=self.org),
+            today,
+            today,
+        )
+        insurance = summary["insurance"]["today"]
+        self.assertEqual(Decimal(insurance["commission"]), Decimal(str(website["earned_commission"])))
+        self.assertEqual(Decimal(insurance["broker_fee"]), Decimal(str(website["broker_fee"])))
+        self.assertEqual(insurance["bound_count"], website["bound"])
 
     def test_overview_custom_range_returns_ledger_totals(self):
         in_range = date(2026, 7, 10)

@@ -456,6 +456,7 @@ from core.insurance_targets_views import (
     save_insurance_market_assumption,
     save_insurance_monthly_target,
 )
+from core.owner_client_api import OwnerClientDetailView, OwnerClientSearchView
 from core.owner_api import (
     OwnerDocumentRecordsView,
     OwnerFinanceCashflowView,
@@ -566,6 +567,8 @@ urlpatterns = [
     path('api/portal/notifications/wait/', portal_notifications_wait, name='portal-notifications-wait'),
     path('api/portal/quote-pipeline/', portal_quote_pipeline_snapshot, name='portal-quote-pipeline-snapshot'),
     path('api/portal/quote-distribution/', portal_quote_distribution_channel, name='portal-quote-distribution-channel'),
+    path('api/owner/clients/', OwnerClientSearchView.as_view(), name='api-owner-clients'),
+    path('api/owner/clients/<int:client_id>/', OwnerClientDetailView.as_view(), name='api-owner-client-detail'),
     path('api/owner/agents/', OwnerAgentsListView.as_view(), name='api-owner-agents'),
     path('api/owner/agents/<int:membership_id>/workboard/', OwnerAgentWorkboardView.as_view(), name='api-owner-agent-workboard'),
     path('api/owner/agents/<int:membership_id>/tasks/', OwnerAgentCreateTaskView.as_view(), name='api-owner-agent-create-task'),

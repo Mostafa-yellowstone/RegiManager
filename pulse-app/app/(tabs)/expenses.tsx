@@ -4,12 +4,12 @@ import { useCallback, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
 import { ConnectedDateRangeSelector } from '@/components/pulse/ConnectedDateRangeSelector';
-import { RevenueChart } from '@/components/pulse/RevenueChart';
 import { SkeletonBlock } from '@/components/pulse/SkeletonBlock';
 import { getExpenseWatch } from '@/data/repositories/leaderboardRepository';
 import { getPulseDashboard } from '@/data/repositories/metricsRepository';
 import { useAuth } from '@/lib/auth';
-import { formatMoney, formatPct } from '@/lib/format';
+import { crmFinanceUrl, openCrmUrl } from '@/lib/crmLinks';
+import { formatMoney } from '@/lib/format';
 import { hapticLight, hapticSelection } from '@/lib/haptics';
 import { usePulseScale } from '@/lib/responsive';
 import { Colors, Fonts } from '@/lib/theme';
@@ -30,8 +30,7 @@ export default function MoneyScreen() {
   const customStart = useDateRangeStore((s) => s.customStart);
   const customEnd = useDateRangeStore((s) => s.customEnd);
   const { pad } = usePulseScale();
-  const [split, setSplit] = useState(false);
-  const [segment, setSegment] = useState<SegmentFilter>('all');
+  const [segment] = useState<SegmentFilter>('all');
 
   const dash = useQuery({
     queryKey: ['pulse-money', selectedOrg?.id, preset, customStart, customEnd],
@@ -48,20 +47,13 @@ export default function MoneyScreen() {
 
   const overview = dash.data?.overview;
   const segments = dash.data?.expense_segments;
-  const insurancePay = (overview?.insurance_commission || 0) + (overview?.insurance_broker_fee || 0);
   const allCosts = dash.data?.costs ?? [];
   const rows = useMemo(
     () => (segment === 'all' ? allCosts : allCosts.filter((row) => row.segment === segment)),
     [allCosts, segment],
   );
-  const segmentTotal =
-    segment === 'all'
-      ? (segments?.dmv.total || 0) + (segments?.insurance.total || 0)
-      : segments?.[segment].total || 0;
-  const topCategories = useMemo(() => topCategoriesOf(rows), [rows]);
-
   return (
-    <View style={{ flex: 1, backgroundColor: Colors.cream }}>
+    <View style={{ flex: 1, backgroundColor: Colors.canvas }}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 12, paddingBottom: 120, gap: 12 }}
@@ -76,30 +68,11 @@ export default function MoneyScreen() {
           />
         }
       >
+        <Text style={{ fontFamily: Fonts.extrabold, fontSize: 32, color: Colors.navy, letterSpacing: -0.6 }}>Finance</Text>
+        <Text style={{ marginTop: -6, fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }}>
+          Cash movement and spending
+        </Text>
         <ConnectedDateRangeSelector />
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <SegmentChip
-            label="All"
-            amount={(segments?.dmv.total || 0) + (segments?.insurance.total || 0)}
-            active={segment === 'all'}
-            onPress={() => setSegment('all')}
-          />
-          <SegmentChip
-            label="DMV"
-            amount={segments?.dmv.total || 0}
-            tone={SEGMENT_TONE.dmv.fg}
-            active={segment === 'dmv'}
-            onPress={() => setSegment('dmv')}
-          />
-          <SegmentChip
-            label="Insurance"
-            amount={segments?.insurance.total || 0}
-            tone={SEGMENT_TONE.insurance.fg}
-            active={segment === 'insurance'}
-            onPress={() => setSegment('insurance')}
-          />
-        </View>
-
         {dash.isError ? (
           <Text style={{ fontFamily: Fonts.semibold, color: Colors.danger }}>
             {(dash.error as Error)?.message || 'Could not load money'}
@@ -112,44 +85,48 @@ export default function MoneyScreen() {
           </>
         ) : (
           <>
-            <View style={card}>
-              <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-                {segment === 'all' ? 'All expenses' : `${SEGMENT_TONE[segment].label} expenses`}
+            <View style={{ backgroundColor: Colors.hero, borderRadius: 24, padding: 18 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: '#D9D4EA' }}>Net bank cash flow</Text>
+                {typeof overview.left_delta_pct === 'number' ? (
+                  <View style={{ backgroundColor: Colors.greenSoft, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 }}>
+                    <Text style={{ fontFamily: Fonts.bold, fontSize: 12, color: Colors.greenDeep }}>
+                      {overview.left_delta_pct >= 0 ? '↑' : '↓'} {Math.abs(overview.left_delta_pct).toFixed(1)}%
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={{ marginTop: 8, fontFamily: Fonts.extrabold, fontSize: 34, color: Colors.white, letterSpacing: -0.8 }}>
+                {overview.cashflow_available ? formatMoney(overview.bank_net) : 'Unavailable'}
               </Text>
-              <Text style={{ marginTop: 4, fontFamily: Fonts.extrabold, fontSize: 26, color: Colors.navy }}>
-                {formatMoney(segmentTotal)}
+              <Text style={{ marginTop: 6, fontFamily: Fonts.medium, fontSize: 12, color: '#C9C3DC' }}>
+                {overview.cashflow_available
+                  ? 'Bank income minus bank expenses'
+                  : overview.cashflow_warning || 'Bank cash flow is not available for this account.'}
               </Text>
-              <Text style={{ marginTop: 2, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-                {segment === 'all'
-                  ? `DMV ${formatMoney(segments?.dmv.total || 0)} · Insurance ${formatMoney(segments?.insurance.total || 0)}`
-                  : `${segments?.[segment].count || 0} entries in this range`}
-              </Text>
-              {topCategories.length ? (
-                <View style={{ marginTop: 12, gap: 8 }}>
-                  {topCategories.map((cat) => (
-                    <View key={cat.name} style={{ gap: 4 }}>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                        <Text style={{ fontFamily: Fonts.semibold, fontSize: 12, color: Colors.navyMid }} numberOfLines={1}>
-                          {cat.name}
-                        </Text>
-                        <Text style={{ fontFamily: Fonts.bold, fontSize: 12, color: Colors.navy }}>
-                          {formatMoney(cat.amount)}
-                        </Text>
-                      </View>
-                      <View style={{ height: 5, borderRadius: 3, backgroundColor: Colors.navySoft }}>
-                        <View
-                          style={{
-                            height: 5,
-                            borderRadius: 3,
-                            width: `${Math.max(4, cat.share * 100)}%`,
-                            backgroundColor: segment === 'all' ? Colors.orange : SEGMENT_TONE[segment].fg,
-                          }}
-                        />
-                      </View>
-                    </View>
-                  ))}
+              {overview.cashflow_available ? (
+                <View style={{ marginTop: 14, flexDirection: 'row' }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: '#C9C3DC' }}>Bank income</Text>
+                    <Text style={{ marginTop: 2, fontFamily: Fonts.bold, fontSize: 18, color: Colors.white }}>
+                      {formatMoney(overview.bank_income)}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: '#C9C3DC' }}>Bank expenses</Text>
+                    <Text style={{ marginTop: 2, fontFamily: Fonts.bold, fontSize: 18, color: Colors.white }}>
+                      {formatMoney(overview.bank_expenses)}
+                    </Text>
+                  </View>
                 </View>
               ) : null}
+            </View>
+
+            <View style={card}>
+              <Text style={{ fontFamily: Fonts.bold, fontSize: 16, color: Colors.navy }}>Expenses by business</Text>
+              <BusinessLine label="DMV office" amount={segments?.dmv.total || 0} color={Colors.purple} />
+              <BusinessLine label="Insurance" amount={segments?.insurance.total || 0} color={Colors.purpleSoft} />
+              <SplitBar dmv={segments?.dmv.total || 0} insurance={segments?.insurance.total || 0} />
             </View>
 
             <ExpenseWatchCard
@@ -160,70 +137,20 @@ export default function MoneyScreen() {
               }}
             />
 
-            {segment !== 'dmv' ? (
-              <>
-                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                  <MoneyCard label="Bank in" value={formatMoney(overview.bank_income)} />
-                  <MoneyCard label="Bank out" value={formatMoney(overview.bank_expenses)} />
-                  <MoneyCard label="What's left" value={formatMoney(overview.net_cash_flow)} />
-                </View>
-                {typeof overview.left_delta_pct === 'number' ? (
-                  <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }}>
-                    What's left {formatPct(overview.left_delta_pct, 0)} versus the previous period
-                  </Text>
-                ) : null}
-              </>
-            ) : null}
-
-            <View style={card}>
-              {segment !== 'insurance' ? (
-                <Line label="DMV profit" value={formatMoney(overview.dmv_net_profit)} />
-              ) : null}
-              {segment === 'dmv' ? (
-                <View style={{ marginTop: 8 }}>
-                  <Line
-                    label="After DMV expenses"
-                    value={formatMoney(overview.dmv_net_profit - (segments?.dmv.total || 0))}
-                    muted
-                  />
-                </View>
-              ) : null}
-              {segment !== 'dmv' ? (
-                <>
-                  <Pressable
-                    onPress={() => {
-                      void hapticSelection();
-                      setSplit((open) => !open);
-                    }}
-                    style={{ marginTop: segment === 'all' ? 12 : 0 }}
-                  >
-                    <Line
-                      label="Insurance profit"
-                      value={formatMoney(insurancePay)}
-                      hint={split ? 'Hide split' : 'Show split'}
-                    />
-                  </Pressable>
-                  {split ? (
-                    <View style={{ marginTop: 8, gap: 6 }}>
-                      <Line label="Commission" value={formatMoney(overview.insurance_commission)} muted />
-                      <Line label="Broker fee" value={formatMoney(overview.insurance_broker_fee)} muted />
-                    </View>
-                  ) : null}
-                </>
-              ) : null}
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ fontFamily: Fonts.extrabold, fontSize: 20, color: Colors.navy }}>Recent expenses</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open finance in RegiManager"
+                onPress={() => {
+                  void hapticSelection();
+                  void openCrmUrl(crmFinanceUrl());
+                }}
+                style={{ minHeight: 44, justifyContent: 'center' }}
+              >
+                <Text style={{ fontFamily: Fonts.semibold, fontSize: 13, color: Colors.purple }}>See all</Text>
+              </Pressable>
             </View>
-
-            {segment !== 'dmv' && !overview.cashflow_available && overview.cashflow_warning ? (
-              <Text style={{ fontFamily: Fonts.semibold, fontSize: 13, color: Colors.orangeDeep }}>
-                {overview.cashflow_warning}
-              </Text>
-            ) : null}
-
-            {segment === 'all' ? <RevenueChart data={overview.series} /> : null}
-
-            <Text style={{ fontFamily: Fonts.bold, fontSize: 16, color: Colors.navy }}>
-              {segment === 'all' ? 'Money out' : `${SEGMENT_TONE[segment].label} expenses`}
-            </Text>
             {rows.length === 0 ? (
               <Text style={{ fontFamily: Fonts.medium, color: Colors.muted }}>No expenses in this range.</Text>
             ) : (
@@ -248,6 +175,28 @@ export default function MoneyScreen() {
           </>
         )}
       </ScrollView>
+    </View>
+  );
+}
+
+function BusinessLine({ label, amount, color }: { label: string; amount: number; color: string }) {
+  return (
+    <View style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />
+        <Text style={{ fontFamily: Fonts.medium, fontSize: 14, color: Colors.navy }}>{label}</Text>
+      </View>
+      <Text style={{ fontFamily: Fonts.bold, fontSize: 14, color: Colors.navy }}>{formatMoney(amount)}</Text>
+    </View>
+  );
+}
+
+function SplitBar({ dmv, insurance }: { dmv: number; insurance: number }) {
+  const total = Math.abs(dmv) + Math.abs(insurance);
+  const share = total > 0 ? Math.abs(dmv) / total : 0.5;
+  return (
+    <View style={{ marginTop: 12, height: 8, borderRadius: 4, backgroundColor: Colors.purpleSoft, flexDirection: 'row', overflow: 'hidden' }}>
+      <View style={{ width: `${share * 100}%`, backgroundColor: Colors.purple }} />
     </View>
   );
 }

@@ -83,7 +83,7 @@ def build_dmv_finance_report(
     yearly_qs = records.filter(yearly_record_q(year_start, today))
 
     def _aggregate(qs):
-        qs = qs.exclude(status="refund")
+        # Same sum as Finance Hub: every record in the range, including refunds.
         data = qs.aggregate(
             total_records=Count("id"),
             total_revenue=Sum("service_fee"),
@@ -159,16 +159,10 @@ def build_insurance_profit_report(
     policies = InsurancePolicy.objects.filter(organization_id=organization_id)
 
     def _bound_profit(start, end):
-        # Written money matches website period_stats: a policy counts on its bound_date.
-        # Start date and inactive date do not pull an older policy into a closed day.
-        bound_qs = policies.filter(
-            stage__in=InsurancePolicy.BOUND_STAGES,
-            bound_date__gte=start,
-            bound_date__lte=end,
-        )
-        quote_qs = filter_policies_by_quote_period(policies, start, end).filter(
-            stage__in=InsurancePolicy.QUOTE_STAGES
-        )
+        # Same window and money as website Insurance Space period_stats.
+        period_qs = filter_policies_by_quote_period(policies, start, end)
+        bound_qs = period_qs.filter(stage__in=InsurancePolicy.BOUND_STAGES)
+        quote_qs = period_qs.filter(stage__in=InsurancePolicy.QUOTE_STAGES)
         # Inactive policies stay in the bound count and drop out of the money.
         active_qs = bound_qs.filter(status="active")
         agg = active_qs.aggregate(
@@ -468,6 +462,7 @@ def build_system_profit_summary(
         "insurance": insurance,
         "spaces": spaces,
         "combined_profit": combined,
+        "desk": _desk_profit(dmv, insurance, custom=bool(custom_range)),
     }
     if custom_range:
         start, end = custom_range
@@ -478,6 +473,30 @@ def build_system_profit_summary(
         }
     return payload
 
+
+
+def _desk_bucket(dmv_bucket: dict, insurance_bucket: dict) -> dict:
+    """The owner desk figure: Finance Hub DMV processing plus Insurance Space commission and broker fee."""
+    dmv_profit = Decimal(dmv_bucket.get("gross_profit") or "0")
+    insurance_profit = Decimal(insurance_bucket.get("total_profit") or "0")
+    return {
+        "dmv_profit": _money(dmv_profit),
+        "insurance_profit": _money(insurance_profit),
+        "desk_profit": _money(dmv_profit + insurance_profit),
+        "dmv_records": int(dmv_bucket.get("total_records") or 0),
+        "insurance_bound": int(insurance_bucket.get("bound_count") or 0),
+    }
+
+
+def _desk_profit(dmv: dict, insurance: dict, *, custom: bool) -> dict:
+    desk = {
+        "today": _desk_bucket(dmv["today"], insurance["today"]),
+        "month": _desk_bucket(dmv["month"], insurance["month"]),
+        "year": _desk_bucket(dmv["year"], insurance["year"]),
+    }
+    if custom:
+        desk["custom"] = _desk_bucket(dmv["custom"], insurance["custom"])
+    return desk
 
 
 def build_month_comparison(records, compare_a: str, compare_b: str, *, mode: str = "month") -> dict | None:

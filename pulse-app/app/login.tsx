@@ -13,7 +13,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Redirect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PulseLogo } from '@/components/PulseLogo';
 import { ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { hapticMedium, hapticSuccess } from '@/lib/haptics';
@@ -66,13 +65,11 @@ export default function LoginScreen() {
           }}
           keyboardShouldPersistTaps="handled"
         >
-          <View style={{ alignItems: 'center', marginBottom: 28 }}>
-            <PulseLogo size="large" showText showTagline animated />
-          </View>
-
-          <Text style={{ color: Colors.muted, fontFamily: Fonts.medium, fontSize: 15, lineHeight: 22, textAlign: 'center' }}>
-            Owner access only. Sign in with your RegiManager organization owner account (same username and
-            password as the web CRM).
+          <Text style={{ fontFamily: Fonts.extrabold, fontSize: 32, color: Colors.navy, letterSpacing: -0.6 }}>
+            Welcome to Pulse
+          </Text>
+          <Text style={{ marginTop: 8, color: Colors.muted, fontFamily: Fonts.medium, fontSize: 15, lineHeight: 22 }}>
+            Sign in with your organization owner account. Pulse is read-only.
           </Text>
 
           <View style={{ marginTop: 28, gap: 12 }}>
@@ -122,7 +119,7 @@ export default function LoginScreen() {
             <Pressable
               onPress={onSubmit}
               disabled={loading || !username || !password}
-              className="mt-1 items-center rounded-xl bg-teal py-3.5"
+              className="mt-1 items-center rounded-2xl bg-teal py-4"
               android_ripple={{ color: 'rgba(0,0,0,0.12)' }}
               style={{ opacity: loading || !username || !password ? 0.6 : 1 }}
             >

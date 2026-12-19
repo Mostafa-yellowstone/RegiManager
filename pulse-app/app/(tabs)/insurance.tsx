@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 import { useMemo } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
@@ -22,6 +23,7 @@ function levelTone(level: 'critical' | 'warning' | 'info') {
 }
 
 export default function InsuranceScreen() {
+  const router = useRouter();
   const { selectedOrg } = useAuth();
   const preset = useDateRangeStore((s) => s.preset);
   const customStart = useDateRangeStore((s) => s.customStart);
@@ -37,7 +39,7 @@ export default function InsuranceScreen() {
   const totals = data?.totals;
 
   return (
-    <View style={{ flex: 1, backgroundColor: Colors.cream }}>
+    <View style={{ flex: 1, backgroundColor: Colors.canvas }}>
       <ScrollView
         contentContainerStyle={{ padding: 16, paddingBottom: 120, gap: 16 }}
         refreshControl={
@@ -52,11 +54,11 @@ export default function InsuranceScreen() {
         }
       >
         <View style={{ gap: 8 }}>
-          <Text style={{ fontFamily: Fonts.extrabold, fontSize: 28, color: Colors.navy, letterSpacing: -0.4 }}>
+          <Text style={{ fontFamily: Fonts.extrabold, fontSize: 32, color: Colors.navy, letterSpacing: -0.6 }}>
             Insurance
           </Text>
           <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted, lineHeight: 18 }}>
-            Commissions, broker fees and premium for the selected range, by carrier.
+            Production and carrier commissions
           </Text>
           <ConnectedDateRangeSelector />
         </View>
@@ -106,6 +108,29 @@ export default function InsuranceScreen() {
           </View>
         ) : (
           <>
+            <View style={{ backgroundColor: Colors.hero, borderRadius: 24, padding: 18 }}>
+              <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: '#D9D4EA' }}>Insurance profit</Text>
+              <Text style={{ marginTop: 8, fontFamily: Fonts.extrabold, fontSize: 34, color: Colors.white, letterSpacing: -0.8 }}>
+                {formatMoney((totals?.period_commission || 0) + (totals?.period_broker_fee || 0))}
+              </Text>
+              <Text style={{ marginTop: 6, fontFamily: Fonts.medium, fontSize: 12, color: '#C9C3DC' }}>
+                Commission + broker fees · selected range
+              </Text>
+              <View style={{ marginTop: 14, flexDirection: 'row' }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: '#C9C3DC' }}>Commission</Text>
+                  <Text style={{ marginTop: 2, fontFamily: Fonts.bold, fontSize: 18, color: Colors.white }}>
+                    {formatMoney(totals?.period_commission || 0)}
+                  </Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontFamily: Fonts.medium, fontSize: 12, color: '#C9C3DC' }}>Broker fees</Text>
+                  <Text style={{ marginTop: 2, fontFamily: Fonts.bold, fontSize: 18, color: Colors.white }}>
+                    {formatMoney(totals?.period_broker_fee || 0)}
+                  </Text>
+                </View>
+              </View>
+            </View>
             <View style={{ gap: 10 }}>
               <Text style={{ fontFamily: Fonts.bold, fontSize: 18, color: Colors.navy }}>Commissions</Text>
               <MetricGrid>
@@ -199,8 +224,22 @@ export default function InsuranceScreen() {
               ) : (
                 <View style={{ gap: 8 }}>
                   {data.companies.map((company) => (
-                    <View
+                    <Pressable
                       key={company.id}
+                      accessibilityRole="button"
+                      onPress={() =>
+                        router.push({
+                          pathname: '/carrier',
+                          params: {
+                            name: company.name,
+                            binds: String(company.period_bound_count),
+                            active: String(company.active_count),
+                            premium: String(company.period_premium),
+                            commission: String(company.period_commission),
+                            broker: String(company.period_broker_fee),
+                          },
+                        } as any)
+                      }
                       style={{
                         borderRadius: 16,
                         backgroundColor: Colors.white,
@@ -299,7 +338,7 @@ export default function InsuranceScreen() {
                           </Text>
                         </View>
                       </View>
-                    </View>
+                    </Pressable>
                   ))}
                 </View>
               )}

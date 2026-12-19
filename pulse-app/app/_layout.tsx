@@ -1,13 +1,13 @@
 import '../global.css';
 
 import {
-  Manrope_400Regular,
-  Manrope_500Medium,
-  Manrope_600SemiBold,
-  Manrope_700Bold,
-  Manrope_800ExtraBold,
+  DMSans_400Regular,
+  DMSans_500Medium,
+  DMSans_600SemiBold,
+  DMSans_700Bold,
+  DMSans_800ExtraBold,
   useFonts,
-} from '@expo-google-fonts/manrope';
+} from '@expo-google-fonts/dm-sans';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { Stack, useRouter, useSegments } from 'expo-router';
@@ -122,11 +122,11 @@ function AuthGate({ children }: { children: ReactNode }) {
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
-    Manrope_400Regular,
-    Manrope_500Medium,
-    Manrope_600SemiBold,
-    Manrope_700Bold,
-    Manrope_800ExtraBold,
+    DMSans_400Regular,
+    DMSans_500Medium,
+    DMSans_600SemiBold,
+    DMSans_700Bold,
+    DMSans_800ExtraBold,
   });
   const [fontWaitOver, setFontWaitOver] = useState(false);
 
@@ -182,11 +182,16 @@ export default function RootLayout() {
                   <Stack.Screen name="onboarding" options={{ headerShown: false, animation: 'fade' }} />
                   <Stack.Screen name="login" options={{ headerShown: false }} />
                   <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-                  <Stack.Screen name="settings" options={{ title: 'Settings', headerShown: true }} />
-                  <Stack.Screen name="alerts" options={{ title: 'Alerts', headerShown: true }} />
+                  <Stack.Screen name="settings" options={{ headerShown: false }} />
+                  <Stack.Screen name="alerts" options={{ headerShown: false }} />
+                  <Stack.Screen name="clients" options={{ headerShown: false }} />
+                  <Stack.Screen name="client/[id]" options={{ headerShown: false }} />
+                  <Stack.Screen name="record" options={{ headerShown: false }} />
+                  <Stack.Screen name="carrier" options={{ headerShown: false }} />
                   <Stack.Screen name="job/[id]" options={{ title: 'Job', headerShown: true }} />
                   <Stack.Screen name="person/[id]" options={{ title: 'Person', headerShown: true }} />
                   <Stack.Screen name="expense/[id]" options={{ title: 'Money line', headerShown: true }} />
+                  <Stack.Screen name="performance" options={{ title: 'Performance', headerShown: true }} />
                 </Stack>
               </BiometricGate>
             </AuthGate>

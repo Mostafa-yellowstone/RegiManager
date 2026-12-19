@@ -13,9 +13,8 @@ import type { DateRangePreset } from '@/types/models';
 const OPTIONS: Array<{ id: DateRangePreset; label: string }> = [
   { id: 'today', label: 'Today' },
   { id: 'yesterday', label: 'Yesterday' },
-  { id: 'week', label: 'This Week' },
-  { id: 'month', label: 'This Month' },
-  { id: 'ytd', label: 'YTD' },
+  { id: 'week', label: 'Week' },
+  { id: 'month', label: 'Month' },
 ];
 
 type Props = {
@@ -83,17 +82,16 @@ export function DateRangeSelector({
                 style={{
                   borderRadius: 999,
                   paddingHorizontal: 14,
-                  paddingVertical: 9,
-                  backgroundColor: active ? Colors.teal : Colors.white,
-                  borderWidth: 1,
-                  borderColor: active ? Colors.teal : Colors.border,
+                  minHeight: 44,
+                  justifyContent: 'center',
+                  paddingVertical: 8,
+                  backgroundColor: active ? Colors.purpleDeep : Colors.white,
                 }}
-                android_ripple={{ color: 'rgba(13,148,136,0.12)' }}
               >
                 <Text
                   style={{
-                    fontFamily: Fonts.bold,
-                    fontSize: 12,
+                    fontFamily: Fonts.semibold,
+                    fontSize: 13,
                     color: active ? Colors.white : Colors.navy,
                   }}
                 >
@@ -110,21 +108,20 @@ export function DateRangeSelector({
             style={{
               borderRadius: 999,
               paddingHorizontal: 14,
-              paddingVertical: 9,
-              backgroundColor: customActive ? Colors.teal : Colors.white,
-              borderWidth: 1,
-              borderColor: customActive ? Colors.teal : Colors.border,
+              minHeight: 44,
+              justifyContent: 'center',
+              paddingVertical: 8,
+              backgroundColor: customActive || value === 'ytd' ? Colors.purpleDeep : Colors.purpleSoft,
             }}
-            android_ripple={{ color: 'rgba(13,148,136,0.12)' }}
           >
             <Text
               style={{
-                fontFamily: Fonts.bold,
-                fontSize: 12,
-                color: customActive ? Colors.white : Colors.navy,
+                fontFamily: Fonts.semibold,
+                fontSize: 13,
+                color: customActive || value === 'ytd' ? Colors.white : Colors.purple,
               }}
             >
-              {customActive ? customLabel : 'Custom'}
+              {customActive ? customLabel : value === 'ytd' ? 'Year' : 'More'}
             </Text>
           </Pressable>
         </View>
@@ -145,6 +142,21 @@ export function DateRangeSelector({
               gap: 14,
             }}
           >
+            <Pressable
+              onPress={() => {
+                void hapticSelection();
+                onChange('ytd');
+                setSheetOpen(false);
+              }}
+              style={{
+                alignItems: 'center',
+                borderRadius: 14,
+                paddingVertical: 12,
+                backgroundColor: Colors.purpleSoft,
+              }}
+            >
+              <Text style={{ fontFamily: Fonts.semibold, fontSize: 14, color: Colors.purple }}>This year</Text>
+            </Pressable>
             <Text style={{ fontFamily: Fonts.bold, fontSize: 18, color: Colors.navy }}>
               Custom range
             </Text>
@@ -237,6 +249,21 @@ export function DateRangeSelector({
           </Pressable>
         </Pressable>
       </Modal>
+      <Text
+        accessibilityLabel={`Reporting in New York time. ${periodCaption(value, customLabel)}`}
+        style={{ marginTop: 8, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}
+      >
+        New York time · {periodCaption(value, customLabel)}
+      </Text>
     </>
   );
+}
+
+function periodCaption(value: DateRangePreset, customLabel: string) {
+  if (value === 'today') return 'Today';
+  if (value === 'yesterday') return 'Yesterday';
+  if (value === 'week') return 'This week';
+  if (value === 'month') return 'This month';
+  if (value === 'ytd') return 'Year to date';
+  return customLabel || 'Custom range';
 }

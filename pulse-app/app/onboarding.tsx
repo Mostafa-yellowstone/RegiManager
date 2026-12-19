@@ -46,7 +46,7 @@ const SLIDES: Slide[] = [
   {
     id: 'welcome',
     badge: 'RegiManager Pulse',
-    title: 'Your business,\nlive on your phone',
+    title: 'Your business,\nin detail',
     body: 'Pulse is the owner companion for RegiManager: today, work, money, and the team on one desk.',
     points: ['Owner CRM login only', 'Built for PSB owners', 'Works alongside your agents'],
     accent: Colors.teal,
@@ -55,7 +55,7 @@ const SLIDES: Slide[] = [
   {
     id: 'profit',
     badge: 'Money pulse',
-    title: 'See what you\nactually earned',
+    title: 'Know what you\nactually earned',
     body: 'Desk profit is DMV processing plus insurance commission and broker fee, for the range you pick.',
     points: ['DMV processing profit', 'Insurance commission and broker fee', 'Compared with the previous period'],
     accent: Colors.gold,
@@ -64,7 +64,7 @@ const SLIDES: Slide[] = [
   {
     id: 'staff',
     badge: 'Team rhythm',
-    title: 'Know who showed\nup on time',
+    title: 'Stay in tune\nwith your team',
     body: 'Attendance follows your Egypt team start (4:00 PM Cairo) while the work day stays New York for US ops.',
     points: ['On-time vs late at a glance', 'Staff strip on home', 'NY work day, Egypt start'],
     accent: Colors.orange,
@@ -73,7 +73,7 @@ const SLIDES: Slide[] = [
   {
     id: 'ops',
     badge: 'Operations',
-    title: 'Open the work\nand the money',
+    title: 'Stay informed.\nStay in control.',
     body: 'Filter desk, insurance, Motor Club, and TLC in one list, then open a bank line when you need it.',
     points: ['One work list', 'A person on every job', 'Bank lines you can open'],
     accent: Colors.blue,

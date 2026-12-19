@@ -19,10 +19,10 @@ type Props = {
 };
 
 const LABELS: Record<TabKey, string> = {
-  today: 'Pulse',
-  work: 'Sales',
-  money: 'Expenses',
-  team: 'Staff',
+  today: 'Overview',
+  work: 'Work',
+  money: 'Finance',
+  team: 'Team',
   insurance: 'Insurance',
 };
 
@@ -47,21 +47,18 @@ export function PulseTabBar({ state, descriptors, emitter, navigateToTab }: Prop
   return (
     <View
       style={{
-        paddingBottom: Math.max(insets.bottom, 10),
-        paddingTop: 10,
-        paddingHorizontal: 10,
-        backgroundColor: Colors.white,
-        borderTopWidth: 1,
-        borderTopColor: Colors.border,
+        paddingBottom: Math.max(insets.bottom, 8),
+        paddingTop: 8,
+        paddingHorizontal: 16,
+        backgroundColor: Colors.canvas,
       }}
     >
       <View
         style={{
           flexDirection: 'row',
-          gap: 4,
-          backgroundColor: Colors.navySoft,
-          borderRadius: 18,
-          padding: 5,
+          backgroundColor: Colors.white,
+          borderRadius: 28,
+          padding: 6,
         }}
       >
         {visibleRoutes.map((route) => {
@@ -93,15 +90,11 @@ export function PulseTabBar({ state, descriptors, emitter, navigateToTab }: Prop
                 flex: 1,
                 alignItems: 'center',
                 justifyContent: 'center',
-                borderRadius: 14,
+                borderRadius: 18,
+                minHeight: 48,
                 paddingVertical: 8,
                 paddingHorizontal: 2,
-                backgroundColor: focused ? Colors.white : 'transparent',
-                shadowColor: focused ? '#0F172A' : 'transparent',
-                shadowOpacity: focused ? 0.08 : 0,
-                shadowRadius: 8,
-                shadowOffset: { width: 0, height: 2 },
-                elevation: focused ? 2 : 0,
+                backgroundColor: focused ? Colors.purpleSoft : 'transparent',
               }}
             >
               <View style={{ alignItems: 'center', gap: 3 }}>
@@ -111,7 +104,7 @@ export function PulseTabBar({ state, descriptors, emitter, navigateToTab }: Prop
                   style={{
                     fontFamily: Fonts.bold,
                     fontSize: fs(compact ? 10 : 11),
-                    color: focused ? Colors.navy : Colors.muted,
+                    color: focused ? Colors.purple : Colors.muted,
                   }}
                 >
                   {label}

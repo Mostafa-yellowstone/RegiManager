@@ -1,8 +1,10 @@
 import { useLocalSearchParams } from 'expo-router';
-import { ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import { jobStatusLabel } from '@/data/repositories/workRepository';
+import { crmHomeUrl, openCrmUrl } from '@/lib/crmLinks';
 import { formatMoney } from '@/lib/format';
+import { hapticSelection } from '@/lib/haptics';
 import { Colors, Fonts } from '@/lib/theme';
 
 function param(value: string | string[] | undefined) {
@@ -70,6 +72,20 @@ export default function JobScreen() {
           </View>
         ))}
       </View>
+      <Text style={{ fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }}>
+        Pulse is read-only. Changes to this job are made in RegiManager.
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Open this job in RegiManager"
+        onPress={() => {
+          void hapticSelection();
+          void openCrmUrl(crmHomeUrl());
+        }}
+        style={{ minHeight: 48, borderRadius: 16, backgroundColor: Colors.purple, alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Text style={{ fontFamily: Fonts.bold, fontSize: 15, color: Colors.white }}>Open in RegiManager</Text>
+      </Pressable>
     </ScrollView>
   );
 }

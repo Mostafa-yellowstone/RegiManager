@@ -142,12 +142,14 @@ function buildActivityFromProcesses(processes: any): ServiceBreakdownRow[] {
 }
 
 function insuranceSnapshot(overview: any): { profit: number; bound: number } {
-  const useCustom = hasCustomRange(overview) || true;
+  const useCustom = hasCustomRange(overview);
+  const desk = activePeriod(overview?.profit?.desk, useCustom);
+  if (desk && desk.insurance_profit != null) {
+    return { profit: money(desk.insurance_profit), bound: Number(desk.insurance_bound || 0) };
+  }
   const insActive = activePeriod(overview?.profit?.insurance, useCustom);
-  const commission = money(insActive.commission);
-  const broker = money(insActive.broker_fee);
   return {
-    profit: money(insActive.total_profit) || commission + broker,
+    profit: money(insActive.total_profit),
     bound: Number(insActive.bound_count || 0),
   };
 }
@@ -178,8 +180,7 @@ export function adaptPulseDashboard(input: {
   const useCustom =
     hasCustomRange(input.overview) ||
     hasCustomRange(input.finance) ||
-    hasCustomRange(input.cashflow) ||
-    true;
+    hasCustomRange(input.cashflow);
 
   // Prefer dedicated cashflow endpoint; fall back to finance.summary banking embed
   // (works when /finance/cashflow/ is not deployed yet → 404).
@@ -192,15 +193,17 @@ export function adaptPulseDashboard(input: {
   const profit = input.overview?.profit || {};
   const dmv = profit.dmv_core || input.finance?.dmv || {};
   const insurance = profit.insurance || input.finance?.insurance || {};
+  const desk = activePeriod(profit.desk, useCustom);
   const dmvActive = activePeriod(dmv, useCustom);
   const insActive = activePeriod(insurance, useCustom);
 
-  // CRM DMV profit = processing fee (gross_profit).
-  const dmvProfit = money(dmvActive.gross_profit ?? dmvActive.net_profit_after_referral);
+  // Desk numbers come from the server. They are the Finance Hub processing fee
+  // and the Insurance Space commission plus broker fee for the same range.
+  const dmvProfit = desk?.dmv_profit != null ? money(desk.dmv_profit) : money(dmvActive.gross_profit);
   const insuranceCommission = money(insActive.commission);
   const insuranceBroker = money(insActive.broker_fee);
-  const insuranceProfit = money(insActive.total_profit) || insuranceCommission + insuranceBroker;
-  const insuranceBound = Number(insActive.bound_count || 0);
+  const insuranceProfit = desk?.insurance_profit != null ? money(desk.insurance_profit) : money(insActive.total_profit);
+  const insuranceBound = Number((desk?.insurance_bound ?? insActive.bound_count) || 0);
 
   let recordsCount = Number(dmvActive.total_records || 0);
   let boundCount = insuranceBound;
@@ -245,12 +248,12 @@ export function adaptPulseDashboard(input: {
   // Finance pager banking metrics.
   const bankExpenses = money(cf.expense);
   const bankIncome = money(cf.income);
-  const bankNet = money(cf.net_profit) || bankIncome - bankExpenses;
+  const bankNet = cf.net_profit != null && cf.net_profit !== '' ? money(cf.net_profit) : bankIncome - bankExpenses;
   // Cash flow card = bank income − expenses (same as Finance net profit).
   const netCashFlow = bankIncome - bankExpenses;
 
-  // Net profit card = insurance profit (commission + broker) + DMV profit.
-  let netProfit = insuranceProfit + dmvProfit;
+  // The server already added DMV processing and insurance profit. Do not add them again.
+  let netProfit = desk?.desk_profit != null ? money(desk.desk_profit) : insuranceProfit + dmvProfit;
   if (isDmvVirtual) {
     netProfit = dmvProfit;
   } else if (isInsuranceSpace) {
@@ -362,9 +365,12 @@ function jobCountsFrom(overview: any): PulseDashboardPayload['job_counts'] {
 }
 
 function profitBucketGross(overview: any): number {
+  const useCustom = hasCustomRange(overview);
+  const desk = activePeriod(overview?.profit?.desk, useCustom);
+  if (desk && desk.dmv_profit != null) return money(desk.dmv_profit);
   const dmv = overview?.profit?.dmv_core || {};
-  const active = activePeriod(dmv, true);
-  return money(active.gross_profit ?? active.net_profit_after_referral);
+  const active = activePeriod(dmv, useCustom);
+  return money(active.gross_profit);
 }
 
 function formatSessionTime(iso: string | null | undefined): string {

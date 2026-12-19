@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
@@ -167,325 +167,94 @@ export default function SettingsScreen() {
     router.replace('/login');
   }
 
+  const initials = ownerInitials(user?.full_name || user?.username || '');
+  const officeLine = [selectedOrg?.name, selectedOrg?.city].filter(Boolean).join(' · ');
+
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
-      style={{ flex: 1, backgroundColor: Colors.cream }}
-      contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 40 }}
+      style={{ flex: 1, backgroundColor: Colors.canvas }}
+      contentContainerStyle={{ padding: 16, paddingBottom: 48 }}
     >
-      <View
-        style={{
-          borderRadius: 16,
-          backgroundColor: Colors.white,
-          padding: 16,
-          borderWidth: 1,
-          borderColor: Colors.border,
-        }}
-      >
-        <Text style={{ fontFamily: Fonts.bold, fontSize: 20, color: Colors.navy }}>Account</Text>
-        {user?.full_name ? (
-          <Text
-            style={{
-              marginTop: 8,
-              fontFamily: Fonts.extrabold,
-              fontSize: 22,
-              color: Colors.navy,
-              letterSpacing: -0.3,
-            }}
-          >
-            {user.full_name}
-          </Text>
-        ) : null}
-        {user?.email ? (
-          <Text style={{ marginTop: 4, fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }}>
-            {user.email}
-          </Text>
-        ) : null}
-        <Text style={{ marginTop: 8, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-          Owner account only. Pulse is read-only. Edit in CRM.
-        </Text>
-        <Pressable
-          onPress={() => {
-            void hapticSelection();
-            void openCrmUrl(crmHomeUrl());
-          }}
-          style={{
-            marginTop: 14,
-            alignItems: 'center',
-            borderRadius: 12,
-            paddingHorizontal: 16,
-            paddingVertical: 12,
-            backgroundColor: Colors.tealSoft,
-            borderWidth: 1,
-            borderColor: Colors.border,
-          }}
-        >
-          <Text style={{ fontFamily: Fonts.extrabold, fontSize: 15, color: Colors.tealDeep }}>
-            Open RegiManager CRM
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => void onSignOut()}
-          style={{
-            marginTop: 10,
-            alignItems: 'center',
-            borderRadius: 12,
-            paddingHorizontal: 16,
-            paddingVertical: 12,
-            backgroundColor: Colors.white,
-            borderWidth: 1,
-            borderColor: Colors.border,
-          }}
-          android_ripple={{ color: 'rgba(13,148,136,0.12)' }}
-        >
-          <Text style={{ fontFamily: Fonts.extrabold, fontSize: 15, color: Colors.navy }}>Sign out</Text>
-        </Pressable>
-      </View>
+      <Pressable accessibilityLabel="Back" onPress={() => router.back()} style={{ alignSelf: 'flex-start', backgroundColor: Colors.purpleSoft, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' }}>
+        <Text style={{ fontFamily: Fonts.semibold, fontSize: 13, color: Colors.purple }}>{'‹  Back'}</Text>
+      </Pressable>
+      <Text style={{ marginTop: 16, fontFamily: Fonts.extrabold, fontSize: 32, color: Colors.navy, letterSpacing: -0.6 }}>
+        Profile & settings
+      </Text>
+      <Text style={{ marginTop: 4, fontFamily: Fonts.medium, fontSize: 14, color: Colors.muted }}>
+        Your account, security, and notification preferences
+      </Text>
 
-      <View
-        style={{
-          borderRadius: 16,
-          backgroundColor: Colors.white,
-          padding: 16,
-          borderWidth: 1,
-          borderColor: Colors.border,
-        }}
-      >
-        <Text style={{ fontFamily: Fonts.bold, fontSize: 20, color: Colors.navy }}>Security</Text>
-        <Text style={{ marginTop: 6, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-          Lock Pulse with {bioLabel.toLowerCase()} when you leave the app. Tokens stay in device secure
-          storage.
-        </Text>
-        <View
-          style={{
-            marginTop: 16,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
-          <Text style={{ flex: 1, fontFamily: Fonts.bold, fontSize: 15, color: Colors.navy }}>
-            {bioLabel} lock
-          </Text>
-          {bioLoading ? (
-            <ActivityIndicator color={Colors.teal} />
-          ) : (
-            <Switch
-              value={bioEnabled}
-              onValueChange={(v) => void onToggleBiometrics(v)}
-              disabled={bioBusy || !bioAvailable}
-              trackColor={{ true: Colors.teal, false: Colors.border }}
-            />
-          )}
+      <View style={card}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: Colors.purpleSoft, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ fontFamily: Fonts.bold, color: Colors.purple }}>{initials}</Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontFamily: Fonts.extrabold, fontSize: 18, color: Colors.navy }}>Owner account</Text>
+            <Text style={{ marginTop: 2, fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }}>{officeLine || user?.email || ''}</Text>
+          </View>
         </View>
-        {!bioAvailable ? (
-          <Text style={{ marginTop: 10, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-            Set up Face ID or fingerprint in device settings to enable this lock.
-          </Text>
-        ) : null}
-        {bioMessage ? (
-          <Text style={{ marginTop: 12, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-            {bioMessage}
-          </Text>
-        ) : null}
-      </View>
-
-      <View
-        style={{
-          borderRadius: 16,
-          backgroundColor: Colors.white,
-          padding: 16,
-          borderWidth: 1,
-          borderColor: Colors.border,
-        }}
-      >
-        <Text style={{ fontFamily: Fonts.bold, fontSize: 20, color: Colors.navy }}>Expense alerts</Text>
-        <Text style={{ marginTop: 6, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-          Get a phone alert for one big DMV or insurance expense, or when a category this month passes last
-          month by your percent (once per category each month).
-        </Text>
-        {watchQuery.isLoading ? (
-          <ActivityIndicator style={{ marginTop: 16 }} color={Colors.teal} />
-        ) : (
-          <>
-            <View style={{ marginTop: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <Text style={{ flex: 1, fontFamily: Fonts.bold, fontSize: 15, color: Colors.navy }}>
-                Expense alerts on
-              </Text>
-              <Switch
-                value={watchEnabled}
-                onValueChange={setWatchEnabled}
-                trackColor={{ true: Colors.teal, false: Colors.border }}
-              />
-            </View>
-            <View style={{ marginTop: 14, flexDirection: 'row', gap: 10 }}>
-              <LabeledInput
-                label="One expense over ($)"
-                value={watchLimit}
-                onChangeText={setWatchLimit}
-                editable={watchEnabled}
-              />
-              <LabeledInput
-                label="Category up (%)"
-                value={watchPercent}
-                onChangeText={setWatchPercent}
-                editable={watchEnabled}
-              />
-            </View>
-            <Text style={{ marginTop: 6, fontFamily: Fonts.medium, fontSize: 11, color: Colors.muted }}>
-              Use 0 to turn off just that rule.
-            </Text>
-            <Pressable
-              onPress={() => void onSaveWatch()}
-              disabled={watchSaving}
-              style={{
-                marginTop: 14,
-                alignItems: 'center',
-                borderRadius: 12,
-                paddingVertical: 12,
-                backgroundColor: Colors.tealSoft,
-                borderWidth: 1,
-                borderColor: Colors.border,
-              }}
-            >
-              {watchSaving ? (
-                <ActivityIndicator color={Colors.teal} />
-              ) : (
-                <Text style={{ fontFamily: Fonts.extrabold, fontSize: 15, color: Colors.tealDeep }}>
-                  Save expense alerts
-                </Text>
-              )}
-            </Pressable>
-          </>
-        )}
-        {watchMessage ? (
-          <Text style={{ marginTop: 12, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-            {watchMessage}
-          </Text>
-        ) : null}
-      </View>
-
-      <View
-        style={{
-          borderRadius: 16,
-          backgroundColor: Colors.white,
-          padding: 16,
-          borderWidth: 1,
-          borderColor: Colors.border,
-        }}
-      >
-        <Text style={{ fontFamily: Fonts.bold, fontSize: 20, color: Colors.navy }}>Phone alerts</Text>
-        <Text style={{ marginTop: 6, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-          Instant alerts for bound policies (commission and broker fee) and DMV transactions (office fee and
-          DMV fees), even when Pulse is closed.
-        </Text>
-        <Pressable
-          onPress={() => void onRegisterAlerts()}
-          disabled={pushBusy}
-          style={{
-            marginTop: 14,
-            alignItems: 'center',
-            borderRadius: 12,
-            paddingVertical: 12,
-            backgroundColor: Colors.tealSoft,
-            borderWidth: 1,
-            borderColor: Colors.border,
-          }}
-        >
-          {pushBusy ? (
-            <ActivityIndicator color={Colors.teal} />
-          ) : (
-            <Text style={{ fontFamily: Fonts.extrabold, fontSize: 15, color: Colors.tealDeep }}>
-              Turn on / re-check phone alerts
-            </Text>
-          )}
+        <Pressable onPress={() => { void hapticSelection(); void openCrmUrl(crmHomeUrl()); }} style={{ marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: Colors.border, flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontFamily: Fonts.bold, fontSize: 15, color: Colors.navy }}>Open RegiManager</Text>
+            <Text style={{ marginTop: 2, fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }}>Manage account and permissions</Text>
+          </View>
+          <Text style={{ fontFamily: Fonts.bold, color: Colors.muted }}>{'>'}</Text>
         </Pressable>
-        {pushMessage ? (
-          <Text style={{ marginTop: 12, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-            {pushMessage}
-          </Text>
-        ) : null}
       </View>
 
-      <View
-        style={{
-          borderRadius: 16,
-          backgroundColor: Colors.white,
-          padding: 16,
-          borderWidth: 1,
-          borderColor: Colors.border,
-        }}
-      >
-        <Text style={{ fontFamily: Fonts.bold, fontSize: 20, color: Colors.navy }}>Daily snapshot</Text>
-        <Text style={{ marginTop: 6, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-          6:00 PM reminder opens yesterday&apos;s brief on Pulse (profit, expenses, staff).
-        </Text>
-        <View
-          style={{
-            marginTop: 16,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
-          <Text style={{ flex: 1, fontFamily: Fonts.bold, fontSize: 15, color: Colors.navy }}>
-            Enable 6:00 PM reminder
-          </Text>
-          {loading ? (
-            <ActivityIndicator color={Colors.teal} />
-          ) : (
-            <Switch
-              value={enabled}
-              onValueChange={(v) => void onToggle(v)}
-              disabled={busy}
-              trackColor={{ true: Colors.teal, false: Colors.border }}
-            />
-          )}
-        </View>
-        {message ? (
-          <Text style={{ marginTop: 12, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>
-            {message}
-          </Text>
-        ) : null}
+      <View style={[card, { marginTop: 12 }]}>
+        <SettingRow label="Biometric lock" hint="Require device authentication" control={bioLoading ? <ActivityIndicator color={Colors.purple} /> : <Switch value={bioEnabled} onValueChange={(v) => void onToggleBiometrics(v)} disabled={bioBusy || !bioAvailable} trackColor={{ true: Colors.purple, false: Colors.border }} />} />
+        <SettingRow label="Push notifications" hint="Daily snapshot and activity" control={loading ? <ActivityIndicator color={Colors.purple} /> : <Switch value={enabled} onValueChange={(v) => void onToggle(v)} disabled={busy} trackColor={{ true: Colors.purple, false: Colors.border }} />} />
+        <SettingRow label="Expense watch" hint="Alert when spending crosses limits" control={<Switch value={watchEnabled} onValueChange={setWatchEnabled} trackColor={{ true: Colors.purple, false: Colors.border }} />} last />
       </View>
+      {bioMessage || message || pushMessage ? (
+        <Text style={{ marginTop: 8, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>{bioMessage || message || pushMessage}</Text>
+      ) : null}
+
+      <View style={[card, { marginTop: 12 }]}>
+        <ValueRow label="Single expense limit" value={watchLimit ? `$${watchLimit}` : ''} onChangeText={setWatchLimit} />
+        <ValueRow label="Category increase" value={watchPercent} suffix="%" onChangeText={setWatchPercent} last />
+      </View>
+      <Pressable onPress={() => void onSaveWatch()} disabled={watchSaving} style={{ marginTop: 14, minHeight: 52, borderRadius: 16, backgroundColor: Colors.purple, alignItems: 'center', justifyContent: 'center' }}>
+        {watchSaving ? <ActivityIndicator color={Colors.white} /> : <Text style={{ fontFamily: Fonts.bold, fontSize: 16, color: Colors.white }}>Save alert settings</Text>}
+      </Pressable>
+      {watchMessage ? <Text style={{ marginTop: 8, fontFamily: Fonts.medium, fontSize: 12, color: Colors.muted }}>{watchMessage}</Text> : null}
+      <Pressable onPress={() => void onSignOut()} style={{ marginTop: 16, minHeight: 44, justifyContent: 'center' }}>
+        <Text style={{ fontFamily: Fonts.semibold, fontSize: 15, color: Colors.danger }}>Sign out</Text>
+      </Pressable>
     </ScrollView>
   );
 }
 
-function LabeledInput({
-  label,
-  value,
-  onChangeText,
-  editable,
-}: {
-  label: string;
-  value: string;
-  onChangeText: (text: string) => void;
-  editable: boolean;
-}) {
+const card = { marginTop: 16, backgroundColor: Colors.white, borderRadius: 22, padding: 16 } as const;
+
+function ownerInitials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
+}
+
+function SettingRow({ label, hint, control, last }: { label: string; hint: string; control: ReactNode; last?: boolean }) {
   return (
-    <View style={{ flex: 1, gap: 6 }}>
-      <Text style={{ fontFamily: Fonts.semibold, fontSize: 12, color: Colors.muted }}>{label}</Text>
-      <TextInput
-        value={value}
-        onChangeText={onChangeText}
-        editable={editable}
-        keyboardType="decimal-pad"
-        placeholderTextColor={Colors.muted}
-        style={{
-          borderRadius: 12,
-          borderWidth: 1,
-          borderColor: Colors.border,
-          backgroundColor: Colors.cream,
-          paddingHorizontal: 12,
-          paddingVertical: 10,
-          fontFamily: Fonts.bold,
-          fontSize: 16,
-          color: editable ? Colors.navy : Colors.muted,
-        }}
-      />
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: last ? 0 : 1, borderBottomColor: Colors.border }}>
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontFamily: Fonts.bold, fontSize: 15, color: Colors.navy }}>{label}</Text>
+        <Text style={{ marginTop: 2, fontFamily: Fonts.medium, fontSize: 13, color: Colors.muted }}>{hint}</Text>
+      </View>
+      {control}
+    </View>
+  );
+}
+
+function ValueRow({ label, value, suffix, onChangeText, last }: { label: string; value: string; suffix?: string; onChangeText: (value: string) => void; last?: boolean }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12, borderBottomWidth: last ? 0 : 1, borderBottomColor: Colors.border }}>
+      <Text style={{ fontFamily: Fonts.medium, fontSize: 15, color: Colors.navy }}>{label}</Text>
+      <TextInput value={value} onChangeText={onChangeText} keyboardType="decimal-pad" style={{ minWidth: 72, textAlign: 'right', fontFamily: Fonts.bold, fontSize: 15, color: Colors.navy }} placeholder={suffix || ''} placeholderTextColor={Colors.mutedLight} />
     </View>
   );
 }
